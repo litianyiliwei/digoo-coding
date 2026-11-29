@@ -377,14 +377,14 @@
     {
       "path": "scripts/README-zh.md",
       "install": "scripts/README-zh.md",
-      "sha256": "19a63f9484ca454ae4bf389166195c7475f85c6fcd70fb1bb39df3ee5b816aad",
+      "sha256": "14b588b32c0950290819aea6037c7c2320ed917970760f07cd5f68fb8a42c765",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "scripts/README.md",
       "install": "scripts/README.md",
-      "sha256": "ccc8fd24497374e9c3a5ee359438dff887d43e7d6e9fcc4206b667b5a5fd6de3",
+      "sha256": "8c1f13ebf8e0f50874cdc15fc86008074f8e2fb8a250808f9af30de4f62208ee",
       "class": "toolkit",
       "vendor": true
     },
@@ -517,7 +517,7 @@
     {
       "path": "scripts/check-layout.py",
       "install": "scripts/check-layout.py",
-      "sha256": "cac2105862b121e494b7bd41e27df3e79527fac200751fae74783c8fff34de12",
+      "sha256": "526aeefbecaa8df4bbfb0b0698452436bbf8378be4722522c71e6b315f074a92",
       "class": "toolkit",
       "vendor": true
     },
@@ -587,7 +587,7 @@
     {
       "path": "scripts/check-required-files.sh",
       "install": "scripts/check-required-files.sh",
-      "sha256": "bb5e9937e07ffdb0b63e93aae40628012870f8322d42eabcfb441a2b2bd629fa",
+      "sha256": "7c2760ae621e33131ae73ccc3b15d2af1a2df66da9714a717576883c6431e492",
       "class": "toolkit",
       "vendor": true
     },
@@ -804,7 +804,14 @@
     {
       "path": "scripts/test-check-layout.py",
       "install": "scripts/test-check-layout.py",
-      "sha256": "1b46cdd21f5f71fcffd6b89881aa1ab3800378f0d986b26f284e3bcd7b765ab8",
+      "sha256": "d051d9555e056b5e496743aaef2c54c99cf928a7773ac7f8190b79a3a7bfbb6c",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
+      "path": "scripts/test-check-required-files.sh",
+      "install": "scripts/test-check-required-files.sh",
+      "sha256": "b3100e12cd07cfb575b0bcf80ec56e2656943c4828a00c5fdfe577f771f20c6c",
       "class": "toolkit",
       "vendor": true
     },

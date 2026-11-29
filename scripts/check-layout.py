@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -40,6 +41,15 @@ PROJECT_DOCS_CHILDREN = {"product", "architecture", "adr", "project"}
 PROJECT_OPENSPEC_CHILDREN = {"config.yaml", "changes", "specs"}
 MANAGED_FILES = ("AGENTS.md", "AGENTS-zh.md", "openspec/config.yaml", ".gitignore")
 FORBIDDEN_FOR_VENDOR = ("docs/", "openspec/changes/", "openspec/specs/", "design/", "workflow/")
+
+# Markers must occupy a line of their own. Plain substring counting would also
+# count the marker names quoted inside the managed block body itself.
+MANAGED_BEGIN_RE = re.compile(r"^\s*(?:<!--\s*|#\s*)?toolkit:begin\s*(?:-->)?\s*$")
+MANAGED_END_RE = re.compile(r"^\s*(?:<!--\s*|#\s*)?toolkit:end\s*(?:-->)?\s*$")
+
+
+def count_marker_lines(text: str, pattern: re.Pattern[str]) -> int:
+    return sum(1 for line in text.splitlines() if pattern.match(line))
 
 
 def load_json(path: Path) -> dict | None:
@@ -170,7 +180,9 @@ def check_project_mode() -> list[str]:
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
-        if text.count("toolkit:begin") != 1 or text.count("toolkit:end") != 1:
+        begins = count_marker_lines(text, MANAGED_BEGIN_RE)
+        ends = count_marker_lines(text, MANAGED_END_RE)
+        if begins != 1 or ends != 1:
             errors.append(f"managed block markers are missing or unpaired: {managed}")
     return errors
 

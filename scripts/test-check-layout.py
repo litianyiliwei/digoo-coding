@@ -40,6 +40,15 @@ def make_toolkit_root(root: Path) -> None:
 
 GITIGNORE_BLOCK = "# project\n<!-- toolkit:begin -->\nblock\n<!-- toolkit:end -->\n"
 
+# The managed block body quotes the marker names, exactly like
+# templates/workflow/agents-managed.md does after toolkit-sync installs it.
+MANAGED_BLOCK_WITH_INLINE_MENTIONS = (
+    "# project\n"
+    "<!-- toolkit:begin -->\n"
+    "> Managed block — never edit inside the `toolkit:begin` / `toolkit:end` markers.\n"
+    "<!-- toolkit:end -->\n"
+)
+
 
 def git_init(root: Path) -> bool:
     """Make the fixture a Git work tree and stage its content."""
@@ -164,6 +173,39 @@ class CheckLayoutTests(unittest.TestCase):
             code = module.main(["--mode", "project"])
         self.assertEqual(1, code)
         self.assertIn("project-extensions.json", output.getvalue())
+
+    def test_project_mode_accepts_block_body_quoting_marker_names(self):
+        """The managed block text itself mentions toolkit:begin/toolkit:end."""
+        make_project_root(self.root)
+        for managed in ["AGENTS.md", "AGENTS-zh.md"]:
+            (self.root / managed).write_text(
+                MANAGED_BLOCK_WITH_INLINE_MENTIONS, encoding="utf-8"
+            )
+        (self.root / ".gitignore").write_text(
+            "# project\n# toolkit:begin\n"
+            "# keep the toolkit:begin / toolkit:end markers intact\n"
+            "# toolkit:end\n", encoding="utf-8"
+        )
+        module = load(self.root)
+        self.assertEqual(0, module.main(["--mode", "project"]))
+
+    def test_project_mode_rejects_duplicate_managed_blocks(self):
+        make_project_root(self.root)
+        (self.root / "AGENTS.md").write_text(
+            "# a\n<!-- toolkit:begin -->\none\n<!-- toolkit:end -->\n"
+            "# b\n<!-- toolkit:begin -->\ntwo\n<!-- toolkit:end -->\n", encoding="utf-8"
+        )
+        module = load(self.root)
+        self.assertEqual(1, module.main(["--mode", "project"]))
+
+    def test_project_mode_rejects_marker_with_trailing_text(self):
+        make_project_root(self.root)
+        (self.root / "AGENTS.md").write_text(
+            "# project\n<!-- toolkit:begin --> block\nbody\n<!-- toolkit:end -->\n",
+            encoding="utf-8"
+        )
+        module = load(self.root)
+        self.assertEqual(1, module.main(["--mode", "project"]))
 
 
 if __name__ == "__main__":
