@@ -45,11 +45,17 @@ missing=0
 placeholders=0
 for f in "${required[@]}"; do
   if [[ ! -s "$f" ]]; then echo "ERROR MISSING: $f"; missing=1; continue; fi
+  # process/ documents are policies/registries that name template markers as
+  # vocabulary (e.g. TODO/TBD in TEMPLATE-POLICY.md); they are never filled
+  # artifacts, so they are presence-checked but never placeholder-scanned.
+  case "$f" in process/*) continue ;; esac
   # "待确认" is valid business language for an open question or a field
   # category, not necessarily an unfilled template. Detect explicit template
   # markers; PENDING remains visible in non-strict mode and is handled by the
   # artifact-specific gates that know whether unresolved items are allowed.
-  if grep -nE 'TODO(:|\b)|TBD|\[填充\]|^[[:space:]]*(待补充|待填写)([[:space:]（(：:]|$)' "$f" >/dev/null; then
+  # Inline code spans quote marker words as vocabulary rather than mark an
+  # unfilled slot, so strip them before scanning.
+  if sed -E 's/`[^`]*`//g' "$f" | grep -E 'TODO(:|\b)|TBD|\[填充\]|^[[:space:]]*(待补充|待填写)([[:space:]（(：:]|$)' >/dev/null; then
     echo "WARN PLACEHOLDER: $f"
     placeholders=1
   fi

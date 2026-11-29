@@ -12,7 +12,7 @@
 | `agent-context.py --stage <id> [--change <change-id>] [--full]` | 打印精简的默认读取集（`input_policy.stage_profiles`）、按需清单，以及（带 `--full` 时）完整的审计输入。精简集超出建议值时只报警告并继续 | 精简包与建议预算可见 | Agent 确实读取了每个必需文件 |
 | `stage-io-report.py [--check\|--out <path>]` | 生成/校验派生的阶段输入/输出概览，包括精简/按需画像 | 概览与权威契约一致 | 每个阶段的真实上下文都很小 |
 | `gen-manifest.py --write\|--check` | 生成/校验 `process/TOOLKIT-MANIFEST.json`（vendored 集合与哈希） | 清单与工具包目录树一致 | 发布已打标签 |
-| `check-layout.py --mode toolkit\|project\|auto` | 强制工作树所有权（工具包路径 vs 项目路径、托管块） | 目录布局符合双仓库模型 | 项目内容正确 |
+| `check-layout.py --mode toolkit\|project\|auto` | 强制工作树所有权（工具包路径 vs 项目路径、托管块标记须独占一行） | 目录布局符合双仓库模型 | 项目内容正确 |
 | `toolkit-sync.py init\|verify\|plan\|apply\|repair` | 在项目仓库内安装/升级 vendored 工具包；校验哈希、托管块与第三方文件 | 项目锁定版本与工具包发布一致，且只改动了工具包路径 | 项目业务工作正确 |
 | `check-api-io-mapping.py <openapi> <mapping.csv> <catalog.csv> [--strict]` | 每个 OpenAPI operationId 映射到一个或多个具体 IO ID；严格模式下 catalog 契约完整；有意无 API 的变更必须声明 `x-api-scope: none` | 设计具有正确的业务行为或安全的事务语义 |
 | `test-api-io-mapping.sh` | 临时正向/负向夹具验证 API→IO 检查器行为，包括显式无 API 范围 | 基本检查器回归能被捕获 | 真实项目 API/IO 设计正确 |
@@ -26,7 +26,7 @@
 | `check-change-footprint.py <change-id> [--declaration-only\|--verify]` | `--declaration-only`（07）对照 `modules.csv`/`capabilities.csv`/`code-layout.json` 校验 `### Implementation Slice`；差异模式（08）写入 `design/evidence/implementation-diff.json` 并要求每个变更路径位于拥有/集成路径内（执行 shared/frozen 规则）；`--verify`（09）对照 `implementation-base.json` 重算差异并比较路径集合与 `diff_sha256`；`strategy=none` 以显式标记跳过 | 切片声明有效，落地差异与声明 footprint 及存储证据一致 | 实现行为正确性 |
 | `implementation-snapshot.py <change-id> [--force --reason <text>]` | 阶段 08 入口快照：`git rev-parse HEAD`、经共享排除规则后的逐文件 SHA-256 与指纹，写入 `design/evidence/implementation-base.json`；仅可通过 `--force` 加非空理由覆盖 | footprint 差异的基线存在且由脚本生成 | 工作区干净或快照已评审 |
 | `code-context.py <change-id>` | 阶段 08 检索闭包：读取切片与注册表并写入 `design/context-manifest.json`（`read_set`/`not_needed`/`missing`）；不是门禁；`strategy=none` 时跳过且不写文件 | 必需读取集与缺失输入可见 | 实现者确实读取了每个文件 |
-| `check-required-files.sh [--strict]` | 基线文件存在性与占位符警告 | 必需基线文件存在；严格模式拒绝占位符 | 需求/架构合理 |
+| `check-required-files.sh [--strict]` | 基线文件存在性与占位符警告（豁免 process/ 政策文档与行内代码片段） | 必需基线文件存在；严格模式拒绝正式产物中的占位符 | 需求/架构合理 |
 | `new-change-assets.sh <id>` | 在不覆盖文件的前提下为既有 Change 添加补充设计/证据模板 | 自定义资产骨架存在 | OpenSpec 产物已创建/有效 |
 | `check-design-assets.sh <id> [--strict] [--lint-api]` | `design.md` 五个章节、追踪矩阵、条件性 OpenAPI/API→IO/catalog，以及 UI 变更的 Figma 审计 + `figma-code/`/`figma-layout.csv`/`ui-actions.csv` | 统一设计资产存在且 API→IO/Figma 几何/UI 动作引用一致 | 设计质量与运行时行为正确 |
 | `check-change.sh <id> [--no-openspec]` | Change 结构/tasks/specs 与 OpenSpec 校验 | Change 结构校验通过 | AC/业务完整性已被证明 |
