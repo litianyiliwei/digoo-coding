@@ -6,7 +6,7 @@
 > Change ID: N/A (project-level process overview)
 > Source baseline: `process/STEP-ARTIFACT-CONTRACTS.json` (inputs/outputs/approval/gates), `process/WORKFLOW-STAGES.json` (dependency DAG)
 > Related requirements/AC: N/A (process document)
-> Generation version: `src-sha256:fdf0f02ff957`
+> Generation version: `src-sha256:9817c9f952b3`
 
 > This file summarizes only the stage handoff surface. Field-level artifact templates are in `process/OUTPUT-TEMPLATE-MATRIX.csv`; the process entry point is `prompts/00-next-step.md`.
 > To change stage handoffs, first change the two JSON source files, then regenerate with `python scripts/stage-io-report.py --out process/STAGE-IO-OVERVIEW.md`; `scripts/check-package.py` verifies that this file is current.
@@ -126,7 +126,7 @@
 **Approval and gates**
 
 - Approval: approval required before overwriting/modifying existing AGENTS.md or configuration
-- Gate: repository inventory, Skill/CLI availability check, basic file check
+- Gate: repository inventory, Skill/CLI availability check, Superpowers hard check (check-toolchain.py --strict), basic file check
 
 ---
 

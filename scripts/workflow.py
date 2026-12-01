@@ -529,6 +529,17 @@ def run_baseline_gate(args, *, label):
         raise ValueError(f'{label} blocked (exit={result.returncode}): {detail}')
     return result.stdout.strip()
 
+def run_toolchain_gate():
+    """01 hard gate: require Superpowers & bootstrap toolchain prerequisites."""
+    checker=ROOT/'scripts'/'check-toolchain.py'
+    if not checker.is_file():
+        return ''
+    result=subprocess.run([sys.executable,str(checker),'--project-root',str(ROOT),'--strict'],capture_output=True,text=True)
+    if result.returncode:
+        detail=(result.stdout+'\n'+result.stderr).strip()
+        raise ValueError(f'01 toolchain gate blocked (exit={result.returncode}): {detail}')
+    return result.stdout.strip()
+
 def run_baseline_impact_gate(change_id):
     """Require an approved, implementation-allowing impact decision at Stage 08."""
     command=[sys.executable,str(ROOT/'scripts'/'check-baseline-impact.py'),change_id,'--implementation']
@@ -909,6 +920,8 @@ def cmd_request_review(args):
     missing_outputs=missing_declared_outputs(e,sid,cid)
     if missing_outputs:
         raise ValueError('Evidence omits declared stage outputs (mark N/A with waiver_reason when not applicable): '+', '.join(missing_outputs))
+    if sid=='01-project-bootstrap':
+        run_toolchain_gate()
     targets=[{'path':a['path'],'sha256':a['sha256'],'size_bytes':a['size_bytes']} for a in artifacts if not is_volatile(a['path'])]
     if args.target:
         targets=[]
@@ -1362,6 +1375,8 @@ def cmd_transition(args):
     missing=missing_declared_outputs(e,sid,cid)
     if missing:
         raise ValueError('Evidence omits declared stage outputs (mark N/A with waiver_reason when not applicable): '+', '.join(missing))
+    if sid=='01-project-bootstrap':
+        run_toolchain_gate()
     if sid in ('08-implementation-orchestrator','09-independent-verification'):
         gates_path=ROOT/'docs/architecture/quality-gates.json'
         if gates_path.exists():

@@ -97,7 +97,7 @@
     {
       "path": ".claude/skills/project-bootstrap/SKILL.md",
       "install": ".claude/skills/project-bootstrap/SKILL.md",
-      "sha256": "7ec8c29d97fd20112348f790cab14e9e869e27810859b3e45f2584afa7170b5a",
+      "sha256": "93433bf13e4f23afa2b943e4dca184ba7c3985f8e88f4dddfc07a19fab0d838a",
       "class": "toolkit",
       "vendor": true
     },
@@ -209,7 +209,7 @@
     {
       "path": "process/STAGE-IO-OVERVIEW.md",
       "install": "process/STAGE-IO-OVERVIEW.md",
-      "sha256": "63aee3db90047663ea0fde2c7d322bec2fe35b3ba6c18770f78ac7b09f2535c2",
+      "sha256": "2c00f1ce6c3dadbf7a95bc4d2e6ed9395a2e46171124136823c8c6a2f4731168",
       "class": "generated",
       "vendor": true
     },
@@ -223,7 +223,7 @@
     {
       "path": "process/STEP-ARTIFACT-CONTRACTS.json",
       "install": "process/STEP-ARTIFACT-CONTRACTS.json",
-      "sha256": "6eb8c8eba38c30f6bfd862f03517b47d4a3e03c3f45460adb5dd05ad29f9bbdf",
+      "sha256": "f262d24fb59b9a2fa82edd678b0bb1d2edecea2c5df3934e2c6aedfa4d88d367",
       "class": "toolkit",
       "vendor": true
     },
@@ -300,7 +300,7 @@
     {
       "path": "prompts/01-project-bootstrap.md",
       "install": "prompts/01-project-bootstrap.md",
-      "sha256": "e291ae0a3793098331a427ce11f7874c073098625228f9b8f77c8bfd1cd8ee45",
+      "sha256": "a9b027d754deb17cd403d230b1578dc531852dc088561f74c4a4749784a6bc38",
       "class": "toolkit",
       "vendor": true
     },
@@ -623,6 +623,13 @@
       "path": "scripts/check-test-cases.py",
       "install": "scripts/check-test-cases.py",
       "sha256": "952950e88f7d5711499673e4195968cf11aa0d99bbb898fbef424e78d0357cf0",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
+      "path": "scripts/check-toolchain.py",
+      "install": "scripts/check-toolchain.py",
+      "sha256": "01e6ea84a932651f47ce671935f019d74a1bbdd97018a1b6e12a2f9c043f02e7",
       "class": "toolkit",
       "vendor": true
     },
@@ -977,6 +984,13 @@
       "vendor": true
     },
     {
+      "path": "scripts/test-toolchain.py",
+      "install": "scripts/test-toolchain.py",
+      "sha256": "7a1d43a92cdb46b836f10d1537424b88720d05fde05028601c9eecebe47c0020",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
       "path": "scripts/test-toolkit-sync.py",
       "install": "scripts/test-toolkit-sync.py",
       "sha256": "b7b14afd7edd7dc50d7994ebe7e05b411d60cfc980d177f40add511f9fbd284c",
@@ -1049,7 +1063,7 @@
     {
       "path": "scripts/workflow.py",
       "install": "scripts/workflow.py",
-      "sha256": "936f1b0c99adfca1c01ebe4b4fb2f0880ee7fddc9077df45bfd6d85ffa63623b",
+      "sha256": "9331bcd1eb2365149356e043098332dbefe454ee34919819dd0dc9e6b1d33730",
       "class": "toolkit",
       "vendor": true
     },

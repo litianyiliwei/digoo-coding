@@ -312,7 +312,7 @@
         "workflow-state.json"
       ],
       "approval": "approval required before overwriting/modifying existing AGENTS.md or configuration",
-      "gate": "repository inventory, Skill/CLI availability check, basic file check"
+      "gate": "repository inventory, Skill/CLI availability check, Superpowers hard check (check-toolchain.py --strict), basic file check"
     },
     {
       "step": "02",

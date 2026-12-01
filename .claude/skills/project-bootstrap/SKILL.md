@@ -10,14 +10,14 @@ Inventory the repository and local toolchain, then initialize project-level gove
 
 ## Execution Flow
 1. Run `python scripts/workflow.py check-entry --step 01-project-bootstrap` and `python scripts/agent-context.py --stage 01`.
-2. Inspect the repository directory layout, git state, installed CLIs (`python`, `node`/`npm`/`pnpm`, `git`, `openspec`, `playwright`/headless browser, language runtimes), and existing `AGENTS.md`.
+2. Inspect the repository directory layout, git state, installed CLIs (`python`, `node`/`npm`/`pnpm`, `git`, `openspec`, `playwright`/headless browser, language runtimes), Superpowers availability in the active host Agent/IDE (`~/.gemini/config/plugins/superpowers`, `~/.claude/plugins/`, or workspace skills), and existing `AGENTS.md`.
 3. Ask for explicit user approval before modifying any existing `AGENTS.md` or repository configuration.
 4. Create or update the declared outputs:
    - `AGENTS.md`: project-owned sections only (Goal, project conventions). Never edit inside `<!-- toolkit:begin -->` … `<!-- toolkit:end -->`.
    - `workflow-state.json`: initialized via `scripts/workflow.py` (never hand-edited).
    - `docs/project/toolchain-report.md` (from `templates/project-baseline/toolchain-report.md`): record actual versions, commands, exit codes, and real blockers; replace `PENDING` with `N/A + reason` for unused stacks.
    - `docs/architecture/baseline-status.md` (from `templates/project-baseline/baseline-status.md`): initial `DRAFT` baseline status register.
-5. Run `python scripts/check-package.py` and verify all outputs exist on disk.
+5. Run `python scripts/check-package.py` and `python scripts/check-toolchain.py --strict` (hard gate: blocks Stage 01 if Superpowers is missing or unavailable for the active Agent/IDE) and verify all outputs exist on disk.
 
 ## Input/Output/Handoff Contract
 - **Inputs**: User-provided project goal and repository location; existing repository layout/config/`AGENTS.md` (if present).
