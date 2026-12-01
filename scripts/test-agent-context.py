@@ -102,6 +102,31 @@ def main() -> int:
                 or "[OPTIONAL; absent]" not in optional.stdout):
             failures.append("Stage 02 should allow not-yet-created optional baseline files: " + optional.stdout + optional.stderr)
 
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "process").mkdir(parents=True, exist_ok=True)
+        (root / "docs" / "architecture").mkdir(parents=True, exist_ok=True)
+        (root / "docs" / "architecture" / "code-layout.json").write_text(
+            json.dumps({"version": 1, "strategy": "footprint"}), encoding="utf-8"
+        )
+        stage04 = {
+            "steps": [{
+                "step": "04", "skill": "proposal-planning", "prompt": "prompts/04-proposal-planning.md",
+                "title": "Proposal planning", "scope": "project-level", "inputs": ["baseline"],
+                "outputs": ["docs/product/proposal-roadmap.md", "docs/product/capabilities.csv", "docs/product/modules.csv"],
+                "next_inputs": [], "approval": "owner",
+                "gate": "scripts/check-roadmap.py --strict; python scripts/check-capabilities.py; python scripts/check-modules.py"
+            }],
+            "input_policy": {"stage_profiles": {"04": {"lean": [], "on_demand": [], "max_files": 8}}}
+        }
+        (root / "process" / "STEP-ARTIFACT-CONTRACTS.json").write_text(
+            json.dumps(stage04, ensure_ascii=False), encoding="utf-8"
+        )
+        fp = run(root, "04")
+        if (fp.returncode != 0 or "[strategy=footprint: registry gate skipped]" not in fp.stdout
+                or "Strategy note: `code-layout.json` strategy is `footprint`" not in fp.stdout):
+            failures.append("Stage 04 under footprint strategy should annotate skipped registry gates: " + fp.stdout + fp.stderr)
+
     if failures:
         for failure in failures:
             print("FAIL:", failure)

@@ -1181,4 +1181,30 @@ class WorkflowRuntimeTests(unittest.TestCase):
         self.assertIn('Design source status: N/A',audit.read_text(encoding='utf-8'))
         self.assertEqual('07-detailed-design',w.load_state()['current_step'])
 
+    def test_approve_auto_generates_evidence_and_stage03_freeze_hint(self):
+        state={'project_name':'PENDING','active_change_id':'',
+               'completed_steps':['01-project-bootstrap','02-requirements-analysis'],
+               'current_step':'03-project-architecture-baseline',
+               'pending_approvals':[{'step_id':'03-project-architecture-baseline','targets':[],'review_packet':'','evidence':'workflow/evidence/03.json'}],
+               'blocked_items':[],'last_completed_outputs':[]}
+        w.STATE.write_text(json.dumps(state),encoding='utf-8')
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):
+            args=type('Args',(),{'step':'03-project-architecture-baseline','approver':'Lead','approved_at':None,'evidence':None,'note':'Looks good','change_id':None})()
+            self.assertEqual(0,w.cmd_approve(args))
+        text=out.getvalue()
+        self.assertIn('FREEZE_BEFORE_TRANSITION=python scripts/baseline-governance.py freeze --promote-drafts',text)
+        generated=self.root/'workflow/evidence/03-project-architecture-baseline-approval.md'
+        self.assertTrue(generated.is_file())
+        body=generated.read_text(encoding='utf-8')
+        self.assertIn('Approver: `Lead`',body)
+        self.assertIn('Note: Looks good',body)
+
+    def test_set_project_name_updates_state_and_rejects_placeholders(self):
+        args=type('Args',(),{'name':'digoo-pte'})()
+        self.assertEqual(0,w.cmd_set_project_name(args))
+        self.assertEqual('digoo-pte',w.load_state()['project_name'])
+        with self.assertRaisesRegex(ValueError,'concrete project name'):
+            w.cmd_set_project_name(type('Args',(),{'name':'PENDING'})())
+
 if __name__=='__main__': unittest.main(verbosity=2)

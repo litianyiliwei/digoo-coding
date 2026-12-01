@@ -293,6 +293,64 @@ class BaselineGovernanceTests(unittest.TestCase):
         errors = bg.check_change("demo-feature", "requirement")
         self.assertTrue(any("baseline file drift" in x for x in errors), errors)
 
+    def _reset_to_draft_baseline(self):
+        self.manifest["status"] = "DRAFT"
+        self.manifest["approval"] = {"approver": "", "approved_at": "", "evidence": ""}
+        for d in self.manifest["domains"].values():
+            d["status"] = "DRAFT"
+            d["approver"] = ""
+            d["approved_at"] = ""
+            d["approval_evidence"] = ""
+        self.registry["constraints"][0]["status"] = "DRAFT"
+        self.registry["constraints"][0]["approved_by"] = ""
+        self.registry["constraints"][0]["approved_at"] = ""
+        self.registry_path.write_text(json.dumps(self.registry, indent=2), encoding="utf-8")
+        self.manifest["constraint_registry"]["sha256"] = bg.sha256_canonical(self.registry_path)
+        self.manifest_path.write_text(json.dumps(self.manifest, indent=2), encoding="utf-8")
+
+    def test_freeze_without_promote_drafts_blocks_draft_domains_and_constraints(self):
+        self._reset_to_draft_baseline()
+        args = type("Args", (), {
+            "approved_by": "Tech Lead", "approved_at": "2026-12-01",
+            "evidence": self.evidence_rel, "promote_drafts": False,
+        })()
+        self.assertEqual(1, bg.cmd_freeze(args))
+        manifest, registry = bg.read_inputs()
+        self.assertEqual("DRAFT", manifest["status"])
+        self.assertEqual("DRAFT", registry["constraints"][0]["status"])
+
+    def test_freeze_with_promote_drafts_promotes_hashes_freezes_and_renders_status(self):
+        self._reset_to_draft_baseline()
+        # Mutate a domain file to verify hashes are also refreshed during --promote-drafts.
+        (self.root / self.domain_files["api"]).write_text("# API 基线\n\nUpdated before freeze.\n", encoding="utf-8")
+        args = type("Args", (), {
+            "approved_by": "Tech Lead", "approved_at": "2026-12-01",
+            "evidence": self.evidence_rel, "promote_drafts": True,
+        })()
+        self.assertEqual(0, bg.cmd_freeze(args))
+        manifest, registry = bg.read_inputs()
+        self.assertEqual("FROZEN", manifest["status"])
+        self.assertEqual("ACTIVE", registry["constraints"][0]["status"])
+        self.assertEqual("Tech Lead", registry["constraints"][0]["approved_by"])
+        self.assertTrue(all(d["status"] == "FROZEN" for d in manifest["domains"].values()))
+        self.assertEqual([], bg.validate_manifest(manifest, registry, require_frozen=True))
+        status_doc = self.root / "docs/architecture/baseline-status.md"
+        self.assertTrue(status_doc.is_file())
+        self.assertIn("Overall status: `FROZEN`", status_doc.read_text(encoding="utf-8"))
+
+    def test_freeze_with_promote_drafts_fails_closed_when_file_missing(self):
+        self._reset_to_draft_baseline()
+        (self.root / self.domain_files["api"]).unlink()
+        args = type("Args", (), {
+            "approved_by": "Tech Lead", "approved_at": "2026-12-01",
+            "evidence": self.evidence_rel, "promote_drafts": True,
+        })()
+        with self.assertRaisesRegex(ValueError, "missing baseline file"):
+            bg.cmd_freeze(args)
+        manifest, registry = bg.read_inputs()
+        self.assertEqual("DRAFT", manifest["status"])
+        self.assertEqual("DRAFT", registry["constraints"][0]["status"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

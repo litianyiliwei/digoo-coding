@@ -112,7 +112,7 @@ bash_candidates = list(usable_bash_candidates())
 if bash_candidates:
     bash = str(bash_candidates[0])
     for p in sorted((ROOT/"scripts").glob("*.sh")):
-        r=subprocess.run([bash,"-n",str(p)],capture_output=True,text=True)
+        r=subprocess.run([bash,"-n",p.relative_to(ROOT).as_posix()],cwd=ROOT,capture_output=True,text=True)
         if r.returncode: errors.append(f"Bash syntax error in {p.relative_to(ROOT)}: {r.stderr.strip()}")
 else:
     details = "; ".join(usable_bash_candidates.start_errors)

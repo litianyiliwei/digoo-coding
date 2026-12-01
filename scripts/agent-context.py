@@ -72,6 +72,18 @@ def check_path(raw, change_id):
     return token, target.is_file()
 
 
+def current_layout_strategy():
+    layout = ROOT / 'docs/architecture/code-layout.json'
+    if not layout.is_file():
+        return None
+    try:
+        data = json.loads(layout.read_text(encoding='utf-8'))
+        value = data.get('strategy') if isinstance(data, dict) else None
+        return value.strip() if isinstance(value, str) and value.strip() else None
+    except Exception:
+        return None
+
+
 def main():
     args = sys.argv[1:]
     stage = None
@@ -166,13 +178,20 @@ def main():
                     print(f'  - `{token}` [OK]')
         print('')
 
+    strategy = current_layout_strategy()
     print('## 3. Contract outputs')
     for item in row.get('outputs', []):
-        print(f'- {item.replace("<change-id>", change_id or "<change-id>")}')
+        rendered = item.replace("<change-id>", change_id or "<change-id>")
+        if strategy in ('footprint', 'none') and ('capabilities.csv' in rendered or 'modules.csv' in rendered):
+            rendered += f' [strategy={strategy}: registry gate skipped]'
+        print(f'- {rendered}')
 
     print('')
     print('## 4. Gates')
-    print(row.get('gate', '—'))
+    gate_text = row.get('gate', '—')
+    print(gate_text)
+    if strategy in ('footprint', 'none') and ('check-capabilities.py' in gate_text or 'check-modules.py' in gate_text):
+        print(f'- Strategy note: `code-layout.json` strategy is `{strategy}`; `check-capabilities.py` and `check-modules.py` emit SKIPPED and do not enforce module-package registries.')
     print('')
     print('## 5. Approval and next-stage inputs')
     print(f'- Approval: {row.get("approval", "—")}')

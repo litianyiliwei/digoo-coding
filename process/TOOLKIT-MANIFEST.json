@@ -377,28 +377,28 @@
     {
       "path": "scripts/README-zh.md",
       "install": "scripts/README-zh.md",
-      "sha256": "14b588b32c0950290819aea6037c7c2320ed917970760f07cd5f68fb8a42c765",
+      "sha256": "69e19aa31653da5b3e6c8fd014c337b002cbab3dd54d860acbbf386da58c88f3",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "scripts/README.md",
       "install": "scripts/README.md",
-      "sha256": "8c1f13ebf8e0f50874cdc15fc86008074f8e2fb8a250808f9af30de4f62208ee",
+      "sha256": "c098057bffbc3b2005c06d6d60c70096578f9bccf19137b1627188fbc945c6fa",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "scripts/agent-context.py",
       "install": "scripts/agent-context.py",
-      "sha256": "a6b8b67e1e983dae31bfaef467d7b66d8f91b87987cf745dba523b9df3c3c838",
+      "sha256": "716e7de80761b3942a6dad3d6f0a20d9731906922563a50a61cdb8fcbd6452fd",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "scripts/baseline-governance.py",
       "install": "scripts/baseline-governance.py",
-      "sha256": "33990efc6f76d1faf54bf3e0158f4838a2550ec2bad03d93dd842dd8942c4cce",
+      "sha256": "247df70f0b529155bb5340122dc79ee1d67090f580b98fd81d85f19150c54f92",
       "class": "toolkit",
       "vendor": true
     },
@@ -559,7 +559,7 @@
     {
       "path": "scripts/check-package.py",
       "install": "scripts/check-package.py",
-      "sha256": "0908e7458fcc7e4e50a29689c870ca935b038c0ec8791561b6132b162f895997",
+      "sha256": "23e263786eb9d0e8142eb74185ed3dadf78746d371b9ee91c35dae867bfffcbe",
       "class": "toolkit",
       "vendor": true
     },
@@ -748,7 +748,7 @@
     {
       "path": "scripts/test-agent-context.py",
       "install": "scripts/test-agent-context.py",
-      "sha256": "bb41c96c5095de050990cae665cb8a0ccbc559e66fed4b9c5ff6b3a6b42c18da",
+      "sha256": "de9b3e8cb7b8e2a7b4a2653720c107740966bc32a183174e4ee8e57078007599",
       "class": "toolkit",
       "vendor": true
     },
@@ -776,7 +776,7 @@
     {
       "path": "scripts/test-baseline-governance.py",
       "install": "scripts/test-baseline-governance.py",
-      "sha256": "ed9b5688013692318d7ad88456e5c4efc16b757aab9aca6c3e3427cbf3dab7e6",
+      "sha256": "21d237749dffbe768fef8ebcaf406e9d27f23fa60aa6f66a6e5cca7059b08db4",
       "class": "toolkit",
       "vendor": true
     },
@@ -1007,7 +1007,7 @@
     {
       "path": "scripts/test-workflow-runtime.py",
       "install": "scripts/test-workflow-runtime.py",
-      "sha256": "971d8e15c346194a6e714d24a49795b9e0ac277e810454461007478be665f1c5",
+      "sha256": "21976926849ac1d2d0cb46631b016602bb28036ebd3bdc209d8df3310024af96",
       "class": "toolkit",
       "vendor": true
     },
@@ -1049,7 +1049,7 @@
     {
       "path": "scripts/workflow.py",
       "install": "scripts/workflow.py",
-      "sha256": "b3283177a75cecf14d4dab920bfcacbd655e1934646eca76d67e1a729797ad28",
+      "sha256": "936f1b0c99adfca1c01ebe4b4fb2f0880ee7fddc9077df45bfd6d85ffa63623b",
       "class": "toolkit",
       "vendor": true
     },
