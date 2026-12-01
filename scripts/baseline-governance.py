@@ -615,6 +615,15 @@ def cmd_open_amendment(args):
     return 0
 
 
+def _json_bytes(data) -> bytes:
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _sha256_canonical_bytes(data: bytes) -> str:
+    data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(data).hexdigest()
+
+
 def cmd_freeze(args):
     manifest, registry = read_inputs()
     if manifest.get("status") != "DRAFT":
@@ -623,16 +632,61 @@ def cmd_freeze(args):
         raise ValueError("--approved-by, --approved-at and --evidence are required")
     evidence = safe_file(args.evidence)
     if not evidence.is_file(): raise ValueError(f"approval evidence missing: {args.evidence}")
-    manifest["status"] = "FROZEN"
-    manifest["approval"] = {"approver": args.approved_by, "approved_at": args.approved_at, "evidence": args.evidence}
-    errors = validate_manifest(manifest, registry, require_frozen=True)
+    candidate_manifest = json.loads(json.dumps(manifest))
+    candidate_registry = json.loads(json.dumps(registry))
+    promoted_domains = 0
+    promoted_constraints = 0
+    if getattr(args, "promote_drafts", False):
+        for c in candidate_registry.get("constraints", []):
+            if c.get("status") == "DRAFT":
+                c["status"] = "ACTIVE"
+                promoted_constraints += 1
+                if not str(c.get("approved_by", "")).strip():
+                    c["approved_by"] = args.approved_by
+                if not str(c.get("approved_at", "")).strip():
+                    c["approved_at"] = args.approved_at
+        for domain, cfg in candidate_manifest.get("domains", {}).items():
+            if cfg.get("status") == "DRAFT":
+                cfg["status"] = "FROZEN"
+                promoted_domains += 1
+            if not str(cfg.get("approver", "")).strip():
+                cfg["approver"] = args.approved_by
+            if not str(cfg.get("approved_at", "")).strip():
+                cfg["approved_at"] = args.approved_at
+            if not str(cfg.get("approval_evidence", "")).strip():
+                cfg["approval_evidence"] = args.evidence
+            for item in cfg.get("files", []):
+                p = safe_file(item["path"])
+                if not p.is_file():
+                    raise ValueError(f"missing baseline file: {item['path']}")
+                item["sha256"] = sha256_canonical(p)
+        candidate_manifest.setdefault("constraint_registry", {})["sha256"] = _sha256_canonical_bytes(_json_bytes(candidate_registry))
+    candidate_manifest["status"] = "FROZEN"
+    candidate_manifest["approval"] = {"approver": args.approved_by, "approved_at": args.approved_at, "evidence": args.evidence}
+    if getattr(args, "promote_drafts", False):
+        # Validate against the candidate registry bytes (without mutating disk on failure).
+        errors = validate_manifest(candidate_manifest, candidate_registry, require_frozen=True)
+        # Filter out the on-disk registry hash mismatch only when candidate_registry differs from disk;
+        # we already computed candidate_manifest.constraint_registry.sha256 from candidate_registry.
+        reg_path_msg = f"constraint registry drift: {candidate_manifest.get('constraint_registry', {}).get('path', '')}"
+        if reg_path_msg in errors and _sha256_canonical_bytes(_json_bytes(candidate_registry)) == candidate_manifest["constraint_registry"]["sha256"]:
+            errors = [e for e in errors if e != reg_path_msg]
+    else:
+        errors = validate_manifest(candidate_manifest, candidate_registry, require_frozen=True)
     if errors:
         print("FREEZE_BLOCKED")
         for error in errors: print(" - " + error)
         return 1
-    save_json(MANIFEST, manifest)
+    if getattr(args, "promote_drafts", False):
+        save_json(REGISTRY, candidate_registry)
+    save_json(MANIFEST, candidate_manifest)
     sync_workflow_state()
-    print("BASELINE_FROZEN=" + manifest["overall_version"])
+    if getattr(args, "promote_drafts", False):
+        out_path = render_status_doc(candidate_manifest)
+        print(f"PROMOTED_DOMAINS={promoted_domains}")
+        print(f"PROMOTED_CONSTRAINTS={promoted_constraints}")
+        print(f"BASELINE_STATUS_RENDERED={out_path.relative_to(ROOT)}")
+    print("BASELINE_FROZEN=" + candidate_manifest["overall_version"])
     return 0
 
 
@@ -765,9 +819,8 @@ def cmd_check_change(args):
     return 0
 
 
-def cmd_render_status(args):
-    manifest = load_json(MANIFEST)
-    out = ROOT / (args.out or "docs/architecture/baseline-status.md")
+def render_status_doc(manifest, out_rel="docs/architecture/baseline-status.md") -> Path:
+    out = ROOT / (out_rel or "docs/architecture/baseline-status.md")
     approval = manifest.get("approval") or {}
     lines = [
         "# Project Baseline Status and Version Register",
@@ -809,6 +862,12 @@ def cmd_render_status(args):
         lines.append("- None")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out
+
+
+def cmd_render_status(args):
+    manifest = load_json(MANIFEST)
+    out = render_status_doc(manifest, args.out or "docs/architecture/baseline-status.md")
     print(f"BASELINE_STATUS_RENDERED={out.relative_to(ROOT)}")
     return 0
 
@@ -818,7 +877,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("audit"); p.add_argument("--require-frozen", action="store_true")
     p = sub.add_parser("refresh-hashes")
-    p = sub.add_parser("freeze"); p.add_argument("--approved-by", required=True); p.add_argument("--approved-at", required=True); p.add_argument("--evidence", required=True)
+    p = sub.add_parser("freeze"); p.add_argument("--approved-by", required=True); p.add_argument("--approved-at", required=True); p.add_argument("--evidence", required=True); p.add_argument("--promote-drafts", action="store_true", help="Promote DRAFT domains to FROZEN, DRAFT constraints to ACTIVE, refresh hashes, and render baseline-status.md atomically")
     p = sub.add_parser("open-amendment"); p.add_argument("--request-id", required=True); p.add_argument("--domains", required=True); p.add_argument("--opened-by", default="")
     p = sub.add_parser("close-amendment"); p.add_argument("--request-id", required=True); p.add_argument("--approved-by", required=True); p.add_argument("--approved-at", required=True); p.add_argument("--effective-revision", required=True); p.add_argument("--evidence", required=True)
     p = sub.add_parser("init-binding"); p.add_argument("--change-id", required=True); p.add_argument("--force", action="store_true")

@@ -961,6 +961,12 @@ def cmd_request_review(args):
     print(f'ON_APPROVAL=python scripts/workflow.py approve --step {sid} --change-id {cid} --approver "<user>" --approved-at <YYYY-MM-DD> --evidence <approval evidence path>' if cid else f'ON_APPROVAL=python scripts/workflow.py approve --step {sid} --approver "<user>" --approved-at <YYYY-MM-DD> --evidence <approval evidence path>')
     return 0
 
+def default_approval_evidence_path(state, sid, cid=None):
+    scope = 'project' if BY_ID[sid]['scope'] == 'project' else (cid or '')
+    if is_v2(state) and scope:
+        return f'workflow/evidence/{scope}/{sid}-approval.md'
+    return f'workflow/evidence/{sid}-approval.md'
+
 def cmd_approve(args):
     """Record an explicit user approval for the current stage (clears its pending review)."""
     s=load_state(); sid=args.step
@@ -970,12 +976,10 @@ def cmd_approve(args):
     pending=[x for x in (lane.get('pending_approvals') or []) if item_step(x)==sid]
     if not pending:
         raise ValueError(f'No pending review request for {sid}; run request-review first and wait for the user')
-    if not args.approver.strip() or not args.approved_at.strip():
+    approver=(args.approver or '').strip()
+    approved_at=datetime.now(timezone.utc).strftime('%Y-%m-%d') if args.approved_at is None else args.approved_at.strip()
+    if not approver or not approved_at:
         raise ValueError('approve requires the real approver and approval date from the user')
-    ev=(ROOT/args.evidence).resolve()
-    try: ev.relative_to(ROOT.resolve())
-    except ValueError: raise ValueError('Approval evidence must be inside project root')
-    if not ev.is_file(): raise ValueError('Approval evidence file missing: '+args.evidence)
     entry=pending[0]
     targets=entry.get('targets') or []
     for target in targets:
@@ -986,8 +990,36 @@ def cmd_approve(args):
         if not path.is_file(): raise ValueError('Reviewed artifact is missing: '+str(target.get('path')))
         if target.get('sha256') and hash_file(path)!=target['sha256']:
             raise ValueError('Artifact changed since request-review; re-run request-review before approving: '+str(target.get('path')))
+    if args.evidence is None:
+        ev_rel_default=default_approval_evidence_path(s,sid,cid)
+        ev=(ROOT/ev_rel_default).resolve()
+        try: ev.relative_to(ROOT.resolve())
+        except ValueError: raise ValueError('Approval evidence must be inside project root')
+        ev.parent.mkdir(parents=True,exist_ok=True)
+        note_text=(getattr(args,'note',None) or '').strip()
+        lines=[
+            f'# Stage Approval Record ({sid})',
+            '',
+            f'- Stage ID: `{sid}`',
+            f'- Change ID: `{cid or "N/A"}`',
+            f'- Approver: `{approver}`',
+            f'- Approved at: `{approved_at}`',
+            '- Decision: `APPROVED`',
+        ]
+        if note_text:
+            lines.append(f'- Note: {note_text}')
+        if entry.get('review_packet'):
+            lines.append(f"- Review packet: `{entry.get('review_packet')}`")
+        if entry.get('evidence'):
+            lines.append(f"- Stage evidence: `{entry.get('evidence')}`")
+        ev.write_text('\n'.join(lines)+'\n',encoding='utf-8')
+    else:
+        ev=(ROOT/args.evidence).resolve()
+        try: ev.relative_to(ROOT.resolve())
+        except ValueError: raise ValueError('Approval evidence must be inside project root')
+        if not ev.is_file(): raise ValueError('Approval evidence file missing: '+args.evidence)
     rec={'step_id':sid,'change_id':cid or '',
-         'approver':args.approver,'approved_at':args.approved_at,
+         'approver':approver,'approved_at':approved_at,
          'evidence':relpath(ev),'recorded_at':now(),
          'targets':targets,'review_packet':entry.get('review_packet','')}
     s['approvals_history']=list(s.get('approvals_history') or [])+[rec]
@@ -1006,9 +1038,26 @@ def cmd_approve(args):
             except Exception:
                 pass
     print(f'APPROVED={sid}')
-    print('APPROVER='+args.approver)
-    print('APPROVED_AT='+args.approved_at)
+    print('APPROVER='+approver)
+    print('APPROVED_AT='+approved_at)
+    print('EVIDENCE='+relpath(ev))
+    if sid=='03-project-architecture-baseline':
+        print(f'FREEZE_BEFORE_TRANSITION=python scripts/baseline-governance.py freeze --promote-drafts --approved-by "{approver}" --approved-at {approved_at} --evidence {relpath(ev)}')
     print(f'NEXT=python scripts/workflow.py transition --step {sid} --evidence <stage evidence>'+(f' --change-id {cid}' if cid else ''))
+    return 0
+
+def cmd_set_project_name(args):
+    """Set project_name in workflow-state.json without manual JSON edits."""
+    name=(args.name or '').strip()
+    if not name or name.upper() in ('PENDING','TODO','TBD'):
+        raise ValueError('set-project-name requires a concrete project name (not PENDING/TODO/TBD)')
+    s=load_state()
+    prev=s.get('project_name','')
+    s['project_name']=name
+    s['last_updated']=now()
+    atomic_json(STATE,s)
+    append_event('set_project_name',previous=prev,project_name=name)
+    print('PROJECT_NAME='+name)
     return 0
 
 def cmd_status(args):
@@ -1924,7 +1973,8 @@ def main():
     p=sub.add_parser('handoff-create'); p.add_argument('--from-step',required=True,choices=ORDER); p.add_argument('--to-step',required=True,choices=ORDER); p.add_argument('--change-id'); p.add_argument('--baseline-version'); p.add_argument('--evidence',required=True)
     p=sub.add_parser('transition'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True); p.add_argument('--change-id')
     p=sub.add_parser('request-review'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--change-id'); p.add_argument('--summary',default=''); p.add_argument('--target',action='append',default=[]); p.add_argument('--evidence')
-    p=sub.add_parser('approve'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--approver',required=True); p.add_argument('--approved-at',required=True); p.add_argument('--evidence',required=True); p.add_argument('--change-id')
+    p=sub.add_parser('approve'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--approver',required=True); p.add_argument('--approved-at',default=None); p.add_argument('--evidence',default=None); p.add_argument('--note',default=''); p.add_argument('--change-id')
+    p=sub.add_parser('set-project-name'); p.add_argument('--name',required=True)
     p=sub.add_parser('check-methods'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
     p=sub.add_parser('check-coverage'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
     p=sub.add_parser('set-approval-policy'); p.add_argument('--policy',required=True,choices=('standard','risk-based')); p.add_argument('--reason',required=True); p.add_argument('--by')
@@ -1940,11 +1990,11 @@ def main():
     sub.add_parser('list-changes')
     sub.add_parser('sync-baseline-index')
     args=ap.parse_args()
-    mutating={'transition','request-review','approve','set-approval-policy','migrate-state','recover-state','reopen','skip-stage','reset-state','next-change','abandon-change','upgrade-state','start-change','handoff-create','sync-baseline-index'}
+    mutating={'transition','request-review','approve','set-project-name','set-approval-policy','migrate-state','recover-state','reopen','skip-stage','reset-state','next-change','abandon-change','upgrade-state','start-change','handoff-create','sync-baseline-index'}
     context=state_transaction() if args.cmd in mutating else nullcontext()
     try:
         with context:
-            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'approve':cmd_approve,'set-approval-policy':cmd_set_approval_policy,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'upgrade-state':cmd_upgrade_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
+            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'upgrade-state':cmd_upgrade_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
     except Exception as exc:
         print(f'ERROR: {exc}',file=sys.stderr); return 2
 if __name__=='__main__': raise SystemExit(main())

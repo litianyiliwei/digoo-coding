@@ -71,7 +71,8 @@
 | `workflow.py check-methods --step <id> --evidence <json>` | 校验 evidence 的 `methods` 块（02–10）；`transition` 也会自动调用 | 方法证据已记录且引用真实产物 | 问题质量与决策正确性 |
 | `workflow.py check-coverage --step <id> --evidence <json>` | 校验可选的 evidence `question_coverage` 块；`request-review` 和 `transition` 也会自动调用 | 记录的问题已落点或明确分类 | 答案质量与决策正确性 |
 | `workflow.py request-review --step <id> [--change-id <id>] --evidence <json> --summary <text>` | 阶段完成后登记待评审：汇总检查日志中的 `WARN:` 行与 advisory 方法提示到评审包的 `warnings` 字段，写入该泳道 pending_approvals 且 `current_step` 不前进；评审包按 v2 命名空间写入 `workflow/evidence/<change-id>/` 或 `.../project/` | 送审状态、提示项与产物哈希已记录 | 产物质量正确 |
-| `workflow.py approve --step <id> [--change-id <id>] --approver <name> --approved-at <date> --evidence <file>` | 记录用户明确批准，写入带 `change_id` 的 approvals_history 并清除该泳道待评审 | 用户审批已登记 | 审批身份由脚本认证 |
+| `workflow.py approve --step <id> [--change-id <id>] --approver <name> [--approved-at <date>] [--evidence <file>] [--note <text>]` | 记录用户明确批准，省略 `--evidence` 时自动生成标准 `*-approval.md`，省略 `--approved-at` 时默认取当天 UTC 日期，写入带 `change_id` 的 approvals_history、清除该泳道待评审，并在审批阶段 03 时提示 `freeze --promote-drafts` 前置命令 | 用户审批已登记 | 审批身份由脚本认证 |
+| `workflow.py set-project-name --name <name>` | 更新 `workflow-state.json` 中的 `project_name`（拒绝 `PENDING`/`TODO`/`TBD`），无需手工编辑状态文件 | 项目名已写入工作流状态 | 项目名与外部治理一致 |
 | `workflow.py set-approval-policy --policy <standard\|risk-based> --reason <text> [--by <name>]` | 设置状态级 `approval_policy`；`risk-based` 让低风险阶段 01/04/06/08 快车道通过，高风险阶段仍需审批。任一泳道存在待评审项时拒绝 | 策略变更已记录，待评审项不受影响 | 用户确实授权了策略 |
 | `workflow.py transition --step <id> [--change-id <id>] --evidence <json>` | 校验契约声明的全部文件型输出、门禁、审批，生成下游 handoff 并原子推进泳道；07 获取实现租约，10 标记 ACCEPTED 并释放租约 | 阶段证据通过且泳道状态推进成功 | 人工审批身份由脚本认证 |
 | `workflow.py reopen --step <id> [--change-id <id>] --reason <text>` | 泳道返工回退：移除目标阶段及其泳道内下游闭包，只作废该泳道审批并失效其 handoff；返回该泳道目标阶段 | 回退完成并记录 reopen_history | 不校验返工后产物质量；存在 ACTIVE 泳道时不得重置项目阶段 |
