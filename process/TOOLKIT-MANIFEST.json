@@ -265,7 +265,7 @@
     {
       "path": "process/TOOLKIT-CHANGELOG.md",
       "install": "process/TOOLKIT-CHANGELOG.md",
-      "sha256": "63b34e8943b4c7e64789ce1f683d5ee0d8d211c4382b6035d2b6f412ea0ede32",
+      "sha256": "652ae602f23bc4fcb75000827d1a12acbfa52fa772c655bd20530a3bbb3592c6",
       "class": "toolkit",
       "vendor": true
     },
