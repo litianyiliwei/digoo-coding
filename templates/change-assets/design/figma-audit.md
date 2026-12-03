@@ -205,8 +205,8 @@
 - Review date: `<YYYY-MM-DD>`
 - Coverage review status: DRAFT (changed to APPROVED after the owner confirms every AC/US maps to PAGE(s) per declared platform and every PAGE maps back to a requirement)
 - Coverage reviewed by: `<name or role / YYYY-MM-DD>`
-- Review evidence: `workflow/evidence/06-figma-ui-review.md`
-- Review scope: requirement coverage completeness/consistency (`## Requirements Coverage`), PAGE coverage per declared platform, key blocks, state variants, permission/navigation behavior, token actual values, target framework/page structure and copy of `figma-code/`, assertion scope of `figma-layout.csv`
+- Review evidence: `workflow/evidence/06-figma-ui-review.md` (authored from `templates/change-assets/evidence/ui-review.md`; must include the mandatory 6-dimension `## Requirements-UI Consistency Check` and `- Overall consistency:` conclusion; documented differences do not block user approval)
+- Review scope: 6-dimension requirements-vs-UI consistency check (`workflow/evidence/06-figma-ui-review.md`), requirement coverage completeness/consistency (`## Requirements Coverage`), PAGE coverage per declared platform, key blocks, state variants, permission/navigation behavior, token actual values, target framework/page structure and copy of `figma-code/`, assertion scope of `figma-layout.csv`
 
 > Fields that cannot be read must be registered as "not checked"; results must not be fabricated; when the selected design source is unavailable or cannot be read, block stage 06 rather than substitute screenshots or invented text.
 > Manual UI review is completed on the HTML review entry (or the real Figma file for the legacy direct Figma source); automated visual regression uses numeric assertions of design geometry against the runtime DOM, not screenshots.

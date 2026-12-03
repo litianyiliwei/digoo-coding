@@ -143,8 +143,32 @@ HTML_PAGE = """<!doctype html>
 VUE_PAGE = """<template><div class="brand-panel" data-node-id="login-brand"><h1 data-node-id="login-title">Sign in</h1></div></template>
 """
 
+UI_REVIEW_VALID = """# UI Review Report & Requirements-UI Consistency Check
 
-def build_fixture(root: Path, audit: str | None = None) -> None:
+- Change ID: demo
+- Reviewer: Design owner
+- Review date: 2026-11-25
+- UI review status: APPROVED
+- Overall consistency: CONSISTENT
+
+## Requirements-UI Consistency Check
+
+| Dimension | Requirement Ref | UI Ref | Status | Findings / Discrepancy |
+|---|---|---|---|---|
+| Scope & Entry | US-001, AC-001 | PAGE-001 | CONSISTENT | All declared platforms and ACs are covered |
+| Data & Fields | AC-001 | PAGE-001 | CONSISTENT | Fields and copy match requirements |
+| Actions & Flow | AC-001 | PAGE-001 | CONSISTENT | Sign-in action and transition match |
+| Business Rules & Boundaries | AC-001 | PAGE-001 | CONSISTENT | Validation and boundaries match |
+| States & Exceptions | AC-001 | PAGE-001 | CONSISTENT | Default state covered |
+| Platform & Role | web | PAGE-001 | CONSISTENT | Operator role on web matches |
+
+## Discrepancies & Decisions
+
+- Discrepancies: None
+"""
+
+
+def build_fixture(root: Path, audit: str | None = None, review_doc: str | None = None) -> None:
     scripts = root / "scripts"
     scripts.mkdir(parents=True)
     for name in ("check-figma-audit.py", "gate_common.py"):
@@ -163,7 +187,10 @@ def build_fixture(root: Path, audit: str | None = None) -> None:
     (design / "figma-code/PAGE-001.vue").write_text(VUE_PAGE, encoding="utf-8")
     evidence = root / "workflow/evidence"
     evidence.mkdir(parents=True)
-    (evidence / "06-figma-ui-review.md").write_text("UI reviewed\n", encoding="utf-8")
+    (evidence / "06-figma-ui-review.md").write_text(
+        UI_REVIEW_VALID if review_doc is None else review_doc,
+        encoding="utf-8",
+    )
 
 
 def run(root: Path) -> tuple[int, str]:
@@ -181,8 +208,8 @@ def main() -> int:
     try:
         build_fixture(root)
         code, output = run(root)
-        if code != 0:
-            failures.append("valid fixture: expected pass, got exit %d: %s" % (code, output))
+        if code != 0 or "consistency=CONSISTENT" not in output:
+            failures.append("valid fixture: expected pass with consistency=CONSISTENT, got exit %d: %s" % (code, output))
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -211,12 +238,111 @@ def main() -> int:
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
+    # Case 4: missing consistency check section in review report
+    root = Path(tempfile.mkdtemp())
+    try:
+        build_fixture(root, review_doc="UI reviewed\n")
+        code, output = run(root)
+        if code == 0 or "Requirements-UI Consistency Check" not in output:
+            failures.append("missing consistency section: expected failure, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 5: missing dimension + N/A without reason
+    root = Path(tempfile.mkdtemp())
+    try:
+        bad_review = UI_REVIEW_VALID.replace(
+            "| States & Exceptions | AC-001 | PAGE-001 | CONSISTENT | Default state covered |\n",
+            "| States & Exceptions | AC-001 | PAGE-001 | N/A | - |\n",
+        ).replace(
+            "| Platform & Role | web | PAGE-001 | CONSISTENT | Operator role on web matches |\n",
+            "",
+        )
+        build_fixture(root, review_doc=bad_review)
+        code, output = run(root)
+        if code == 0 or "Platform & Role" not in output or "N/A" not in output:
+            failures.append("missing dimension / N/A reason: expected failure, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 6: INCONSISTENT without documented discrepancy
+    root = Path(tempfile.mkdtemp())
+    try:
+        bad_review = UI_REVIEW_VALID.replace(
+            "- Overall consistency: CONSISTENT",
+            "- Overall consistency: INCONSISTENT",
+        ).replace(
+            "| Data & Fields | AC-001 | PAGE-001 | CONSISTENT | Fields and copy match requirements |",
+            "| Data & Fields | AC-001 | PAGE-001 | INCONSISTENT | - |",
+        )
+        build_fixture(root, review_doc=bad_review)
+        code, output = run(root)
+        if code == 0 or "discrepancy" not in output.lower():
+            failures.append("inconsistent without discrepancy: expected failure, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 7: CONSISTENT_WITH_DIFFS with documented discrepancy + APPROVED -> PASS + advisory
+    root = Path(tempfile.mkdtemp())
+    try:
+        diff_review = UI_REVIEW_VALID.replace(
+            "- Overall consistency: CONSISTENT",
+            "- Overall consistency: CONSISTENT_WITH_DIFFS",
+        ).replace(
+            "| Data & Fields | AC-001 | PAGE-001 | CONSISTENT | Fields and copy match requirements |",
+            "| Data & Fields | AC-001 | PAGE-001 | PARTIAL | UI-DIFF-001: helper caption shortened; accepted by reviewer |",
+        ).replace(
+            "- Discrepancies: None",
+            "| Diff ID | Dimension | Requirement vs UI | Impact | Decision / Disposition |\n"
+            "|---|---|---|---|---|\n"
+            "| UI-DIFF-001 | Data & Fields | Helper text shortened | Low | Accepted by reviewer |",
+        )
+        build_fixture(root, review_doc=diff_review)
+        code, output = run(root)
+        if code != 0 or "WARN (advisory):" not in output or "consistency=CONSISTENT_WITH_DIFFS" not in output:
+            failures.append("documented diffs allowed approved: expected pass+advisory, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 8: Chinese headings, conclusion, and dimension names
+    root = Path(tempfile.mkdtemp())
+    try:
+        zh_review = """# UI 评审报告与需求一致性检查
+
+- 变更 ID：demo
+- 评审人：设计负责人
+- 评审日期：2026-11-25
+- UI 评审状态：APPROVED
+- 总体一致性结论：CONSISTENT
+
+## 需求与 UI 一致性检查
+
+| 维度 | 需求依据 | UI 位置 | 状态 | 检查发现 / 差异说明 |
+|---|---|---|---|---|
+| 范围与入口覆盖 | US-001, AC-001 | PAGE-001 | CONSISTENT | 覆盖完整 |
+| 字段与信息展示 | AC-001 | PAGE-001 | CONSISTENT | 字段一致 |
+| 交互操作与流程跳转 | AC-001 | PAGE-001 | CONSISTENT | 交互一致 |
+| 业务规则与边界约束 | AC-001 | PAGE-001 | CONSISTENT | 规则一致 |
+| 状态与异常覆盖 | AC-001 | PAGE-001 | CONSISTENT | 状态一致 |
+| 角色权限与多端差异 | web | PAGE-001 | CONSISTENT | 角色与平台一致 |
+
+## 差异与评审决策
+
+- 差异：无
+"""
+        build_fixture(root, review_doc=zh_review)
+        code, output = run(root)
+        if code != 0 or "consistency=CONSISTENT" not in output:
+            failures.append("chinese review report: expected pass, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
     if failures:
         print("FIGMA_COVERAGE_FAILED")
         for failure in failures:
             print(" - " + failure)
         return 1
-    print("FIGMA_COVERAGE_PASSED (3 cases)")
+    print("FIGMA_COVERAGE_PASSED (8 cases)")
     return 0
 
 

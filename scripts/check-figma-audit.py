@@ -126,6 +126,159 @@ UI_SEC = ("## UI 评审", "## UI Review")
 COVERAGE_SEC = ("## 需求覆盖", "## Requirements Coverage")
 INPUT_SEC = ("## 设计输入与风格参考", "## Design Inputs and Style References")
 DIFF_SEC = ("## 差异与待确认", "## Differences and Pending Confirmation")
+CONSISTENCY_SEC = ("## 需求与 UI 一致性检查", "## Requirements-UI Consistency Check")
+DISCREPANCY_SEC = ("## 差异与评审决策", "## Discrepancies & Decisions")
+
+CONSISTENCY_DIMENSIONS = (
+    ("Scope & Entry", "范围与入口覆盖", ("scope", "entry", "范围", "入口")),
+    ("Data & Fields", "字段与信息展示", ("data", "field", "字段", "信息展示")),
+    ("Actions & Flow", "交互操作与流程跳转", ("action", "flow", "交互", "操作", "流程")),
+    ("Business Rules & Boundaries", "业务规则与边界约束", ("business rule", "boundar", "业务规则", "边界", "规则")),
+    ("States & Exceptions", "状态与异常覆盖", ("state", "exception", "状态", "异常")),
+    ("Platform & Role", "角色权限与多端差异", ("platform", "role", "角色", "权限", "多端", "平台")),
+)
+CONSISTENCY_STATUSES = {"CONSISTENT", "PARTIAL", "INCONSISTENT", "N/A"}
+CONSISTENCY_CONCLUSIONS = {"CONSISTENT", "CONSISTENT_WITH_DIFFS", "INCONSISTENT"}
+PLACEHOLDER_VALUES = {"", "-", "—", "none", "n/a", "无", "pending", "todo", "tbd"}
+
+
+def _is_placeholder_text(value: str) -> bool:
+    cleaned = value.strip().strip("`").strip().casefold()
+    if cleaned in PLACEHOLDER_VALUES:
+        return True
+    return bool(re.fullmatch(r"<[^>]+>", cleaned))
+
+
+def _match_consistency_dimension(label: str) -> str:
+    lowered = label.strip().strip("`").casefold()
+    for en_name, zh_name, keywords in CONSISTENCY_DIMENSIONS:
+        if lowered == en_name.casefold() or lowered == zh_name.casefold():
+            return en_name
+        if any(k in lowered for k in keywords):
+            return en_name
+    return ""
+
+
+def validate_ui_review_consistency(
+    review_path: Path, require_check: bool
+) -> tuple[str, list[str], list[str]]:
+    """Validate the 6-dimension Requirements-UI Consistency Check in the UI review report."""
+    rev_errors: list[str] = []
+    rev_advisories: list[str] = []
+    review_text = review_path.read_text(encoding="utf-8", errors="replace")
+    cons_section = section_any(review_text, *CONSISTENCY_SEC)
+    if not cons_section:
+        if require_check:
+            rev_errors.append(
+                f"UI review report ({review_path.name}) must include "
+                "'## Requirements-UI Consistency Check' / '## 需求与 UI 一致性检查' "
+                "(use templates/change-assets/evidence/ui-review.md)"
+            )
+        return "", rev_errors, rev_advisories
+
+    m_overall = re.search(
+        r"^- (?:总体一致性结论|Overall consistency)[:：]\s*`?([A-Za-z_]+)`?\s*$",
+        review_text,
+        re.M | re.I,
+    )
+    overall = m_overall.group(1).strip().upper() if m_overall else ""
+    if not overall:
+        rev_errors.append(
+            f"UI review report ({review_path.name}) is missing "
+            "'- Overall consistency: CONSISTENT | CONSISTENT_WITH_DIFFS | INCONSISTENT' / '- 总体一致性结论：'"
+        )
+    elif overall not in CONSISTENCY_CONCLUSIONS:
+        rev_errors.append(
+            f"UI review report ({review_path.name}): Overall consistency {overall!r} must be one of "
+            f"{sorted(CONSISTENCY_CONCLUSIONS)}"
+        )
+
+    header = table_header(cons_section)
+    rows = table_rows(cons_section, skip_first=("Dimension", "维度", "检查维度"))
+    dim_i = header_index(header, "dimension") if header else -1
+    if dim_i < 0 and header:
+        dim_i = header_index(header, "维度")
+    status_i = header_index(header, "status") if header else -1
+    if status_i < 0 and header:
+        status_i = header_index(header, "状态")
+    find_i = header_index(header, "finding") if header else -1
+    if find_i < 0 and header:
+        find_i = header_index(header, "discrepancy")
+    if find_i < 0 and header:
+        find_i = header_index(header, "差异")
+    if find_i < 0 and header:
+        find_i = header_index(header, "发现")
+    if find_i < 0 and header:
+        find_i = header_index(header, "说明")
+
+    if dim_i < 0 or status_i < 0 or find_i < 0:
+        rev_errors.append(
+            f"UI review report ({review_path.name}) Requirements-UI Consistency Check table must include "
+            "Dimension, Status, and Findings / Discrepancy columns"
+        )
+        return overall, rev_errors, rev_advisories
+
+    seen_dims: dict[str, tuple[str, str]] = {}
+    flagged_dims: list[tuple[str, str, str]] = []
+    for cells in rows:
+        dim_raw = cell_at(cells, dim_i)
+        dim_key = _match_consistency_dimension(dim_raw)
+        if not dim_key:
+            continue
+        status = cell_at(cells, status_i).strip().strip("`").upper()
+        findings = cell_at(cells, find_i).strip()
+        seen_dims[dim_key] = (status, findings)
+        if status not in CONSISTENCY_STATUSES:
+            rev_errors.append(
+                f"Requirements-UI Consistency Check ({dim_key}): invalid Status {status!r} "
+                f"(allowed: {', '.join(sorted(CONSISTENCY_STATUSES))})"
+            )
+        elif status == "N/A" and _is_placeholder_text(findings):
+            rev_errors.append(
+                f"Requirements-UI Consistency Check ({dim_key}): N/A requires a concrete reason in Findings / Discrepancy"
+            )
+        elif status in {"PARTIAL", "INCONSISTENT"}:
+            flagged_dims.append((dim_key, status, findings))
+
+    for en_name, zh_name, _ in CONSISTENCY_DIMENSIONS:
+        if en_name not in seen_dims:
+            rev_errors.append(
+                f"Requirements-UI Consistency Check is missing required dimension: {en_name} ({zh_name})"
+            )
+
+    disc_section = section_any(review_text, *DISCREPANCY_SEC)
+    disc_rows = [
+        r for r in table_rows(disc_section, skip_first=("Diff ID", "差异 ID", "差异编号"))
+        if any(not _is_placeholder_text(c) for c in r)
+    ]
+
+    if flagged_dims and overall == "CONSISTENT":
+        rev_errors.append(
+            "Requirements-UI Consistency Check: Overall consistency cannot be CONSISTENT when "
+            "dimension(s) are PARTIAL or INCONSISTENT: "
+            + ", ".join(f"{d}={s}" for d, s, _ in flagged_dims)
+        )
+
+    needs_discrepancy = bool(flagged_dims) or overall in {"CONSISTENT_WITH_DIFFS", "INCONSISTENT"}
+    if needs_discrepancy:
+        missing_notes = [d for d, _, f in flagged_dims if _is_placeholder_text(f)]
+        if missing_notes and not disc_rows:
+            rev_errors.append(
+                "Requirements-UI Consistency Check: PARTIAL/INCONSISTENT dimension(s) must document "
+                "a concrete discrepancy in Findings / Discrepancy or Discrepancies & Decisions: "
+                + ", ".join(missing_notes)
+            )
+        elif not flagged_dims and not disc_rows:
+            rev_errors.append(
+                f"Requirements-UI Consistency Check: Overall consistency is {overall} but no discrepancy is documented"
+            )
+        else:
+            rev_advisories.append(
+                f"Requirements-UI consistency is {overall} with documented discrepancies "
+                "(allowed to proceed when reviewer approves)."
+            )
+
+    return overall, rev_errors, rev_advisories
 
 
 def table_rows(section_text, skip_first=()):
@@ -882,6 +1035,7 @@ if not html_source:
 
 # --- UI review ---
 ui_section = section_any(text, *UI_SEC)
+consistency_conclusion = ""
 if not re.search(r"^- (?:UI 评审状态|UI review status)[:：]\s*APPROVED\s*$", ui_section, re.M):
     errors.append("UI Review must mark '- UI 评审状态：APPROVED' / '- UI review status: APPROVED'")
 if not re.search(r"^- (?:评审人|Reviewer)[:：]\s*.+$", ui_section, re.M):
@@ -891,8 +1045,20 @@ if not m:
     errors.append("UI Review is missing '- 评审证据：' / '- Review evidence: '")
 else:
     ev = m.group(1).strip()
-    if not resolve_asset(ev) and not (base / ev).is_file() and not (ROOT / ev).is_file():
+    ev_clean = ev.strip("`").strip()
+    review_path = resolve_asset(ev) or (
+        (base / ev_clean) if (base / ev_clean).is_file() else (
+            (ROOT / ev_clean) if (ROOT / ev_clean).is_file() else None
+        )
+    )
+    if not review_path:
         errors.append(f"UI review evidence file does not exist: {ev}")
+    else:
+        consistency_conclusion, rev_errors, rev_advisories = validate_ui_review_consistency(
+            review_path, require_check=require_framework
+        )
+        errors.extend(rev_errors)
+        advisories.extend(rev_advisories)
 if coverage_section and not re.search(r"^- (?:覆盖评审状态|Coverage review status)[:：]\s*APPROVED\s*$", ui_section, re.M):
     errors.append("UI Review must mark '- 覆盖评审状态：APPROVED' / '- Coverage review status: APPROVED' after the owner confirms requirement coverage is complete and consistent")
 if coverage_section and not re.search(r"^- (?:覆盖评审人|Coverage reviewed by)[:：]\s*.+$", ui_section, re.M):
@@ -915,6 +1081,7 @@ if errors or (strict and warnings):
     print(f"UI design contract check failed: {len(errors)} error(s), {len(warnings)} warning(s).")
     sys.exit(1)
 source_label = "Design-to-HTML" if html_source else "Figma"
+consistency_suffix = f", consistency={consistency_conclusion}" if consistency_conclusion else ""
 print(f"UI design contract passed ({source_label}): {len(pages)} PAGE(s), {len(color_rows)} color token(s), "
       f"{len(type_rows)} text style(s), {len(code_text_by_page)} design-code file(s), "
-      f"{len(layout_pairs)} assertion(s), {len(set(p for p in page_platforms if p))} platform(s).")
+      f"{len(layout_pairs)} assertion(s), {len(set(p for p in page_platforms if p))} platform(s){consistency_suffix}.")

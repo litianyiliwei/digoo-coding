@@ -505,6 +505,7 @@
       ],
       "outputs": [
         "openspec/changes/<change-id>/design/figma-audit.md (the sole UI contract (single file): design source and HTML provenance (User-provided HTML / AI-authored from requirements / Figma-to-HTML) plus platform selection, target framework/transcription notes, PAGE list per platform, actual token values, text styles, block specs for each PAGE, design code notes, assertion scope, state coverage and decisions, requirements coverage matrix (every AC/US per declared platform with FULL or N/A + reason and every PAGE back-mapped), asset list, HTML render/measure records or MCP read records, deviations and pending confirmations, UI review APPROVED incl. coverage review; N/A + reason when there is no UI)",
+        "workflow/evidence/06-figma-ui-review.md (UI review report authored from templates/change-assets/evidence/ui-review.md: mandatory 6-dimension Requirements-UI Consistency Check, discrepancy list, and Overall consistency conclusion; also presented directly in the review handoff conversation)",
         "openspec/changes/<change-id>/design/ui-html/ (HTML source: README.md + index.html review entry + tokens.css + one self-contained PAGE-00N.html per PAGE per platform under <platform>/ subdirectories; user-provided HTML is normalized here with supplier/date; omitted only for a legacy direct Figma source)",
         "openspec/changes/<change-id>/design/figma-code/ (README.md + one PAGE-00N.vue per PAGE (.tsx for a React stack); target-framework design code transcribed in 06 from the HTML design documents (or from Figma get_design_context when that source is selected); 08 ports it directly and only adds business logic)",
         "openspec/changes/<change-id>/design/figma-layout.csv (compact assertion table: page_id/platform/viewport/route/element_id/figma_node_id/x/y/width/height/dom_selector/assert_geometry/assert_text/tolerance_px/text_content/font_size/font_weight/notes; in HTML mode figma_node_id stores the HTML data-node-id; 06 may leave route/dom_selector as PENDING, 07 fills them in)",
@@ -515,13 +516,13 @@
         "PAGE IDs and the per-platform page set are frozen in 06; 07 initializes PAGE→AC in traceability.csv; 08–10 are read-only and do not add or rename PAGEs",
         "Visual conventions come from the Visual Conventions section of docs/architecture/frontend-conventions.md and the actual token values in figma-audit.md; the HTML review entry (including Figma-to-HTML converted pages) and figma-code/ are the final reference for visuals/components/variables; do not maintain design-tokens.json or scattered token/contract JSON; screenshots are not gate evidence"
       ],
-      "approval": "UI Changes: the user (design owner) completes UI review on the HTML review entry (including Figma-to-HTML converted pages), marks it APPROVED, and confirms `Coverage review status: APPROVED` (every AC/US per declared platform and every PAGE back-mapped); the UI design audit must pass. No-UI Changes may skip the stage with a machine-verified no-UI check.",
+      "approval": "UI Changes: the user (design owner) completes UI review on the HTML review entry (including Figma-to-HTML converted pages), reviews the 6-dimension Requirements-UI Consistency Check in 06-figma-ui-review.md and the handoff conversation, marks it APPROVED (documented differences do not block approval), and confirms `Coverage review status: APPROVED` (every AC/US per declared platform and every PAGE back-mapped); the UI design audit must pass. No-UI Changes may skip the stage with a machine-verified no-UI check.",
       "conditional": {
         "skip_when": "no_ui",
         "skip_command": "workflow.py skip-stage --step 06-figma-design-review --evidence workflow/evidence/06-figma-design-review-skip.json",
         "required_check": "check-figma-audit.py --change <change-id> --strict --no-ui --reason \"<reason>\" (exit 0 and log present)"
       },
-      "gate": "scripts/check-figma-audit.py --change <change-id> --strict --require-framework (design source and HTML provenance (user-provided HTML / AI-authored / Figma-to-HTML) + declared platform coverage + requirements coverage matrix (every AC/US per declared platform with FULL or N/A + reason, every PAGE back-mapped, block IDs present in figma-layout.csv, coverage review APPROVED) + target framework/transcription + actual token values + per-PAGE specs + per-PAGE code in figma-code/ + platform/viewport/geometry/text/selector completeness of the figma-layout.csv assertion table + state decisions + UI review APPROVED); workflow.py automatically rechecks baseline-binding.json (requirement phase)"
+      "gate": "scripts/check-figma-audit.py --change <change-id> --strict --require-framework (design source and HTML provenance (user-provided HTML / AI-authored / Figma-to-HTML) + declared platform coverage + requirements coverage matrix (every AC/US per declared platform with FULL or N/A + reason, every PAGE back-mapped, block IDs present in figma-layout.csv, coverage review APPROVED) + 6-dimension Requirements-UI Consistency Check in 06-figma-ui-review.md (documented differences emit advisory warning and allow APPROVED) + target framework/transcription + actual token values + per-PAGE specs + per-PAGE code in figma-code/ + platform/viewport/geometry/text/selector completeness of the figma-layout.csv assertion table + state decisions + UI review APPROVED); workflow.py automatically rechecks baseline-binding.json (requirement phase)"
     },
     {
       "step": "07",
@@ -1259,6 +1260,12 @@
         "10"
       ],
       "evidence_only": false
+    },
+    {
+      "step": "06",
+      "artifact": "workflow/evidence/06-figma-ui-review.md",
+      "consumed_by": [],
+      "evidence_only": true
     },
     {
       "step": "07",

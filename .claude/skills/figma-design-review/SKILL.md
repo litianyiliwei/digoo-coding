@@ -31,16 +31,20 @@ Establish the frozen per-platform PAGE set, self-contained HTML design documents
 5. **Single UI Contract (`design/figma-audit.md`)**:
    - Populate actual token values, text styles, PAGE list, design code notes, `## Assertion Scope` (referencing `figma-layout.csv`), state coverage (routine states such as loading/empty/error/toast/skeleton may be filled with project tokens and recorded as `UI-DERIVED (routine)` without an approver; non-routine derived modals/states still require a new PAGE or `UI-DERIVED` with approver), `## Requirements Coverage` (every AC/US per declared platform `FULL` or `N/A + reason`, every PAGE back-mapped), asset list (`design/figma-assets/` for real image/SVG only; **never save screenshots**), render/measure records, and UI review approval.
    - `docs/product/open-questions.md` is append-only for unresolved page questions.
-6. **Stage-End Gates**:
+6. **Requirements-vs-UI Consistency Check (`workflow/evidence/06-figma-ui-review.md`)**:
+   - Mandatory before review handoff: compare Stage 05 requirements (`proposal.md`, `specs/<capability>/spec.md`, `design/user-stories.md`, and referenced `FLOW/NODE/DO/BR/ROLE` IDs) against Stage 06 UI artifacts (`design/ui-html/`, `design/figma-code/`, `design/figma-audit.md`) across all 6 dimensions: `Scope & Entry`, `Data & Fields`, `Actions & Flow`, `Business Rules & Boundaries`, `States & Exceptions`, and `Platform & Role`.
+   - Write the structured 6-dimension table, discrepancy list (referencing `UI-DIFF-###` or `None`), and `- Overall consistency:` (`CONSISTENT` | `CONSISTENT_WITH_DIFFS` | `INCONSISTENT`) into the UI review report referenced by `Review evidence` using `templates/change-assets/evidence/ui-review.md`.
+   - Running the comparison and recording discrepancies is mandatory; documented differences do **not** block the user from marking `UI review status: APPROVED` when they accept the differences.
+7. **Stage-End Gates**:
    - `python scripts/check-figma-audit.py --change <change-id> --strict --require-framework`
    - `python scripts/check-method-evidence.py --step 06-figma-design-review --evidence workflow/evidence/<change-id>/06-figma-design-review.json`
 
 ## Input/Output/Handoff Contract
 - **Inputs**: Run `python scripts/agent-context.py --stage 06 --change <change-id>` for the lean read set.
-- **Outputs**: `design/figma-audit.md`, `design/ui-html/` (omitted only for legacy direct Figma), `design/figma-code/`, `design/figma-layout.csv`, and `design/figma-assets/README.md` (only when real image/SVG assets exist).
+- **Outputs**: `design/figma-audit.md`, `workflow/evidence/06-figma-ui-review.md` (UI review report with 6-dimension Requirements-UI Consistency Check), `design/ui-html/` (omitted only for legacy direct Figma), `design/figma-code/`, `design/figma-layout.csv`, and `design/figma-assets/README.md` (only when real image/SVG assets exist).
 - **Downstream Handoff**: Frozen per-platform PAGEs, tokens, target-framework design code, and layout assertion table for Stage 07 (consumed offline by default).
 - **Review & Boundaries**:
   - Generate `workflow/evidence/<change-id>/06-figma-design-review.json` (set `approval.required=true` for UI Changes) and run:
     `python scripts/workflow.py request-review --step 06-figma-design-review --change-id <change-id> --evidence workflow/evidence/<change-id>/06-figma-design-review.json --summary "<summary>"`
-  - Present `templates/workflow/step-handoff-report.md` and end the turn.
+  - Present `templates/workflow/step-handoff-report.md` **and** explicitly output the 6-dimension Requirements-vs-UI consistency check table, documented discrepancies, and overall consistency conclusion in the conversation before ending the turn.
   - Under `standard` policy, run `approve` and `transition` only after explicit user approval. Under `risk-based` policy (`STATUS=RISK_BASED_FAST_TRACK`), `transition` may run after gates pass. Follow `AGENTS.md`.

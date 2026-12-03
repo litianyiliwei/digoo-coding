@@ -23,7 +23,9 @@
 - Upstream requirements/stories/ACs:
 - Artifact IDs of this stage:
 - Downstream consumption relationships:
-- UI consistency (when UI is involved): assertion coverage of `figma-code/` / `figma-layout.csv`, max deviation and difference conclusions of `figma-layout-check.json` (paths and conclusions; no screenshots)
+- UI consistency (when UI is involved):
+  - Stage 06 Requirements-vs-UI consistency check: 6-dimension check table (`Scope & Entry`, `Data & Fields`, `Actions & Flow`, `Business Rules & Boundaries`, `States & Exceptions`, `Platform & Role`), documented discrepancies (`UI-DIFF-###` or `None`), overall conclusion (`CONSISTENT` / `CONSISTENT_WITH_DIFFS` / `INCONSISTENT`), and report path (`workflow/evidence/06-figma-ui-review.md`)
+  - Stage 08–10 runtime UI fidelity: assertion coverage of `figma-code/` / `figma-layout.csv`, max deviation and difference conclusions of `figma-layout-check.json` (paths and conclusions; no screenshots)
 - Uncovered/not-applicable items and reasons:
 
 ## 4. Method Evidence

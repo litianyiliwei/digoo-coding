@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.0",
   "state_schema": "2.0",
   "migrations": [],
   "files": [
@@ -62,7 +62,7 @@
     {
       "path": ".claude/skills/figma-design-review/SKILL.md",
       "install": ".claude/skills/figma-design-review/SKILL.md",
-      "sha256": "257d0cf62338a03a7ffe4b66bf453463ed360d394e6d637f36348bd7f4b40bcf",
+      "sha256": "e7973707f661dbd1f25489aeed82bbf9f10c9c25da2ed48bc12f196e56a85b45",
       "class": "toolkit",
       "vendor": true
     },
@@ -153,7 +153,7 @@
     {
       "path": "process/OUTPUT-TEMPLATE-MATRIX.csv",
       "install": "process/OUTPUT-TEMPLATE-MATRIX.csv",
-      "sha256": "4fe38ba766aa93d1c9b8b4f7a2b0a28c2931e38cf88b1b872c74295f56e83ee0",
+      "sha256": "8b8b20b31a6b75d20faab3eaab3ef18cfb5b02e2dfd9d5007bc956109dffb96d",
       "class": "toolkit",
       "vendor": true
     },
@@ -174,14 +174,14 @@
     {
       "path": "process/PROCESS-MAP-zh.md",
       "install": "process/PROCESS-MAP-zh.md",
-      "sha256": "a5e8bdb7a8183d7f052113feee1d57e1554d91c5e82e473817313ad06ed99bc8",
+      "sha256": "4702ab7d9b91f81a3e1ae1bf957a7e61d005bf8d804b9ff59d18469f16bf9189",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "process/PROCESS-MAP.md",
       "install": "process/PROCESS-MAP.md",
-      "sha256": "232a78b6b93c1001e210a8470295b60d3c28ada3e65896b4e0ff30ba40197b14",
+      "sha256": "32ff2b506da12deeaa20ba9d158d9bf9a40285f803f4b732acc2ffa99331527d",
       "class": "toolkit",
       "vendor": true
     },
@@ -209,7 +209,7 @@
     {
       "path": "process/STAGE-IO-OVERVIEW.md",
       "install": "process/STAGE-IO-OVERVIEW.md",
-      "sha256": "b67cb62ebe70592e4df7b3a994f78225d82672ff65f2de88093ee8e482498902",
+      "sha256": "9593a56bf277acdcffb4c6b87727e1c8b11a71ef6fceb4886bfc6ce145f2e6aa",
       "class": "generated",
       "vendor": true
     },
@@ -223,7 +223,7 @@
     {
       "path": "process/STEP-ARTIFACT-CONTRACTS.json",
       "install": "process/STEP-ARTIFACT-CONTRACTS.json",
-      "sha256": "413f0fad5067b28f55a727ba7295672c8b9a9105a0b25a145b059f9b68e0164f",
+      "sha256": "409bb4203e5776e753c379fe83591f9bc60064ad830f21b779a74b1a9e5d4528",
       "class": "toolkit",
       "vendor": true
     },
@@ -265,7 +265,7 @@
     {
       "path": "process/TOOLKIT-CHANGELOG.md",
       "install": "process/TOOLKIT-CHANGELOG.md",
-      "sha256": "8b357d8aea7f9c5b0cc8fc776fc8ef397a112fa5034dddda30b0fe3f0902ae16",
+      "sha256": "cf5072fafe5ad42cff3d6f8681093db967e4eb43ee043a0cd913233e702ca3b5",
       "class": "toolkit",
       "vendor": true
     },
@@ -335,7 +335,7 @@
     {
       "path": "prompts/06-figma-design-review.md",
       "install": "prompts/06-figma-design-review.md",
-      "sha256": "cb14bba5ba9c477236773dd11bf020c0915c213b93f8f8ca4efe3e460db53672",
+      "sha256": "1be632d96751f01aea09fea9f5fa05e985ed721ee2dc3629403672d768522b39",
       "class": "toolkit",
       "vendor": true
     },
@@ -489,7 +489,7 @@
     {
       "path": "scripts/check-figma-audit.py",
       "install": "scripts/check-figma-audit.py",
-      "sha256": "2ddc011ed2862f9cefd88fdabca83720893bdbe41b2e81c12471672e5de9d024",
+      "sha256": "998ce4485f3da9a2ca757a74e10c29a2659e9c6c1bccaaf02bf93f1491817f3d",
       "class": "toolkit",
       "vendor": true
     },
@@ -874,7 +874,7 @@
     {
       "path": "scripts/test-figma-coverage.py",
       "install": "scripts/test-figma-coverage.py",
-      "sha256": "269d8a96a6d9d3f591cf45b47b984658992c8f8749eb54ebed7da77214e5ea28",
+      "sha256": "28faa9c022473f18c716d516d5a3ce99d68d968e12c1a561c3dfcf71c8a3ee81",
       "class": "toolkit",
       "vendor": true
     },
@@ -1140,7 +1140,7 @@
     {
       "path": "templates/change-assets/design/figma-audit.md",
       "install": "templates/change-assets/design/figma-audit.md",
-      "sha256": "1c24dd93b51deb4e081821e7cf3d07fc45ab89b83a2e40bb16a1a62a0c1c91c1",
+      "sha256": "b8be5afb5f830afcabd4eed601ded1ade8cebfc19eb3cf5f72f14dc51d3222fc",
       "class": "toolkit",
       "vendor": true
     },
@@ -1253,6 +1253,13 @@
       "path": "templates/change-assets/evidence/code-review.md",
       "install": "templates/change-assets/evidence/code-review.md",
       "sha256": "b133a5b843089e80b4589f972714bc5f8c2223e5aac237f531f1eb5d0ab166c6",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
+      "path": "templates/change-assets/evidence/ui-review.md",
+      "install": "templates/change-assets/evidence/ui-review.md",
+      "sha256": "44f4cb2745c967ed20ac9522628641291f8aad81887788175395a9f2830da280",
       "class": "toolkit",
       "vendor": true
     },
@@ -1700,7 +1707,7 @@
     {
       "path": "templates/workflow/step-handoff-report.md",
       "install": "templates/workflow/step-handoff-report.md",
-      "sha256": "e7e306685ea9e33a7f82dfd777d6d8593c0534c6df7cee72f027d078e6bd62c9",
+      "sha256": "461cf1677a28bff849d689b826140b699a5e3f5d663c0e13d3df341819b7677b",
       "class": "toolkit",
       "vendor": true
     },
