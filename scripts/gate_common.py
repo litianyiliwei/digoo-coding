@@ -348,13 +348,107 @@ def excluded(relpath: str, change_id: str) -> bool:
     )
 
 
-def enumerate_files(root: Path | None = None, change_id: str = "") -> dict[str, str]:
-    """Hash tracked and untracked files via git, applying ``excluded`` and skipping missing."""
+SUBREPO_SKIP_DIRS = {
+    ".git", "node_modules", "dist", "build", "target", ".venv", "venv",
+    "__pycache__", "workflow", "openspec", "_trash", ".superpowers",
+}
+
+
+def _extract_candidate_paths(obj, out: list[str]) -> None:
+    if isinstance(obj, str):
+        val = _posix(obj).strip().strip("/")
+        if val and not val.startswith("/") and ".." not in val.split("/"):
+            out.append(val)
+    elif isinstance(obj, list):
+        for item in obj:
+            _extract_candidate_paths(item, out)
+    elif isinstance(obj, dict):
+        for key in ("path", "root", "dir", "repo", "roots", "repos", "subrepos", "extensions"):
+            if key in obj:
+                _extract_candidate_paths(obj[key], out)
+        # Handle dicts mapping role/name -> path string (e.g. code-layout.json roots)
+        for val in obj.values():
+            if isinstance(val, str):
+                _extract_candidate_paths(val, out)
+
+
+def _walk_for_subrepos(base: Path, start: Path, found: set[str], max_depth: int = 3) -> None:
+    base_res = base.resolve()
+    try:
+        start_res = start.resolve()
+        start_res.relative_to(base_res)
+    except (OSError, ValueError):
+        return
+    if not start_res.is_dir():
+        return
+    # Walk UP from start to base (exclusive) in case start is inside a nested git repo
+    cur = start_res
+    while cur != base_res:
+        if (cur / ".git").exists():
+            found.add(cur.relative_to(base_res).as_posix())
+            return
+        cur = cur.parent
+    # Walk DOWN up to max_depth looking for nested .git directories/files
+    def _descend(dir_path: Path, depth: int) -> None:
+        if depth > max_depth:
+            return
+        try:
+            entries = sorted(dir_path.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+            if entry.name in SUBREPO_SKIP_DIRS:
+                continue
+            if (entry / ".git").exists():
+                try:
+                    found.add(entry.resolve().relative_to(base_res).as_posix())
+                except ValueError:
+                    pass
+                continue
+            _descend(entry, depth + 1)
+
+    _descend(start_res, 1)
+
+
+def discover_subrepos(root: Path | None = None) -> list[str]:
+    """Discover nested Git repositories from code-layout.json and project-extensions.json."""
     base = _resolve(root)
+    candidates: list[str] = []
+    try:
+        layout = load_code_layout(base)
+    except RuntimeError:
+        layout = None
+    if isinstance(layout, dict):
+        for key in ("roots", "subrepos"):
+            if key in layout:
+                _extract_candidate_paths(layout[key], candidates)
+    for ext_rel in ("project-extensions.json", "docs/architecture/project-extensions.json"):
+        ext_path = base / ext_rel
+        if ext_path.is_file():
+            try:
+                ext_data = json.loads(ext_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                ext_data = None
+            if ext_data is not None:
+                _extract_candidate_paths(ext_data, candidates)
+
+    found: set[str] = set()
+    for rel in candidates:
+        # Strip trailing glob markers like /** if present
+        clean = rel[:-3].rstrip("/") if rel.endswith("/**") else rel
+        if not clean or "*" in clean or "?" in clean:
+            continue
+        _walk_for_subrepos(base, base / clean, found)
+    return sorted(found)
+
+
+def _git_ls_files(repo_dir: Path) -> list[str]:
     try:
         proc = subprocess.run(
             ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-            cwd=str(base),
+            cwd=str(repo_dir),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -362,24 +456,34 @@ def enumerate_files(root: Path | None = None, change_id: str = "") -> dict[str, 
             check=False,
         )
     except OSError as exc:
-        raise RuntimeError(f"git ls-files failed in {base}: {exc}") from exc
+        raise RuntimeError(f"git ls-files failed in {repo_dir}: {exc}") from exc
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip() or "unknown git error"
-        raise RuntimeError(f"git ls-files failed in {base}: {detail}")
-    files = {}
-    for entry in proc.stdout.split("\0"):
-        if not entry:
-            continue
-        relpath = _posix(entry)
-        if excluded(relpath, change_id):
-            continue
-        path = base / relpath
-        if not path.is_file():
-            continue
-        try:
-            files[relpath] = hashlib.sha256(path.read_bytes()).hexdigest()
-        except OSError as exc:
-            raise RuntimeError(f"cannot read {path}: {exc}") from exc
+        raise RuntimeError(f"git ls-files failed in {repo_dir}: {detail}")
+    return [entry for entry in proc.stdout.split("\0") if entry]
+
+
+def enumerate_files(root: Path | None = None, change_id: str = "") -> dict[str, str]:
+    """Hash tracked and untracked files via git (root + nested subrepos), applying ``excluded``."""
+    base = _resolve(root)
+    files: dict[str, str] = {}
+
+    def _collect(repo_dir: Path, prefix: str = "") -> None:
+        for entry in _git_ls_files(repo_dir):
+            relpath = _posix(f"{prefix}/{entry}" if prefix else entry)
+            if excluded(relpath, change_id):
+                continue
+            path = base / relpath
+            if not path.is_file():
+                continue
+            try:
+                files[relpath] = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError as exc:
+                raise RuntimeError(f"cannot read {path}: {exc}") from exc
+
+    _collect(base)
+    for subrepo in discover_subrepos(base):
+        _collect(base / subrepo, prefix=subrepo)
     return {relpath: files[relpath] for relpath in sorted(files)}
 
 

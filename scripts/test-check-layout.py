@@ -198,6 +198,15 @@ class CheckLayoutTests(unittest.TestCase):
         module = load(self.root)
         self.assertEqual(1, module.main(["--mode", "project"]))
 
+    def test_root_flag_allows_isolated_project_check(self):
+        """TK-006: check-layout.py --mode project --root <tmp> works without copying scripts."""
+        make_project_root(self.root)
+        # Load with a different default ROOT to verify --root overrides it
+        module = load(Path(__file__).resolve().parents[1])
+        self.assertEqual(0, module.main(["--mode", "project", "--root", str(self.root)]))
+        (self.root / "undeclared-dir").mkdir()
+        self.assertEqual(1, module.main(["--mode", "project", "--root", str(self.root)]))
+
     def test_project_mode_rejects_marker_with_trailing_text(self):
         make_project_root(self.root)
         (self.root / "AGENTS.md").write_text(

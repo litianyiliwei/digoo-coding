@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail-closed workflow state machine, guards and SHA-256 handoff manifests."""
 from __future__ import annotations
-import argparse, hashlib, json, os, re, sys, time, subprocess
+import argparse, hashlib, json, os, re, shutil, sys, time, subprocess
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -453,6 +453,8 @@ VOLATILE_ARTIFACTS={
     'docs/architecture/constraint-registry.json',
     'docs/product/BASELINE-INDEX.md',
     'docs/project/toolchain-report.md',
+    'docs/product/capabilities.csv',
+    'docs/product/modules.csv',
 }
 
 def volatile_artifacts():
@@ -481,7 +483,35 @@ def annotate_mutable_artifacts(artifacts,sid,cid=None):
         if volatile: item['volatile']=True
     return artifacts
 
-def missing_declared_outputs(evidence,sid,cid=None):
+def resolve_archived_change_path(rel_path, step_id=None):
+    """Resolve a repo-relative file path, allowing a unique OpenSpec archive match for Stage 10."""
+    norm=norm_path(rel_path)
+    direct=(ROOT/norm).resolve()
+    try: direct.relative_to(ROOT.resolve())
+    except ValueError: raise ValueError(f'Path escapes project root: {rel_path}')
+    if direct.is_file():
+        return direct
+    if step_id=='10-acceptance-audit':
+        m=re.match(r'^openspec/changes/([^/]+)/(.+)$',norm)
+        if m and m.group(1)!='archive':
+            cid_seg,sub=m.group(1),m.group(2)
+            archive_root=ROOT/'openspec'/'changes'/'archive'
+            if archive_root.is_dir():
+                matches=[]
+                for entry in sorted(archive_root.iterdir()):
+                    if entry.is_dir() and (entry.name==cid_seg or entry.name.endswith('-'+cid_seg)):
+                        cand=(entry/sub).resolve()
+                        try: cand.relative_to(ROOT.resolve())
+                        except ValueError: continue
+                        if cand.is_file():
+                            matches.append(cand)
+                if len(matches)==1:
+                    return matches[0]
+                if len(matches)>1:
+                    raise ValueError(f'Ambiguous archived artifact matches for {rel_path}: '+', '.join(relpath(x) for x in matches))
+    return None
+
+def missing_declared_outputs(evidence,sid,cid=None,*,ignore_volatile=False):
     declared=output_paths_for_step(sid,cid)
     if not declared:return []
     ready={norm_path(o.get('path','')) for o in evidence.get('outputs',[]) if o.get('status') in ('created','updated','verified')}
@@ -498,6 +528,8 @@ def missing_declared_outputs(evidence,sid,cid=None):
         return re.fullmatch(expression,candidate) is not None
     def satisfied(path):
         p=norm_path(path)
+        if ignore_volatile and is_volatile(p):
+            return True
         if p.endswith('/'):
             # Directory outputs are satisfied by any handed-off file under that directory.
             return p in waived or any(r.startswith(p) for r in ready)
@@ -836,6 +868,10 @@ def parse_evidence(path,step_id,change_id,require_approval=True,include_undeclar
                 artifacts.append({'path':child,'sha256':hash_file(f),'size_bytes':f.stat().st_size,'role':o.get('role','output')})
             continue
         if not op.is_file():
+            archived=resolve_archived_change_path(o['path'],step_id=step_id) if step_id=='10-acceptance-audit' else None
+            if archived is not None and archived.is_file():
+                artifacts.append({'path':out_rel,'sha256':hash_file(archived),'size_bytes':archived.stat().st_size,'role':o.get('role','output')})
+                continue
             if o.get('required',True): raise ValueError(f"Required output missing: {out_rel}")
             continue
         artifacts.append({'path':out_rel,'sha256':hash_file(op),'size_bytes':op.stat().st_size,'role':o.get('role','output')})
@@ -917,7 +953,7 @@ def cmd_request_review(args):
     if not ev_path.is_file():
         raise ValueError(f'Review evidence missing: {ev}; generate evidence and run the stage checks before request-review')
     e,artifacts=parse_evidence(ev_rel,sid,cid,require_approval=False)
-    missing_outputs=missing_declared_outputs(e,sid,cid)
+    missing_outputs=missing_declared_outputs(e,sid,cid,ignore_volatile=(sid=='10-acceptance-audit'))
     if missing_outputs:
         raise ValueError('Evidence omits declared stage outputs (mark N/A with waiver_reason when not applicable): '+', '.join(missing_outputs))
     if sid=='01-project-bootstrap':
@@ -1054,6 +1090,10 @@ def cmd_approve(args):
     print('APPROVER='+approver)
     print('APPROVED_AT='+approved_at)
     print('EVIDENCE='+relpath(ev))
+    if getattr(args,'transition',False):
+        stage_ev=getattr(args,'stage_evidence',None) or entry.get('evidence') or default_evidence_path(s,sid,cid)
+        tr_args=argparse.Namespace(step=sid,evidence=stage_ev,change_id=cid)
+        return cmd_transition(tr_args)
     if sid=='03-project-architecture-baseline':
         print(f'FREEZE_BEFORE_TRANSITION=python scripts/baseline-governance.py freeze --promote-drafts --approved-by "{approver}" --approved-at {approved_at} --evidence {relpath(ev)}')
     print(f'NEXT=python scripts/workflow.py transition --step {sid} --evidence <stage evidence>'+(f' --change-id {cid}' if cid else ''))
@@ -1098,14 +1138,21 @@ def cmd_handoff_verify(args):
     print('HANDOFF_INVALID'); [print(' - '+e) for e in errs]; return 4
 
 def verify_review_targets(rec):
+    step_id=rec.get('step_id')
     for target in rec.get('targets',[]) or []:
         if not isinstance(target,dict) or not target.get('path'): continue
-        path=(ROOT/target['path']).resolve()
-        try: path.relative_to(ROOT.resolve())
-        except ValueError: raise ValueError('Review target escapes project root: '+str(target.get('path')))
-        if not path.is_file(): raise ValueError('Reviewed artifact is missing: '+str(target.get('path')))
+        raw=str(target['path'])
+        if is_volatile(raw): continue
+        try:
+            path=resolve_archived_change_path(raw,step_id=step_id)
+        except ValueError as exc:
+            if 'escapes project root' in str(exc):
+                raise ValueError('Review target escapes project root: '+raw)
+            raise
+        if path is None or not path.is_file():
+            raise ValueError('Reviewed artifact is missing: '+raw)
         if target.get('sha256') and hash_file(path)!=target['sha256']:
-            raise ValueError('Artifact changed since approval; re-run request-review: '+str(target.get('path')))
+            raise ValueError('Artifact changed since approval; re-run request-review: '+raw)
 
 def cmd_skip_stage(args):
     """Skip a conditional stage with machine evidence (currently Stage 06 no-UI)."""
@@ -1372,7 +1419,7 @@ def cmd_transition(args):
                      allow_blocked_for_step=sid if (own_blocked and resolved) else None)
     if errs:
         print('TRANSITION_BLOCKED'); [print(' - '+e) for e in errs]; return 3
-    missing=missing_declared_outputs(e,sid,cid)
+    missing=missing_declared_outputs(e,sid,cid,ignore_volatile=(sid=='10-acceptance-audit'))
     if missing:
         raise ValueError('Evidence omits declared stage outputs (mark N/A with waiver_reason when not applicable): '+', '.join(missing))
     if sid=='01-project-bootstrap':
@@ -1962,6 +2009,42 @@ def cmd_check_coverage(args):
     print(f'QUESTION_COVERAGE_PASSED={args.step}')
     return 0
 
+def cmd_archive_change(args):
+    """Gate-protected OpenSpec archive: requires recorded Stage 10 user approval in workflow-state.json."""
+    s=load_state()
+    cid=(args.change_id or '').strip()
+    if not cid or '/' in cid or '\\' in cid or '..' in cid:
+        raise ValueError(f'Invalid change_id: {cid!r}')
+    rec=approval_record(s,'10-acceptance-audit',cid)
+    if not rec or not str(rec.get('approver','')).strip() or not str(rec.get('approved_at','')).strip():
+        raise ValueError(
+            f'Refusing to archive {cid}: Stage 10 (10-acceptance-audit) has no recorded user approval in workflow-state.json; '
+            'obtain explicit user approval and run workflow.py approve first'
+        )
+    openspec_bin=shutil.which('openspec')
+    if not openspec_bin:
+        raise RuntimeError('OpenSpec CLI (openspec) not found on PATH')
+    proc=subprocess.run(
+        [openspec_bin,'archive',cid,'-y'],
+        cwd=str(ROOT),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        timeout=60,
+        check=False,
+    )
+    if proc.stdout:
+        print(proc.stdout.rstrip())
+    if proc.stderr:
+        print(proc.stderr.rstrip(),file=sys.stderr)
+    if proc.returncode!=0:
+        raise RuntimeError(f'openspec archive failed for {cid} (exit={proc.returncode})')
+    append_event('archive_change',change_id=cid,approver=rec.get('approver',''),approved_at=rec.get('approved_at',''))
+    print(f'ARCHIVED={cid}')
+    return 0
+
 def cmd_set_approval_policy(args):
     s=load_state()
     policy=str(args.policy).strip().lower()
@@ -1988,7 +2071,7 @@ def main():
     p=sub.add_parser('handoff-create'); p.add_argument('--from-step',required=True,choices=ORDER); p.add_argument('--to-step',required=True,choices=ORDER); p.add_argument('--change-id'); p.add_argument('--baseline-version'); p.add_argument('--evidence',required=True)
     p=sub.add_parser('transition'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True); p.add_argument('--change-id')
     p=sub.add_parser('request-review'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--change-id'); p.add_argument('--summary',default=''); p.add_argument('--target',action='append',default=[]); p.add_argument('--evidence')
-    p=sub.add_parser('approve'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--approver',required=True); p.add_argument('--approved-at',default=None); p.add_argument('--evidence',default=None); p.add_argument('--note',default=''); p.add_argument('--change-id')
+    p=sub.add_parser('approve'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--approver',required=True); p.add_argument('--approved-at',default=None); p.add_argument('--evidence',default=None); p.add_argument('--note','--approval-note',dest='note',default=''); p.add_argument('--transition',action='store_true'); p.add_argument('--stage-evidence',default=None); p.add_argument('--change-id')
     p=sub.add_parser('set-project-name'); p.add_argument('--name',required=True)
     p=sub.add_parser('check-methods'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
     p=sub.add_parser('check-coverage'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
@@ -2000,16 +2083,17 @@ def main():
     p=sub.add_parser('reset-state'); p.add_argument('--reason',required=True); p.add_argument('--note'); p.add_argument('--clean',action='store_true')
     p=sub.add_parser('next-change'); p.add_argument('--change-id',required=True); p.add_argument('--note')
     p=sub.add_parser('abandon-change'); p.add_argument('--change-id',required=True); p.add_argument('--reason',required=True); p.add_argument('--note')
+    p=sub.add_parser('archive-change'); p.add_argument('--change-id',required=True)
     p=sub.add_parser('upgrade-state'); p.add_argument('--reason',required=True); p.add_argument('--note')
     p=sub.add_parser('start-change'); p.add_argument('--change-id',required=True); p.add_argument('--retry-abandoned',action='store_true'); p.add_argument('--waive-dependency',action='append',default=[]); p.add_argument('--reason',default=''); p.add_argument('--by',default=''); p.add_argument('--evidence',default=''); p.add_argument('--note',default='')
     sub.add_parser('list-changes')
     sub.add_parser('sync-baseline-index')
     args=ap.parse_args()
-    mutating={'transition','request-review','approve','set-project-name','set-approval-policy','migrate-state','recover-state','reopen','skip-stage','reset-state','next-change','abandon-change','upgrade-state','start-change','handoff-create','sync-baseline-index'}
+    mutating={'transition','request-review','approve','set-project-name','set-approval-policy','migrate-state','recover-state','reopen','skip-stage','reset-state','next-change','abandon-change','archive-change','upgrade-state','start-change','handoff-create','sync-baseline-index'}
     context=state_transaction() if args.cmd in mutating else nullcontext()
     try:
         with context:
-            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'upgrade-state':cmd_upgrade_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
+            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'archive-change':cmd_archive_change,'upgrade-state':cmd_upgrade_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
     except Exception as exc:
         print(f'ERROR: {exc}',file=sys.stderr); return 2
 if __name__=='__main__': raise SystemExit(main())

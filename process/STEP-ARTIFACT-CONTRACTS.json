@@ -14,7 +14,9 @@
       "docs/project/toolchain-report.md",
       "docs/product/lessons.md",
       "docs/product/decisions.md",
-      "docs/product/assumptions.md"
+      "docs/product/assumptions.md",
+      "docs/product/capabilities.csv",
+      "docs/product/modules.csv"
     ],
     "notes": "Volatile artifacts are machine-managed or generated; handoffs record their existence, not their hash. Extra evidence outputs not declared in this contract are audit-only and must not invalidate a reviewed handoff."
   },

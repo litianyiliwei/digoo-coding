@@ -64,7 +64,7 @@
 
 - Package self-check: `python scripts/check-package.py`
 - Next-stage suggestion (read-only): `python scripts/next-step.py`
-- Baseline file check: `bash scripts/check-required-files.sh`
+- Baseline file check: `python scripts/check-required-files.py`
 - Per-stage validation commands are in `scripts/README.md`; scripts are fail-closed, and passing results cannot be forged.
 - Reference research and UI control checks: `python scripts/check-reference-research.py --strict` (same-category product plus user-confirmed major deviations) and `python scripts/check-ui-actions.py --change <change-id> --strict` (button/icon navigation or API mapping).
 - Local method Skills: `competitor-research` (stage 02), `existing-code-impact-analysis` (stage 07), and `baseline-impact-classification` (stages 05/07/10). Load them at the required stages; their `methods` evidence is validated by `python scripts/check-method-evidence.py --step <step-id> --evidence <evidence.json>`.

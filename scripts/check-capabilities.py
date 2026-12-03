@@ -330,23 +330,92 @@ def _header_errors(header: list[str]) -> tuple[list[str], bool]:
     return errors, not (missing or unexpected or duplicated)
 
 
+def _validate_footprint_rows(rows: list[dict]) -> tuple[list[str], list[str], int]:
+    """Basic CSV validation under strategy=footprint: slug uniqueness and status enum."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    seen: set[str] = set()
+    count = 0
+    for idx, row in enumerate(rows, start=2):
+        slug = (row.get("capability_slug") or "").strip()
+        if not slug:
+            errors.append(f"{REGISTRY_REL} row {idx}: capability_slug is required")
+            continue
+        if _is_placeholder_slug(slug):
+            warnings.append(f"{REGISTRY_REL} row {idx}: placeholder row {slug!r}")
+            continue
+        count += 1
+        if slug in seen:
+            errors.append(f"{REGISTRY_REL} row {idx}: duplicate capability_slug {slug!r}")
+        else:
+            seen.add(slug)
+        status = (row.get("status") or "").strip().upper()
+        if status not in STATUSES:
+            errors.append(
+                f"{REGISTRY_REL} row {idx} ({slug}): invalid status {row.get('status')!r}; "
+                f"expected one of {', '.join(sorted(STATUSES))}"
+            )
+    return errors, warnings, count
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="check-capabilities.py",
         description="Check the capability registry (docs/product/capabilities.csv).",
     )
     parser.add_argument("--completed", metavar="CHANGE-ID", default=None)
+    parser.add_argument("--root", type=Path, default=None, help="Project root directory")
     args = parser.parse_args(argv)
 
-    root = _root()
+    root = args.root.resolve() if args.root is not None else _root()
     try:
         strategy = gm.strategy(root=root)
     except RuntimeError as exc:
         print(f"ERROR: {exc}")
         print("Capabilities check failed: 1 error(s), 0 warning(s).")
         return 1
-    if strategy != "module-packages":
+    if strategy == "none":
         print(f"CAPABILITIES_CHECK=SKIPPED (strategy {strategy})")
+        return 0
+
+    if strategy == "footprint":
+        registry_path = root / REGISTRY_REL
+        if not registry_path.is_file():
+            print("CAPABILITIES_CHECK=SKIPPED (strategy footprint, registry absent)")
+            return 0
+        errors: list[str] = []
+        warnings: list[str] = []
+        try:
+            header = _read_header(registry_path)
+        except OSError as exc:
+            errors.append(f"cannot read {REGISTRY_REL}: {exc}")
+            header = []
+        header_errors, header_ok = _header_errors(header)
+        errors.extend(header_errors)
+        rows: list[dict] = []
+        capability_count = 0
+        if header_ok:
+            try:
+                rows = gm.load_capabilities(root=root)
+            except RuntimeError as exc:
+                errors.append(str(exc))
+            if rows:
+                r_err, r_warn, capability_count = _validate_footprint_rows(rows)
+                errors.extend(r_err)
+                warnings.extend(r_warn)
+        if args.completed:
+            errors.extend(_completed_errors(rows, args.completed))
+        for warning in warnings:
+            print(f"WARN: {warning}")
+        for error in errors:
+            print(f"ERROR: {error}")
+        if errors:
+            print(
+                f"Capabilities check failed (footprint): {len(errors)} error(s), "
+                f"{len(warnings)} warning(s)."
+            )
+            return 1
+        print(f"Capabilities check passed (footprint): {capability_count} capability(ies).")
         return 0
 
     errors: list[str] = []

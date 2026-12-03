@@ -98,11 +98,11 @@ def load_policy(root: Path) -> dict[str, dict[str, Any]]:
     return DEFAULT_POLICY
 
 
-def _inside(root: Path, rel: str) -> Path | None:
+def _inside(root: Path, rel: str, *, allow_archive: bool = False) -> Path | None:
     """Resolve a repo-relative path and return it only when it stays inside root."""
     if not rel or not str(rel).strip():
         return None
-    rel = str(rel).strip()
+    rel = str(rel).strip().replace("\\", "/")
     if "<change-id>" in rel:
         return None
     path = (root / rel).resolve()
@@ -110,6 +110,26 @@ def _inside(root: Path, rel: str) -> Path | None:
         path.relative_to(root.resolve())
     except ValueError:
         return None
+    if path.is_file() or not allow_archive:
+        return path
+    parts = [p for p in rel.split("/") if p]
+    if len(parts) >= 4 and parts[0] == "openspec" and parts[1] == "changes" and parts[2] != "archive":
+        cid_seg = parts[2]
+        sub = "/".join(parts[3:])
+        archive_root = root / "openspec" / "changes" / "archive"
+        if archive_root.is_dir():
+            matches: list[Path] = []
+            for entry in sorted(archive_root.iterdir()):
+                if entry.is_dir() and (entry.name == cid_seg or entry.name.endswith("-" + cid_seg)):
+                    cand = (entry / sub).resolve()
+                    try:
+                        cand.relative_to(root.resolve())
+                    except ValueError:
+                        continue
+                    if cand.is_file():
+                        matches.append(cand)
+            if len(matches) == 1:
+                return matches[0]
     return path
 
 
@@ -127,7 +147,7 @@ def _heading_matches(path: Path, heading: str) -> bool:
     return bool(wanted) and wanted in body
 
 
-def _validate_entry(entry: Any, root: Path, change_id: str | None, required: dict[str, Any] | None) -> list[str]:
+def _validate_entry(entry: Any, root: Path, change_id: str | None, required: dict[str, Any] | None, *, allow_archive: bool = False) -> list[str]:
     errors: list[str] = []
     if not isinstance(entry, dict):
         return ["method entry must be an object"]
@@ -146,10 +166,10 @@ def _validate_entry(entry: Any, root: Path, change_id: str | None, required: dic
         errors.append(f"{skill}: requires artifact_section")
     if not evidence:
         errors.append(f"{skill or '<unknown>'}: requires evidence path")
-    elif _inside(root, evidence) is None:
+    elif _inside(root, evidence, allow_archive=allow_archive) is None:
         errors.append(f"{skill or '<unknown>'}: evidence path escapes project root: {evidence}")
     else:
-        p = _inside(root, evidence)
+        p = _inside(root, evidence, allow_archive=allow_archive)
         if p is None or not p.is_file():
             errors.append(f"{skill or '<unknown>'}: evidence file missing: {evidence}")
     if artifact_section:
@@ -157,7 +177,7 @@ def _validate_entry(entry: Any, root: Path, change_id: str | None, required: dic
             errors.append(f"{skill or '<unknown>'}: artifact_section must be '<path>#<heading>'")
         else:
             path_part, heading = artifact_section.split("#", 1)
-            p = _inside(root, path_part)
+            p = _inside(root, path_part, allow_archive=allow_archive)
             if p is None or not p.is_file():
                 errors.append(f"{skill or '<unknown>'}: artifact section file missing: {path_part}")
             elif not _heading_matches(p, heading):
@@ -200,10 +220,11 @@ def validate_methods_detailed(
         return list(dict.fromkeys(hard_errors)), list(dict.fromkeys(advisory_warnings))
 
     change_id = evidence.get("change_id") or None
+    allow_archive = step_id == "10-acceptance-audit"
     hard_errors = []
     advisory_warnings = []
     for entry in methods:
-        hard_errors.extend(_validate_entry(entry, root, change_id, None))
+        hard_errors.extend(_validate_entry(entry, root, change_id, None, allow_archive=allow_archive))
 
     for spec in required_specs:
         wanted = str(spec.get("skill") or "").lower()
@@ -215,7 +236,7 @@ def validate_methods_detailed(
             continue
         candidate_errors: list[list[str]] = []
         for entry in candidates:
-            candidate_errors.append(_validate_entry(entry, root, change_id, spec))
+            candidate_errors.append(_validate_entry(entry, root, change_id, spec, allow_archive=allow_archive))
         if all(errs for errs in candidate_errors):
             target.append(f"{step_id}: no valid evidence for {label} method skill: {spec.get('skill')}")
             target.extend(candidate_errors[0])

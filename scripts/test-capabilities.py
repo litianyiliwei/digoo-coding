@@ -508,12 +508,42 @@ class CapabilityCheckerTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual("CAPABILITIES_CHECK=SKIPPED (strategy none)\n", out)
 
-    def test_footprint_strategy_skips(self):
+    def test_footprint_strategy_validates_csv_and_completed_writeback(self):
         self.layout(strategy="footprint")
-        self.write("docs/product/capabilities.csv", "garbage\n")
+        # Absent registry skips cleanly
         code, out = self.run_check()
         self.assertEqual(0, code)
-        self.assertEqual("CAPABILITIES_CHECK=SKIPPED (strategy footprint)\n", out)
+        self.assertIn("CAPABILITIES_CHECK=SKIPPED (strategy footprint", out)
+
+        # Invalid header fails
+        self.write("docs/product/capabilities.csv", "garbage\n")
+        code, out = self.run_check()
+        self.assertEqual(1, code, out)
+
+        # Invalid status fails even under footprint
+        self.write(
+            "docs/product/capabilities.csv",
+            f"{HEADER}\ncap-a,Cap A,DOM-001,mod-a,N/A,BOGUS,N/A,N/A,chg-1,ok\n",
+        )
+        code, out = self.run_check()
+        self.assertEqual(1, code, out)
+        self.assertIn("invalid status", out)
+
+        # Valid status passes without requiring modules.csv or domain-boundaries.md
+        self.write(
+            "docs/product/capabilities.csv",
+            f"{HEADER}\ncap-a,Cap A,DOM-001,mod-a,N/A,DELIVERED,chg-1,N/A,N/A,ok\n",
+        )
+        code, out = self.run_check("--completed", "chg-1")
+        self.assertEqual(0, code, out)
+
+        # Failing to clear active_changes on --completed fails under footprint
+        self.write(
+            "docs/product/capabilities.csv",
+            f"{HEADER}\ncap-a,Cap A,DOM-001,mod-a,N/A,DELIVERED,chg-1,N/A,chg-1,ok\n",
+        )
+        code, out = self.run_check("--completed", "chg-1")
+        self.assertEqual(1, code, out)
 
     # -- --completed writeback ------------------------------------------------
     def test_completed_writeback(self):

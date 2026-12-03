@@ -704,6 +704,167 @@ class WorkflowV2Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ACTIVE"):
             w.cmd_migrate_state(args)
 
+    def test_stage10_two_phase_volatile_csvs_and_archive_fallback(self):
+        """TK-001: Stage 10 request-review succeeds without faking n/a on volatile CSVs,
+        and transition succeeds even after CSV write-back and openspec archive."""
+        import shutil
+        state = self.state(changes={
+            "chg-a": self.lane(current="10-acceptance-audit", completed=CHANGE_STEPS[:-1]),
+        }, implementation_lease={"mode": "exclusive", "change_id": "chg-a",
+                                 "acquired_at": "2026-12-01T00:00:00+00:00"})
+        self.write_state(state)
+        # Write Stage 10 contract outputs (volatile CSVs + acceptance.md)
+        acc = self.root / "openspec/changes/chg-a/design/evidence/acceptance.md"
+        acc.parent.mkdir(parents=True, exist_ok=True)
+        acc.write_text("# Acceptance\n\n## baseline\n\nSigned off.\n", encoding="utf-8")
+        caps = self.root / "docs/product/capabilities.csv"
+        caps.parent.mkdir(parents=True, exist_ok=True)
+        caps.write_text("capability_id,status\nCAP-001,ACTIVE\n", encoding="utf-8")
+        mods = self.root / "docs/product/modules.csv"
+        mods.write_text("module_slug,status\nmod-a,ACTIVE\n", encoding="utf-8")
+        # Copy real contract so volatile_artifacts and step 10 outputs are enforced
+        real_contract = Path(__file__).resolve().parent.parent / "process/STEP-ARTIFACT-CONTRACTS.json"
+        contract_dest = self.root / "process/STEP-ARTIFACT-CONTRACTS.json"
+        contract_dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(real_contract, contract_dest)
+        w._CONTRACT_CACHE = None
+
+        ev_rel = "workflow/evidence/chg-a/10-acceptance-audit.json"
+        ev_path = self.root / ev_rel
+        ev_path.parent.mkdir(parents=True, exist_ok=True)
+        # Phase 1: Omit volatile CSVs (no fake status: "n/a")
+        evidence = {
+            "step_id": "10-acceptance-audit",
+            "change_id": "chg-a",
+            "outputs": [
+                {"path": "openspec/changes/chg-a/design/evidence/acceptance.md", "status": "created", "required": True},
+            ],
+            "methods": [
+                {"skill": "verification-before-completion", "mode": "stage-scoped",
+                 "summary": "verify", "questions": [], "alternatives": [],
+                 "decisions": [], "open_questions": [], "artifact_section": "",
+                 "evidence": "check.log"},
+                {"skill": "baseline-impact-classification", "mode": "stage-scoped",
+                 "summary": "baseline", "questions": [], "alternatives": [],
+                 "decisions": [], "open_questions": [],
+                 "artifact_section": "openspec/changes/chg-a/design/evidence/acceptance.md#baseline",
+                 "evidence": "openspec/changes/chg-a/design/evidence/acceptance.md"},
+            ],
+            "checks": [
+                {"name": "gate", "kind": "automated", "status": "passed",
+                 "command": "python check.py", "exit_code": 0, "log": "check.log"},
+            ],
+        }
+        ev_path.write_text(json.dumps(evidence), encoding="utf-8")
+
+        req_args = type("Args", (), {
+            "step": "10-acceptance-audit", "change_id": "chg-a",
+            "evidence": ev_rel, "summary": "ready for acceptance", "target": [],
+        })()
+        self.assertEqual(0, w.cmd_request_review(req_args))
+
+        app_args = type("Args", (), {
+            "step": "10-acceptance-audit", "change_id": "chg-a",
+            "approver": "Owner", "approved_at": "2026-12-02",
+            "evidence": None, "note": "Approved",
+        })()
+        self.assertEqual(0, w.cmd_approve(app_args))
+
+        # Phase 2: mutate volatile CSVs and simulate openspec archive moving change dir
+        caps.write_text("capability_id,status\nCAP-001,DELIVERED\n", encoding="utf-8")
+        mods.write_text("module_slug,status\nmod-a,DELIVERED\n", encoding="utf-8")
+        archive_dir = self.root / "openspec/changes/archive/2026-12-02-chg-a"
+        archive_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(self.root / "openspec/changes/chg-a"), str(archive_dir))
+
+        # Transition must pass via archive fallback and volatile CSV exemption
+        tr_args = self.transition_args("10-acceptance-audit", "chg-a", ev_rel)
+        self.assertEqual(0, w.cmd_transition(tr_args))
+        state = w.load_state()
+        self.assertEqual("ACCEPTED", state["changes"]["chg-a"]["status"])
+        self.assertIsNone(state["implementation_lease"])
+
+    def test_archive_change_requires_stage10_approval_then_runs_cleanly(self):
+        """TK-003: archive-change refuses without Stage 10 approval, and runs non-interactively once approved."""
+        from unittest import mock
+        state = self.state(changes={
+            "chg-a": self.lane(current="10-acceptance-audit", completed=CHANGE_STEPS[:-1]),
+        })
+        self.write_state(state)
+        args = type("Args", (), {"change_id": "chg-a"})()
+        with self.assertRaisesRegex(ValueError, "no recorded user approval"):
+            w.cmd_archive_change(args)
+
+        state["approvals_history"] = [{
+            "step_id": "10-acceptance-audit",
+            "change_id": "chg-a",
+            "approver": "Owner",
+            "approved_at": "2026-12-02",
+            "evidence": "check.log",
+            "targets": [],
+        }]
+        self.write_state(state)
+        fake_proc = type("Proc", (), {"returncode": 0, "stdout": "Archived chg-a\n", "stderr": ""})()
+        with mock.patch.object(w.shutil, "which", return_value="/usr/bin/openspec"), \
+             mock.patch.object(w.subprocess, "run", return_value=fake_proc) as run_mock:
+            self.assertEqual(0, w.cmd_archive_change(args))
+            called_cmd = run_mock.call_args[0][0]
+            self.assertEqual(["/usr/bin/openspec", "archive", "chg-a", "-y"], called_cmd)
+
+    def test_approve_with_transition_and_gen_stage_evidence(self):
+        """TK-005: approve --transition chains approve + transition in one command,
+        and gen-stage-evidence.py prefills declared outputs, logs, and methods."""
+        import shutil
+        import subprocess
+        import sys
+        state = self.state(changes={
+            "chg-a": self.lane(current="07-detailed-design", completed=CHANGE_STEPS[:2]),
+        })
+        self.write_state(state)
+        self.roadmap(["| chg-a | none |"])
+        (self.root / "workflow/evidence/chg-a").mkdir(parents=True, exist_ok=True)
+        ev_path = self.design_evidence("chg-a", "workflow/evidence/chg-a/07-detailed-design.json")
+        ev_rel = ev_path.relative_to(self.root).as_posix()
+
+        req_args = type("Args", (), {
+            "step": "07-detailed-design", "change_id": "chg-a",
+            "evidence": ev_rel, "summary": "design ready", "target": [],
+        })()
+        self.assertEqual(0, w.cmd_request_review(req_args))
+
+        app_args = type("Args", (), {
+            "step": "07-detailed-design", "change_id": "chg-a",
+            "approver": "Owner", "approved_at": "2026-12-02",
+            "evidence": None, "note": "Looks good, proceed",
+            "transition": True, "stage_evidence": None,
+        })()
+        self.assertEqual(0, w.cmd_approve(app_args))
+        state = w.load_state()
+        self.assertEqual("08-implementation-orchestrator", state["changes"]["chg-a"]["current_step"])
+        self.assertTrue((self.root / "workflow/evidence/chg-a/07-detailed-design-approval.md").is_file())
+
+        # Test gen-stage-evidence.py against real contract files
+        repo_root = Path(__file__).resolve().parent.parent
+        for rel in ("process/WORKFLOW-STAGES.json", "process/STEP-ARTIFACT-CONTRACTS.json"):
+            dest = self.root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(repo_root / rel, dest)
+        log_file = self.root / "workflow/evidence/chg-a/check-design.log"
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        log_file.write_text("OK\n", encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(repo_root / "scripts/gen-stage-evidence.py"),
+             "--step", "07-detailed-design", "--change-id", "chg-a",
+             "--root", str(self.root), "--force"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
+        gen = json.loads((self.root / ev_rel).read_text(encoding="utf-8"))
+        self.assertEqual("07-detailed-design", gen["step_id"])
+        self.assertEqual("chg-a", gen["change_id"])
+        self.assertTrue(any(o["path"] == "openspec/changes/chg-a/design.md" and o["status"] == "created" for o in gen["outputs"]))
+        self.assertTrue(any(c["log"] == "workflow/evidence/chg-a/check-design.log" for c in gen["checks"]))
+        self.assertTrue(any(m["skill"] == "writing-plans" for m in gen["methods"]))
 
 
 if __name__ == "__main__":

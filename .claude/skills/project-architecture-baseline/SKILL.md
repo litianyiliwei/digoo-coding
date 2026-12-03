@@ -28,7 +28,7 @@ Conduct the technology and boundary interview with the user/tech lead, author th
    - Populate `docs/architecture/baseline-manifest.json` and `docs/architecture/constraint-registry.json`, update `docs/architecture/baseline-status.md`, and write `docs/project/baseline-audit-report.md` (cross-check boundaries ↔ data flows ↔ ERD ↔ shared contracts ↔ glossary).
    - Validate `code-layout.json` structure before freeze so invalid layouts are never frozen.
 5. **Stage-End Gates**:
-   - `bash scripts/check-required-files.sh --strict`
+   - `python scripts/check-required-files.py --strict`
    - `python scripts/check-architecture-baseline.py --strict`
    - `python scripts/check-quality-gates.py --root . --strict`
    - `python scripts/check-method-evidence.py --step 03-project-architecture-baseline --evidence workflow/evidence/project/03-project-architecture-baseline.json`

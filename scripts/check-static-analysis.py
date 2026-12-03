@@ -218,6 +218,8 @@ def verify_blocking_result(label: str, result: dict, key: tuple[str, str],
         errors.append(f"{gate}: timed_out must be false")
     if result.get("blocked_reason"):
         errors.append(f"{gate}: blocked_reason must be absent")
+    if "scope" in result and result.get("scope") not in ("repo", "changed-files"):
+        errors.append(f"{gate}: invalid scope {result.get('scope')!r}")
 
     safe_log = safe_relative_path(result.get("log"))
     if safe_log is None:

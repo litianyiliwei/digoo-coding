@@ -3,12 +3,13 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="$ROOT/scripts/check-required-files.sh"
+PY_SCRIPT="$ROOT/scripts/check-required-files.py"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 fail=0
 
 required_paths() {
-  sed -n '/^required=(/,/^)/p' "$SCRIPT" | grep -oE '"[^"]+"' | tr -d '"'
+  sed -n '/^REQUIRED_FILES = \[/,/^\]/p' "$PY_SCRIPT" | grep -oE '"[^"]+"' | tr -d '"'
 }
 
 make_fixture() {
@@ -16,6 +17,7 @@ make_fixture() {
   rm -rf "$dir"
   mkdir -p "$dir/scripts"
   cp "$SCRIPT" "$dir/scripts/check-required-files.sh"
+  cp "$PY_SCRIPT" "$dir/scripts/check-required-files.py"
   while IFS= read -r f; do
     mkdir -p "$dir/$(dirname "$f")"
     printf '# populated artifact\n' > "$dir/$f"

@@ -316,10 +316,36 @@ def validate_manifest(manifest, registry, require_frozen=False):
     return errors
 
 
-def binding_path(change_id):
+def resolve_change_file(rel, *, allow_archive=False):
+    p = safe_file(rel)
+    if p.is_file() or not allow_archive:
+        return p
+    norm = str(rel).replace("\\", "/").lstrip("./")
+    parts = [seg for seg in norm.split("/") if seg]
+    if len(parts) >= 4 and parts[0] == "openspec" and parts[1] == "changes" and parts[2] != "archive":
+        cid_seg = parts[2]
+        sub = "/".join(parts[3:])
+        archive_root = ROOT / "openspec" / "changes" / "archive"
+        if archive_root.is_dir():
+            matches = []
+            for entry in sorted(archive_root.iterdir()):
+                if entry.is_dir() and (entry.name == cid_seg or entry.name.endswith("-" + cid_seg)):
+                    cand = (entry / sub).resolve()
+                    try:
+                        cand.relative_to(ROOT.resolve())
+                    except ValueError:
+                        continue
+                    if cand.is_file():
+                        matches.append(cand)
+            if len(matches) == 1:
+                return matches[0]
+    return p
+
+
+def binding_path(change_id, *, allow_archive=False):
     if not CHANGE_ID.match(change_id):
         raise ValueError("Change ID must be lowercase kebab-case")
-    return safe_file(f"openspec/changes/{change_id}/design/baseline-binding.json")
+    return resolve_change_file(f"openspec/changes/{change_id}/design/baseline-binding.json", allow_archive=allow_archive)
 
 
 def make_binding(change_id, manifest, registry):
@@ -356,13 +382,13 @@ def make_binding(change_id, manifest, registry):
     }
 
 
-def validate_evidence_paths(paths, label, errors):
+def validate_evidence_paths(paths, label, errors, *, allow_archive=False):
     if not isinstance(paths, list) or not paths:
         errors.append(f"{label}: at least one evidence path is required")
         return
     for rel in paths:
         try:
-            p = safe_file(rel)
+            p = resolve_change_file(rel, allow_archive=allow_archive)
             if not p.is_file():
                 errors.append(f"{label}: evidence file missing: {rel}")
         except Exception as exc:
@@ -376,7 +402,8 @@ def check_change(change_id, phase):
     except Exception as exc:
         return [str(exc)]
     errors.extend(validate_manifest(manifest, registry, require_frozen=True))
-    p = binding_path(change_id)
+    allow_archive = phase == "acceptance"
+    p = binding_path(change_id, allow_archive=allow_archive)
     if not p.is_file():
         return errors + [f"missing Change baseline binding: {p.relative_to(ROOT)}; run init-binding"]
     try:
@@ -393,7 +420,7 @@ def check_change(change_id, phase):
             errors.append("baseline binding approval must be APPROVED with reviewer and reviewed_at")
         try:
             ev = approval.get("evidence", "")
-            if not ev or not safe_file(ev).is_file():
+            if not ev or not resolve_change_file(ev, allow_archive=allow_archive).is_file():
                 errors.append("baseline binding approval evidence file is missing")
         except Exception as exc:
             errors.append(f"invalid binding approval evidence: {exc}")
@@ -475,7 +502,7 @@ def check_change(change_id, phase):
         if phase in ("design", "implementation", "acceptance"):
             if decision not in ("COMPLIANT", "EXCEPTION_APPROVED"):
                 errors.append(f"{cid}: design decision must be COMPLIANT or EXCEPTION_APPROVED")
-            validate_evidence_paths(e.get("design_evidence"), f"{cid} design_evidence", errors)
+            validate_evidence_paths(e.get("design_evidence"), f"{cid} design_evidence", errors, allow_archive=allow_archive)
         if decision == "EXCEPTION_APPROVED":
             ex = e.get("exception") or {}
             for field in ("exception_id", "reason", "scope", "approver", "approved_at"):
@@ -496,14 +523,14 @@ def check_change(change_id, phase):
                 errors.append(f"{cid}: implementation_verification.status must be PASS")
             if not str(v.get("method", "")).strip():
                 errors.append(f"{cid}: implementation verification method is required")
-            validate_evidence_paths(v.get("evidence"), f"{cid} implementation evidence", errors)
+            validate_evidence_paths(v.get("evidence"), f"{cid} implementation evidence", errors, allow_archive=allow_archive)
         if phase == "acceptance":
             av = e.get("acceptance_verification") or {}
             if av.get("status") != "PASS":
                 errors.append(f"{cid}: acceptance_verification.status must be PASS")
             if not str(av.get("method", "")).strip():
                 errors.append(f"{cid}: acceptance verification method is required")
-            validate_evidence_paths(av.get("evidence"), f"{cid} acceptance evidence", errors)
+            validate_evidence_paths(av.get("evidence"), f"{cid} acceptance evidence", errors, allow_archive=allow_archive)
     if phase == "requirement":
         # The approval at this point is the human sign-off of the applicability assessment.
         pass

@@ -58,6 +58,18 @@ NETWORK_PATTERNS = (
 STATUSES = ("DRAFT", "FROZEN", "APPROVED")
 SEVERITIES = ("error", "warning", "info")
 TOOL_MODES = ("blocking", "advisory")
+TOOL_SCOPES = ("repo", "changed-files")
+
+DEFAULT_LANGUAGE_EXTENSIONS: dict[str, tuple[str, ...]] = {
+    "typescript": (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue"),
+    "javascript": (".js", ".jsx", ".mjs", ".cjs", ".vue"),
+    "python": (".py",),
+    "java": (".java",),
+    "kotlin": (".kt", ".kts"),
+    "go": (".go",),
+    "rust": (".rs",),
+    "css": (".css", ".scss", ".less"),
+}
 
 WAIVER_TEXT_KEYS = (
     "id", "stack", "tool", "file", "rule", "reason", "owner", "approved_by",
@@ -243,6 +255,21 @@ def validate_gates(data: dict, root: Path, *, require_materialized: bool = False
                 errors.append(f"{tool_label}.mode must be 'blocking' or 'advisory'")
             elif mode == "blocking":
                 blocking_found = True
+
+            scope = tool.get("scope", "repo")
+            if not isinstance(scope, str) or scope not in TOOL_SCOPES:
+                errors.append(f"{tool_label}.scope must be 'repo' or 'changed-files'")
+
+            extensions = tool.get("extensions")
+            if extensions is not None:
+                if (
+                    not isinstance(extensions, list)
+                    or not extensions
+                    or not all(isinstance(ext, str) and ext.startswith(".") and len(ext) > 1 for ext in extensions)
+                ):
+                    errors.append(
+                        f"{tool_label}.extensions must be a non-empty list of dot-prefixed extensions"
+                    )
 
             command = tool.get("command")
             if not isinstance(command, str) or not command.strip():

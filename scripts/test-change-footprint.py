@@ -652,6 +652,84 @@ class ChangeFootprintTests(unittest.TestCase):
         self.assertIn("does not match", out + err)
         self.assertIn("not owned", out + err)
 
+    def _init_subrepo(self, rel: str, files: dict[str, str]) -> Path:
+        sub = self.root / rel
+        sub.mkdir(parents=True, exist_ok=True)
+        for cmd in (
+            ["git", "init", "-q"],
+            ["git", "config", "user.email", "test@example.com"],
+            ["git", "config", "user.name", "Test User"],
+        ):
+            proc = subprocess.run(cmd, cwd=sub, capture_output=True, text=True)
+            self.assertEqual(0, proc.returncode, proc.stderr)
+        for frel, content in files.items():
+            p = sub / frel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content, encoding="utf-8", newline="\n")
+        for cmd in (["git", "add", "-A"], ["git", "commit", "-q", "-m", "sub init"]):
+            proc = subprocess.run(cmd, cwd=sub, capture_output=True, text=True)
+            self.assertEqual(0, proc.returncode, proc.stderr)
+        return sub
+
+    def test_multirepo_subrepo_owned_and_violation_detection(self):
+        """TK-002: Nested git subrepos declared in code-layout.json are captured and checked."""
+        sub_rel = "pte/frontend/mengma-pte-web"
+        self._init_subrepo(sub_rel, {
+            "tests/toolkit-baseline.spec.ts": "export const ok = true;\n",
+            "src/other.ts": "export const other = 1;\n",
+            "config/frozen.json": "{}\n",
+        })
+        self.write_json("docs/architecture/code-layout.json", {
+            "version": 1,
+            "strategy": "footprint",
+            "roots": {"frontend": sub_rel},
+            "integration_paths": [],
+            "frozen_paths": [f"{sub_rel}/config/**"],
+            "module_card": "MODULE.md",
+        })
+        self.write_design(
+            "### Implementation Slice\n"
+            f"- Owned paths: {sub_rel}/tests/**\n"
+            "- Integration paths: N/A\n"
+            "- Frozen approvals: N/A\n"
+        )
+        self.commit("init root")
+        # Capture snapshot via implementation-snapshot.py to verify subrepo_snapshots too
+        spec = importlib.util.spec_from_file_location(
+            "implementation_snapshot_mr", SCRIPTS_DIR / "implementation-snapshot.py"
+        )
+        snap_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(snap_mod)
+        snap_mod.ROOT = self.root
+        _, snap_doc = snap_mod.write_snapshot("demo", root=self.root)
+        self.assertIn("subrepo_snapshots", snap_doc)
+        self.assertIn(sub_rel, snap_doc["subrepo_snapshots"])
+        self.assertIn(f"{sub_rel}/tests/toolkit-baseline.spec.ts", snap_doc["files"])
+
+        # Modify owned file inside subrepo -> PASS and listed in changed_paths
+        self.write(f"{sub_rel}/tests/toolkit-baseline.spec.ts", "export const ok = false;\n")
+        code, out, err = self.run_cli("demo")
+        self.assertEqual(0, code, out + err)
+        diff_doc = json.loads((self.root / DIFF_REL).read_text(encoding="utf-8"))
+        changed_paths = [item["path"] for item in diff_doc["changed_paths"]]
+        self.assertEqual([f"{sub_rel}/tests/toolkit-baseline.spec.ts"], changed_paths)
+        code, out, err = self.run_cli("demo", "--verify")
+        self.assertEqual(0, code, out + err)
+        self.assertIn("1 changed path(s)", out)
+
+        # Modify out-of-slice file inside subrepo -> FAIL closed
+        self.write(f"{sub_rel}/src/other.ts", "export const other = 2;\n")
+        code, out, err = self.run_cli("demo")
+        self.assertEqual(1, code)
+        self.assertIn(f"{sub_rel}/src/other.ts", out + err)
+
+        # Restore out-of-slice file, modify frozen file inside subrepo -> FAIL closed
+        self.write(f"{sub_rel}/src/other.ts", "export const other = 1;\n")
+        self.write(f"{sub_rel}/config/frozen.json", '{"changed": true}\n')
+        code, out, err = self.run_cli("demo")
+        self.assertEqual(1, code)
+        self.assertIn("frozen path", out + err)
+
 
 if __name__ == "__main__":
     unittest.main()

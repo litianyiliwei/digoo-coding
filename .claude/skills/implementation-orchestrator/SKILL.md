@@ -30,9 +30,9 @@ Implement the approved Change strictly inside its declared `### Implementation S
 10. Update `- [x]` checkboxes in `tasks.md`. Create/update `<module_path>/MODULE.md` when creating a new module or changing a module's external contract; for minor internal edits, update at your discretion.
 
 ### Phase 3: Verify & Evidence
-> Execution order and intermediate re-runs (such as running `run-quality-gates.py` during debugging) are AI-owned; final submission relies on fresh `verify-before-completion.sh` results and running `check-change-footprint.py` **after the last edit**.
+> Execution order and intermediate re-runs (such as running `run-quality-gates.py` during debugging) are AI-owned; final submission relies on fresh `verify-before-completion.py` results and running `check-change-footprint.py` **after the last edit**.
 11. Run the completion verification script (final pass):
-    `STATIC_IDENTITY=<builder-id> bash scripts/verify-before-completion.sh <change-id> --test-dir <dir>`
+    `python scripts/verify-before-completion.py <change-id> --test-dir <dir> --static-identity <builder-id>`
 12. For UI Changes, run:
     - `python scripts/check-figma-layout.py --change <change-id> --base-url <url>` → produces `design/evidence/figma-layout-check.json`
     - `python scripts/check-design-tokens.py --change <change-id> --tokens <token.css>`

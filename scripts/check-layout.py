@@ -188,20 +188,28 @@ def check_project_mode() -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=["toolkit", "project", "auto"], default="auto")
+    parser.add_argument("--root", type=Path, default=None, help="Repository root directory (default: script parent)")
     args = parser.parse_args(argv)
-    mode = args.mode
-    if mode == "auto":
-        mode = "project" if (ROOT / "toolkit-lock.json").is_file() else "toolkit"
-    errors = check_project_mode() if mode == "project" else check_toolkit_mode()
-    if errors:
-        print("LAYOUT_FAILED")
-        for error in errors:
-            print(" - " + error)
-        return 1
-    print(f"LAYOUT_OK ({mode})")
-    return 0
+    prev_root = ROOT
+    if args.root is not None:
+        ROOT = args.root.resolve()
+    try:
+        mode = args.mode
+        if mode == "auto":
+            mode = "project" if (ROOT / "toolkit-lock.json").is_file() else "toolkit"
+        errors = check_project_mode() if mode == "project" else check_toolkit_mode()
+        if errors:
+            print("LAYOUT_FAILED")
+            for error in errors:
+                print(" - " + error)
+            return 1
+        print(f"LAYOUT_OK ({mode})")
+        return 0
+    finally:
+        ROOT = prev_root
 
 
 if __name__ == "__main__":

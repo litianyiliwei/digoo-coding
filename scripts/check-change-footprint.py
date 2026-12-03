@@ -664,11 +664,18 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="recompute the diff from the base and compare with implementation-diff.json",
     )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=None,
+        help="project root (default: repository root)",
+    )
     args = parser.parse_args(argv)
+    base = _root(args.root)
 
     try:
         change_id = _validate_change_id(args.change_id)
-        strategy = gm.strategy(root=ROOT)
+        strategy = gm.strategy(root=base)
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -679,12 +686,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.declaration_only:
-            _context, errors = check_declaration(change_id, ROOT)
+            _context, errors = check_declaration(change_id, base)
             written = None
             changed: list[dict] = []
         else:
             _context, errors, written, changed = check_diff(
-                change_id, ROOT, verify=args.verify
+                change_id, base, verify=args.verify
             )
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -700,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.verify:
         print(f"FOOTPRINT_CHECK=PASSED (verify, {len(changed)} changed path(s))")
     else:
-        print(f"Wrote {_rel(written, ROOT)} ({len(changed)} changed path(s))")
+        print(f"Wrote {_rel(written, base)} ({len(changed)} changed path(s))")
         print("FOOTPRINT_CHECK=PASSED")
     return 0
 

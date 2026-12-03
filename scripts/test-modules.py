@@ -604,12 +604,32 @@ class ModuleCheckerTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual("MODULES_CHECK=SKIPPED (strategy none)\n", out)
 
-    def test_footprint_strategy_skips(self):
+    def test_footprint_strategy_validates_csv_and_completed(self):
         self.layout(strategy="footprint")
-        self.write("docs/product/modules.csv", "garbage\n")
+        # Absent registry skips cleanly
         code, out = self.run_check()
         self.assertEqual(0, code)
-        self.assertEqual("MODULES_CHECK=SKIPPED (strategy footprint)\n", out)
+        self.assertIn("MODULES_CHECK=SKIPPED (strategy footprint", out)
+
+        # Invalid header fails
+        self.write("docs/product/modules.csv", "garbage\n")
+        code, out = self.run_check()
+        self.assertEqual(1, code, out)
+
+        # Invalid status fails under footprint
+        self.modules([
+            "mod-a,Mod A,DOM-001,N/A,N/A,N/A,cap-a,BOGUS,ok",
+        ])
+        code, out = self.run_check()
+        self.assertEqual(1, code, out)
+        self.assertIn("invalid status", out)
+
+        # Valid DELIVERED module passes without MODULE.md or code paths
+        self.modules([
+            "mod-a,Mod A,DOM-001,N/A,N/A,N/A,cap-a,DELIVERED,ok",
+        ])
+        code, out = self.run_check("--completed", "mod-a")
+        self.assertEqual(0, code, out)
 
     def test_invalid_strategy_fails(self):
         self.layout(strategy="packages")

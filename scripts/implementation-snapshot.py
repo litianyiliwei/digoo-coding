@@ -89,7 +89,7 @@ def capture(change_id: str, root: Path | None = None) -> dict:
     change_id = _validate_change_id(change_id)
     head = git_head(base)
     files = gm.enumerate_files(base, change_id)
-    return {
+    doc = {
         "schema_version": SCHEMA_VERSION,
         "change_id": change_id,
         "captured_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
@@ -97,6 +97,19 @@ def capture(change_id: str, root: Path | None = None) -> dict:
         "files": files,
         "fingerprint": gm.fingerprint(files),
     }
+    subrepos = gm.discover_subrepos(base)
+    if subrepos:
+        subrepo_snapshots = {}
+        for sub in subrepos:
+            prefix = sub + "/"
+            sub_files = {k: v for k, v in files.items() if k.startswith(prefix)}
+            subrepo_snapshots[sub] = {
+                "head": git_head(base / sub),
+                "file_count": len(sub_files),
+                "fingerprint": gm.fingerprint(sub_files),
+            }
+        doc["subrepo_snapshots"] = subrepo_snapshots
+    return doc
 
 
 def write_snapshot(
@@ -144,16 +157,18 @@ def main(argv: list[str]) -> int:
     parser.add_argument("change_id", metavar="change-id")
     parser.add_argument("--force", action="store_true", help="overwrite an existing snapshot")
     parser.add_argument("--reason", default="", help="required with --force; recorded as override_reason")
+    parser.add_argument("--root", type=Path, default=None, help="project root (default: repository root)")
     args = parser.parse_args(argv)
 
+    base = _root(args.root)
     try:
         target, doc = write_snapshot(
-            args.change_id, force=args.force, reason=args.reason
+            args.change_id, root=base, force=args.force, reason=args.reason
         )
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    print(f"Wrote {_rel(target)} ({len(doc['files'])} file(s))")
+    print(f"Wrote {_rel(target, base)} ({len(doc['files'])} file(s))")
     return 0
 
 

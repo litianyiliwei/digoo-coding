@@ -23,6 +23,7 @@
         {
           "id": "eslint",
           "mode": "blocking",
+          "scope": "repo",
           "command": "npx --no-install eslint .",
           "configs": ["eslint.config.js"]
         },

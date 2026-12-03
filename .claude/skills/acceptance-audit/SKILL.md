@@ -32,14 +32,14 @@ Facilitate human acceptance in `## Acceptance Walkthrough` order using Stage 09'
 6. **Request Review & Stop**:
    - Generate `workflow/evidence/<change-id>/10-acceptance-audit.json`, run `request-review`, present `templates/workflow/step-handoff-report.md`, and **end the turn**.
 
-### Phase 2: Post-Approval Write-Back, Archive, and Closure (Only After Explicit User Approval)
+### Phase 2: Post-Approval Write-Back, Closure, and Archive (Only After Explicit User Approval)
 7. Run `python scripts/workflow.py approve --step 10-acceptance-audit --change-id <change-id> --approver "<user>" --approved-at <YYYY-MM-DD> --evidence <record>`.
 8. **Write-Back Mutable Registries**:
    - Update `docs/product/capabilities.csv` (`status`, `delivered_slices`, `remaining_slices`, `active_changes`) and `docs/product/modules.csv` (status/capabilities); verify with `python scripts/check-capabilities.py --completed <change-id>` and (if a module completed) `python scripts/check-modules.py --completed <module-slug>`.
    - Append reusable findings to `docs/product/lessons.md`, `decisions.md`, and `assumptions.md` (create `lessons.md` if absent; record `N/A + reason` if none).
    - If a baseline amendment was approved, execute `baseline-governance.py open-amendment` / `close-amendment`.
-9. **Archive OpenSpec**: Run `openspec archive <change-id>` (never pass `-y` to bypass confirmation).
-10. **Close Lane (Run Last)**: Run `python scripts/workflow.py transition --step 10-acceptance-audit --change-id <change-id> --evidence workflow/evidence/<change-id>/10-acceptance-audit.json` to mark the Change `ACCEPTED` and release the implementation lease.
+9. **Close Lane**: Run `python scripts/workflow.py transition --step 10-acceptance-audit --change-id <change-id> --evidence workflow/evidence/<change-id>/10-acceptance-audit.json` to mark the Change `ACCEPTED` and release the implementation lease (also compatible if OpenSpec archiving ran first, because `workflow.py` resolves unique `openspec/changes/archive/*-<change-id>/...` targets).
+10. **Archive OpenSpec**: Run `python scripts/workflow.py archive-change --change-id <change-id>` (or `openspec archive <change-id>`; never pass `-y` directly to bypass confirmation).
 
 ## Input/Output/Handoff Contract
 - **Inputs**: Run `python scripts/agent-context.py --stage 10 --change <change-id>` for the lean read set.

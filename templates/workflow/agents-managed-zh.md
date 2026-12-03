@@ -64,7 +64,7 @@
 
 - 包自检：`python scripts/check-package.py`
 - 下一阶段建议（只读）：`python scripts/next-step.py`
-- 基线文件检查：`bash scripts/check-required-files.sh`
+- 基线文件检查：`python scripts/check-required-files.py`
 - 各阶段校验命令见 `scripts/README-zh.md`；脚本 fail-closed，不可伪造通过结果。
 - 参考调研与 UI 控件检查：`python scripts/check-reference-research.py --strict`（同类产品 + 用户已确认的重大偏差）与 `python scripts/check-ui-actions.py --change <change-id> --strict`（按钮/图标跳转或 API 映射）。
 - 本地方法 Skill：`competitor-research`（阶段 02）、`existing-code-impact-analysis`（阶段 07）、`baseline-impact-classification`（阶段 05/07/10）。在要求的阶段加载；其 `methods` 证据由 `python scripts/check-method-evidence.py --step <step-id> --evidence <evidence.json>` 校验。

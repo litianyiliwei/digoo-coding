@@ -700,11 +700,130 @@ class StaticTemplateTests(unittest.TestCase):
         self.assertIn("-S style", readme)
 
     def test_verify_script_reports_static_skip_as_partial(self):
-        script = (REPO_ROOT / "scripts/verify-before-completion.sh").read_text(
+        sh_wrapper = (REPO_ROOT / "scripts/verify-before-completion.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("verify-before-completion.py", sh_wrapper)
+        script = (REPO_ROOT / "scripts/verify-before-completion.py").read_text(
             encoding="utf-8"
         )
         self.assertIn("because static analysis was skipped", script)
         self.assertIn("because tests were skipped", script)
+
+
+class ChangedFilesScopeTests(unittest.TestCase):
+    def test_changed_files_scope_passes_clean_file_blocks_bad_file_and_handles_zero_matches(self):
+        """TK-004: changed-files scope ignores pre-existing legacy errors, blocks new errors,
+        passes on 0 matches, and behaves identically under --independent."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "app"
+            app.mkdir(parents=True)
+            # Legacy file with pre-existing lint error (must be ignored by changed-files scope)
+            (app / "legacy.py").write_text("BAD_LINT = True\n", encoding="utf-8")
+            (app / "clean.py").write_text("OK = True\n", encoding="utf-8")
+            (app / "pyproject.toml").write_text("[tool.lint]\n", encoding="utf-8")
+            # Mini linter script that fails if any passed file contains BAD_LINT
+            linter = app / "mini_lint.py"
+            linter.write_text(
+                "import sys, pathlib\n"
+                "bad = [f for f in sys.argv[1:] if 'BAD_LINT' in pathlib.Path(f).read_text(encoding='utf-8')]\n"
+                "if bad:\n"
+                "    print('LINT ERROR in', bad)\n"
+                "    sys.exit(1)\n"
+                "print('LINT OK:', sys.argv[1:])\n",
+                encoding="utf-8",
+            )
+            ev_dir = root / "openspec/changes/demo/design/evidence"
+            ev_dir.mkdir(parents=True)
+            gates = {
+                "schema_version": "1.0",
+                "project": "demo",
+                "status": "FROZEN",
+                "policy": {
+                    "blocking_severities": ["error"],
+                    "require_clean_exit": True,
+                    "waiver_file": "openspec/changes/<change-id>/design/static-waivers.json",
+                    "waiver": {"allowed": True, "requires_approver": True, "max_days": 90},
+                    "allow_network_install": False,
+                    "command_timeout_seconds": 60,
+                },
+                "stacks": [{
+                    "id": "app-py",
+                    "language": "python",
+                    "root": "app",
+                    "tools": [{
+                        "id": "mini-lint",
+                        "mode": "blocking",
+                        "scope": "changed-files",
+                        "command": f"{Path(sys.executable).as_posix()} mini_lint.py {{files}}",
+                        "configs": ["pyproject.toml"],
+                    }],
+                }],
+            }
+            gates_path = root / "docs/architecture/quality-gates.json"
+            gates_path.parent.mkdir(parents=True)
+            gates_path.write_text(json.dumps(gates), encoding="utf-8")
+
+            # Case 1: Only clean.py changed -> PASS (legacy.py ignored)
+            diff_path = ev_dir / "implementation-diff.json"
+            diff_path.write_text(json.dumps({
+                "changed_paths": [{"path": "app/clean.py", "status": "modified", "sha256": "abc"}]
+            }), encoding="utf-8")
+            out_path = ev_dir / "static-analysis.json"
+            res = subprocess.run(
+                [sys.executable, str(RUNNER), "demo", "--root", str(root),
+                 "--output", str(out_path), "--source-revision", "rev1", "--identity", "builder-a"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            check = subprocess.run(
+                [sys.executable, str(CHECKER), "--change", "demo", "--root", str(root),
+                 "--strict", "--evidence", str(out_path)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(0, check.returncode, check.stdout + check.stderr)
+
+            # Stage 09 --independent rerun behaves identically
+            ind_path = ev_dir / "static-analysis-independent.json"
+            res_ind = subprocess.run(
+                [sys.executable, str(RUNNER), "demo", "--root", str(root),
+                 "--output", str(ind_path), "--source-revision", "rev1",
+                 "--independent", "--identity", "verifier-b", "--builder-identity", "builder-a"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(0, res_ind.returncode, res_ind.stdout + res_ind.stderr)
+            check_ind = subprocess.run(
+                [sys.executable, str(CHECKER), "--change", "demo", "--root", str(root),
+                 "--expect-independent", "--evidence", str(ind_path)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(0, check_ind.returncode, check_ind.stdout + check_ind.stderr)
+
+            # Case 2: Introduce lint error in clean.py -> FAIL
+            (app / "clean.py").write_text("BAD_LINT = True\n", encoding="utf-8")
+            res_fail = subprocess.run(
+                [sys.executable, str(RUNNER), "demo", "--root", str(root),
+                 "--output", str(out_path), "--source-revision", "rev1", "--identity", "builder-a"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(1, res_fail.returncode, res_fail.stdout + res_fail.stderr)
+
+            # Case 3: Only non-matching extension changed -> PASS (0 matching changed files)
+            (app / "notes.md").write_text("# doc\n", encoding="utf-8")
+            diff_path.write_text(json.dumps({
+                "changed_paths": [{"path": "app/notes.md", "status": "added", "sha256": "def"}]
+            }), encoding="utf-8")
+            res_zero = subprocess.run(
+                [sys.executable, str(RUNNER), "demo", "--root", str(root),
+                 "--output", str(out_path), "--source-revision", "rev1", "--identity", "builder-a"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(0, res_zero.returncode, res_zero.stdout + res_zero.stderr)
+            ev_data = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual([], ev_data["results"][0]["matched_files"])
+            log_text = (root / ev_data["results"][0]["log"]).read_text(encoding="utf-8")
+            self.assertIn("PASS (0 matching changed files)", log_text)
 
 
 if __name__ == "__main__":

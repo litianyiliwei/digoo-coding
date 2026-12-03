@@ -450,23 +450,99 @@ def _completed_errors(
     return errors
 
 
+def _validate_footprint_rows(rows: list[dict]) -> tuple[list[str], list[str], int]:
+    """Basic CSV validation under strategy=footprint: slug uniqueness and status enum."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    seen: set[str] = set()
+    count = 0
+    for idx, row in enumerate(rows, start=2):
+        slug = (row.get("module_slug") or "").strip()
+        if not slug:
+            errors.append(f"{MODULES_REL} row {idx}: module_slug is required")
+            continue
+        if _is_placeholder_slug(slug):
+            warnings.append(f"{MODULES_REL} row {idx}: placeholder row {slug!r}")
+            continue
+        count += 1
+        if slug in seen:
+            errors.append(f"{MODULES_REL} row {idx}: duplicate module_slug {slug!r}")
+        else:
+            seen.add(slug)
+        status = (row.get("status") or "").strip().upper()
+        if status not in STATUSES:
+            errors.append(
+                f"{MODULES_REL} row {idx} ({slug}): invalid status {row.get('status')!r}; "
+                f"expected one of {', '.join(sorted(STATUSES))}"
+            )
+    return errors, warnings, count
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="check-modules.py",
         description="Check the module registry (docs/product/modules.csv).",
     )
     parser.add_argument("--completed", metavar="MODULE-SLUG", default=None)
+    parser.add_argument("--root", type=Path, default=None, help="Project root directory")
     args = parser.parse_args(argv)
 
-    root = _root()
+    root = args.root.resolve() if args.root is not None else _root()
     try:
         strategy = gm.strategy(root=root)
     except RuntimeError as exc:
         print(f"ERROR: {exc}")
         print("Modules check failed: 1 error(s), 0 warning(s).")
         return 1
-    if strategy != "module-packages":
+    if strategy == "none":
         print(f"MODULES_CHECK=SKIPPED (strategy {strategy})")
+        return 0
+
+    if strategy == "footprint":
+        modules_path = root / MODULES_REL
+        if not modules_path.is_file():
+            print("MODULES_CHECK=SKIPPED (strategy footprint, registry absent)")
+            return 0
+        errors: list[str] = []
+        warnings: list[str] = []
+        try:
+            header = _read_header(modules_path)
+        except OSError as exc:
+            errors.append(f"cannot read {MODULES_REL}: {exc}")
+            header = []
+        header_errors, header_ok = _header_errors(header)
+        errors.extend(header_errors)
+        rows: list[dict] = []
+        module_count = 0
+        if header_ok:
+            try:
+                rows = gm.load_modules(root=root)
+            except RuntimeError as exc:
+                errors.append(str(exc))
+            if rows:
+                r_err, r_warn, module_count = _validate_footprint_rows(rows)
+                errors.extend(r_err)
+                warnings.extend(r_warn)
+        capability_rows: list[dict] | None = None
+        capabilities_path = root / CAPABILITIES_REL
+        if capabilities_path.is_file():
+            try:
+                capability_rows = gm.load_capabilities(root=root)
+            except RuntimeError as exc:
+                errors.append(str(exc))
+        if args.completed and header_ok and rows:
+            errors.extend(_completed_errors(rows, capability_rows, args.completed))
+        for warning in warnings:
+            print(f"WARN: {warning}")
+        for error in errors:
+            print(f"ERROR: {error}")
+        if errors:
+            print(
+                f"Modules check failed (footprint): {len(errors)} error(s), "
+                f"{len(warnings)} warning(s)."
+            )
+            return 1
+        print(f"Modules check passed (footprint): {module_count} module(s).")
         return 0
 
     try:

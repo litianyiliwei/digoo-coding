@@ -24,7 +24,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate_common as gm
 from quality_gates import (
+    DEFAULT_LANGUAGE_EXTENSIONS,
     GATES_REL,
     WAIVERS_REL,
     load_gates,
@@ -273,6 +275,105 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
         pass
 
 
+def load_changed_files(root: Path, change_id: str) -> list[str]:
+    """Return workspace-relative POSIX paths changed in this Change (excluding deletions)."""
+    diff_path = (
+        root / "openspec" / "changes" / change_id / "design" / "evidence" / "implementation-diff.json"
+    )
+    if diff_path.is_file():
+        try:
+            data = json.loads(diff_path.read_text(encoding="utf-8"))
+            items = data.get("changed_paths")
+            if isinstance(items, list):
+                paths = [
+                    str(item["path"]).replace("\\", "/")
+                    for item in items
+                    if isinstance(item, dict)
+                    and isinstance(item.get("path"), str)
+                    and item.get("status") != "deleted"
+                ]
+                return sorted(set(paths))
+        except (OSError, ValueError):
+            pass
+
+    base_path = (
+        root / "openspec" / "changes" / change_id / "design" / "evidence" / "implementation-base.json"
+    )
+    if base_path.is_file():
+        try:
+            base_data = json.loads(base_path.read_text(encoding="utf-8"))
+            base_files = base_data.get("files")
+            if isinstance(base_files, dict):
+                current_files = gm.enumerate_files(root, change_id)
+                changed = [
+                    p for p, digest in current_files.items()
+                    if base_files.get(p) != digest
+                ]
+                return sorted(set(changed))
+        except (OSError, ValueError, RuntimeError):
+            pass
+
+    # Fallback: git dirty files across root and discovered subrepos
+    found: set[str] = set()
+    repos = [(root, "")] + [(root / sub, sub) for sub in gm.discover_subrepos(root)]
+    for repo_dir, prefix in repos:
+        for cmd in (
+            ["git", "diff", "--name-only"],
+            ["git", "diff", "--cached", "--name-only"],
+            ["git", "ls-files", "--others", "--exclude-standard"],
+        ):
+            try:
+                proc = subprocess.run(
+                    cmd, cwd=str(repo_dir), capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", check=False,
+                )
+            except OSError:
+                continue
+            if proc.returncode == 0:
+                for line in proc.stdout.splitlines():
+                    rel = line.strip().replace("\\", "/")
+                    if not rel:
+                        continue
+                    full = f"{prefix}/{rel}" if prefix else rel
+                    if not gm.excluded(full, change_id) and (root / full).is_file():
+                        found.add(full)
+    return sorted(found)
+
+
+def filter_changed_files_for_tool(
+    root: Path, stack: dict, tool: dict, changed_files: list[str]
+) -> list[str]:
+    """Filter workspace-relative changed files down to stack-relative files matching tool extensions."""
+    stack_rel = (safe_relative_path(stack.get("root")) or ".").rstrip("/")
+    stack_root = root if stack_rel in ("", ".") else (root / stack_rel)
+    language = str(stack.get("language") or "").strip().lower()
+    raw_exts = tool.get("extensions")
+    if isinstance(raw_exts, list) and raw_exts:
+        allowed_exts = tuple(str(ext).lower() for ext in raw_exts)
+    else:
+        allowed_exts = DEFAULT_LANGUAGE_EXTENSIONS.get(language, ())
+
+    matched: list[str] = []
+    prefix = "" if stack_rel in ("", ".") else stack_rel + "/"
+    for rel in changed_files:
+        norm = rel.replace("\\", "/").lstrip("./")
+        if prefix:
+            if not norm.startswith(prefix):
+                continue
+            sub_rel = norm[len(prefix):]
+        else:
+            sub_rel = norm
+        if not sub_rel:
+            continue
+        candidate = stack_root / sub_rel
+        if not candidate.is_file():
+            continue
+        if allowed_exts and candidate.suffix.lower() not in allowed_exts:
+            continue
+        matched.append(sub_rel)
+    return sorted(set(matched))
+
+
 def run_tool(
     root: Path,
     evidence_dir: Path,
@@ -280,6 +381,7 @@ def run_tool(
     tool: dict,
     timeout_seconds: int,
     used_log_names: set[str],
+    changed_files: list[str] | None = None,
 ) -> dict:
     """Probe and run one tool, returning its evidence record."""
     stack_id = str(stack.get("id"))
@@ -290,6 +392,7 @@ def run_tool(
     tool_id = str(tool.get("id"))
     command = str(tool.get("command"))
     mode = str(tool.get("mode"))
+    scope = str(tool.get("scope") or "repo")
     configs = hash_configs(stack_root, tool)
     log_name = log_basename(stack, used_log_names, tool_id)
     log_path = evidence_dir / "static-analysis-logs" / log_name
@@ -298,6 +401,41 @@ def run_tool(
     blocked_reason: str | None = None
     timed_out = False
     exit_code: int | None = None
+    matched_files: list[str] | None = None
+
+    if scope == "changed-files":
+        matched_files = filter_changed_files_for_tool(
+            root, stack, tool, changed_files or []
+        )
+        if not matched_files:
+            exit_code = 0
+            write_log(
+                log_path,
+                [
+                    f"command: {command}",
+                    f"cwd: {stack_rel}",
+                    f"mode: {mode}",
+                    f"scope: {scope}",
+                    "matched_files: 0",
+                    "exit_code: 0",
+                    "timed_out: false",
+                    "--- output ---",
+                    "PASS (0 matching changed files)",
+                ],
+            )
+            return {
+                "stack_id": stack_id,
+                "tool": tool_id,
+                "mode": mode,
+                "scope": scope,
+                "matched_files": [],
+                "command": command,
+                "cwd": stack_rel,
+                "exit_code": 0,
+                "timed_out": False,
+                "log": log_rel,
+                "configs": configs,
+            }
 
     probe_ok, probe_detail = probe_tool(stack_root, command)
     if not probe_ok:
@@ -321,6 +459,17 @@ def run_tool(
             tokens = shlex.split(command)
         except ValueError as exc:  # defensive: probe already parsed the command
             raise ConfigError(f"cannot parse command for tool {tool_id!r}: {exc}") from exc
+        if scope == "changed-files" and matched_files:
+            if "{files}" in tokens:
+                expanded: list[str] = []
+                for tok in tokens:
+                    if tok == "{files}":
+                        expanded.extend(matched_files)
+                    else:
+                        expanded.append(tok)
+                tokens = expanded
+            else:
+                tokens = tokens + matched_files
         log_path.parent.mkdir(parents=True, exist_ok=True)
         try:
             log_handle = log_path.open("wb")
@@ -329,15 +478,17 @@ def run_tool(
         try:
             # The tool writes straight into the log file: inherited pipes can
             # never leave a killed child's output unread or block our wait.
-            log_handle.write(
-                (
-                    f"command: {command}\n"
-                    f"cwd: {stack_rel}\n"
-                    f"mode: {mode}\n"
-                    f"probe: {probe_detail}\n"
-                    "--- output ---\n"
-                ).encode("utf-8", "replace")
-            )
+            header_lines = [
+                f"command: {command}",
+                f"cwd: {stack_rel}",
+                f"mode: {mode}",
+                f"probe: {probe_detail}",
+            ]
+            if scope == "changed-files":
+                header_lines.append(f"scope: {scope}")
+                header_lines.append(f"matched_files: {', '.join(matched_files or [])}")
+            header_lines.append("--- output ---")
+            log_handle.write(("\n".join(header_lines) + "\n").encode("utf-8", "replace"))
             log_handle.flush()
             spawn_kwargs: dict = {
                 "cwd": str(stack_root),
@@ -384,6 +535,9 @@ def run_tool(
         "log": log_rel,
         "configs": configs,
     }
+    if scope != "repo":
+        result["scope"] = scope
+        result["matched_files"] = matched_files or []
     if blocked_reason:
         result["blocked_reason"] = blocked_reason
     return result
@@ -440,6 +594,12 @@ def run(args: argparse.Namespace) -> int:
     results: list[dict] = []
     executed_stack_ids: set[str] = set()
     used_log_names: set[str] = set()
+    needs_changed = any(
+        isinstance(tool, dict) and tool.get("scope") == "changed-files"
+        for stack in stacks
+        for tool in stack.get("tools", [])
+    )
+    changed_files = load_changed_files(root, change_id) if needs_changed else []
     for stack in stacks:
         executed_stack_ids.add(str(stack.get("id")))
         for tool in stack.get("tools", []):
@@ -447,7 +607,8 @@ def run(args: argparse.Namespace) -> int:
                 continue
             results.append(
                 run_tool(
-                    root, evidence_dir, stack, tool, timeout_seconds, used_log_names
+                    root, evidence_dir, stack, tool, timeout_seconds, used_log_names,
+                    changed_files=changed_files,
                 )
             )
 
