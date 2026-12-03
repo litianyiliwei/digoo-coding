@@ -3,8 +3,9 @@
 > Load this reference **only** when the user explicitly selects `Figma-to-HTML` conversion or a legacy direct Figma source. Do not load or require Figma MCP for `User-provided HTML` or `AI-authored from requirements`.
 
 ## 1. Prerequisites
-1. Confirm Figma MCP availability and real read access (`get_metadata`, `get_variable_defs`, `get_design_context`). If the Figma URL/nodes are unreadable or MCP is unavailable, stop and report `BLOCKED`; never fabricate nodes, tokens, or measurements.
-2. When transcribing directly from Figma `get_design_context`, load the official `figma-design-to-code` Skill if installed; report honestly if absent.
+1. Confirm the target Figma file (URL / `fileKey`, and target pages or node IDs if applicable) with the user before reading any Figma UI; never assume or guess a Figma file without explicit user confirmation.
+2. Confirm Figma MCP availability and real read access (`get_metadata`, `get_variable_defs`, `get_design_context`). If the Figma URL/nodes are unreadable or MCP is unavailable, stop and report `BLOCKED`; never fabricate nodes, tokens, or measurements.
+3. When transcribing directly from Figma `get_design_context`, load the official `figma-design-to-code` Skill if installed; report honestly if absent.
 
 ## 2. Figma-to-HTML Path (Preferred when Figma is provided)
 1. Read actual Figma nodes, tokens (`get_variable_defs`), text styles, and layout metadata (`get_metadata` / `get_design_context`) serially per page.

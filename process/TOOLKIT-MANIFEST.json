@@ -1,5 +1,5 @@
 {
-  "version": "2.5.0",
+  "version": "2.6.0",
   "state_schema": "2.0",
   "migrations": [],
   "files": [
@@ -62,14 +62,14 @@
     {
       "path": ".claude/skills/figma-design-review/SKILL.md",
       "install": ".claude/skills/figma-design-review/SKILL.md",
-      "sha256": "e7973707f661dbd1f25489aeed82bbf9f10c9c25da2ed48bc12f196e56a85b45",
+      "sha256": "0ac061307e762419cde5603f9a2f78de2bcb4c8a82a39490a9a2837157c5a0d9",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": ".claude/skills/figma-design-review/references/figma-source.md",
       "install": ".claude/skills/figma-design-review/references/figma-source.md",
-      "sha256": "58bea1aa11050a80dd292be4509c93cfd78e0a6510c4a04c14a4675a15940564",
+      "sha256": "7e79563d2e1f02439a0ff9879c33d5315cbc35f854939884b849e8ecd8d212f2",
       "class": "toolkit",
       "vendor": true
     },
@@ -265,7 +265,7 @@
     {
       "path": "process/TOOLKIT-CHANGELOG.md",
       "install": "process/TOOLKIT-CHANGELOG.md",
-      "sha256": "cf5072fafe5ad42cff3d6f8681093db967e4eb43ee043a0cd913233e702ca3b5",
+      "sha256": "3a47d56dcb1631fb18e2cf8d9285b710104b4a7ebe374fc835b285ddf0357202",
       "class": "toolkit",
       "vendor": true
     },
@@ -335,7 +335,7 @@
     {
       "path": "prompts/06-figma-design-review.md",
       "install": "prompts/06-figma-design-review.md",
-      "sha256": "1be632d96751f01aea09fea9f5fa05e985ed721ee2dc3629403672d768522b39",
+      "sha256": "ca336ee1e26ecae42b0b902dd6b6dc59147df5d58c290ccd5c26870fb8de9966",
       "class": "toolkit",
       "vendor": true
     },
@@ -1259,7 +1259,7 @@
     {
       "path": "templates/change-assets/evidence/ui-review.md",
       "install": "templates/change-assets/evidence/ui-review.md",
-      "sha256": "44f4cb2745c967ed20ac9522628641291f8aad81887788175395a9f2830da280",
+      "sha256": "b11d092d56c2e90cfca4157bec965f0bebf40bd9c0c35c1557b4425aef41f179",
       "class": "toolkit",
       "vendor": true
     },
@@ -1672,14 +1672,14 @@
     {
       "path": "templates/workflow/agents-managed-zh.md",
       "install": "templates/workflow/agents-managed-zh.md",
-      "sha256": "785ea7c3867fd92da98679d92da953aadfa479ab834cf18a934c8ee0f4aed6f1",
+      "sha256": "6b7ae8ed670f4b6e1ed764d0a29b042a5ff29fa105de3cfeb843bdfe6998c668",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "templates/workflow/agents-managed.md",
       "install": "templates/workflow/agents-managed.md",
-      "sha256": "92692d3d03ecd627b84f8f25733899dbd364fe56ff4b8aa3ffea970e3843ce3d",
+      "sha256": "8a3e4612547754ad59e0b8269f0ef27ad5763db8e639cfa79222480194d5510e",
       "class": "toolkit",
       "vendor": true
     },

@@ -10,7 +10,7 @@ Establish the frozen per-platform PAGE set, self-contained HTML design documents
 
 ## Required Methods
 - Use `brainstorming` for UI structure, state coverage, and platform adaptation decisions.
-- Load `.claude/skills/figma-design-review/references/figma-source.md` **only** when `Figma-to-HTML` or legacy direct Figma is explicitly selected by the user.
+- Load `.claude/skills/figma-design-review/references/figma-source.md` **only** when `Figma-to-HTML` or legacy direct Figma is explicitly selected by the user; always confirm the target Figma file (URL / `fileKey` and target pages/nodes) with the user before reading Figma UI.
 
 ## Execution Flow
 
@@ -20,6 +20,10 @@ Establish the frozen per-platform PAGE set, self-contained HTML design documents
 ### Path B: UI Change (HTML-First Default)
 1. **Entry**: Run `python scripts/workflow.py check-entry --step 06-figma-design-review --change-id <change-id>` and `python scripts/agent-context.py --stage 06 --change <change-id>`. Read `- Target platforms:` from `design/user-stories.md` and `## Visual Conventions` from `docs/architecture/frontend-conventions.md`.
 2. **HTML Design Docs (`design/ui-html/`)**:
+   - If `design/ui-html/` does not exist yet (and the user has not already supplied a UI path or explicitly selected a source):
+     - First ask the user whether an existing UI document directory exists and what its path is.
+     - For **back-office / admin management UI**, if no existing UI directory is provided, you may proceed directly to designing HTML (`AI-authored from requirements`).
+     - For **user-facing / front-end UI** (e.g., App, mini-program, H5, consumer-facing interfaces), ask the user whether to use Figma, HTML, or another design channel before proceeding.
    - Record one explicit HTML provenance: `User-provided HTML`, `AI-authored from requirements`, or `Figma-to-HTML`.
    - Produce `README.md`, `index.html` (review entry), `tokens.css`, and one self-contained `<platform>/PAGE-00N.html` per PAGE per declared platform (with stable `data-node-id` attributes, real copy, zero external network dependencies). Every declared platform needs ≥ 1 PAGE; PAGE IDs freeze in Stage 06.
 3. **Render & Measure (`design/figma-layout.csv`)**:
@@ -33,6 +37,7 @@ Establish the frozen per-platform PAGE set, self-contained HTML design documents
    - `docs/product/open-questions.md` is append-only for unresolved page questions.
 6. **Requirements-vs-UI Consistency Check (`workflow/evidence/06-figma-ui-review.md`)**:
    - Mandatory before review handoff: compare Stage 05 requirements (`proposal.md`, `specs/<capability>/spec.md`, `design/user-stories.md`, and referenced `FLOW/NODE/DO/BR/ROLE` IDs) against Stage 06 UI artifacts (`design/ui-html/`, `design/figma-code/`, `design/figma-audit.md`) across all 6 dimensions: `Scope & Entry`, `Data & Fields`, `Actions & Flow`, `Business Rules & Boundaries`, `States & Exceptions`, and `Platform & Role`.
+   - Inspect only the authored/project UI files themselves; do **not** read, follow, or traverse referenced third-party files, vendored assets, or dependency directories (e.g., `node_modules/`, `vendor/`, `dist/`, `.venv/`, or external library/CDN sources).
    - Write the structured 6-dimension table, discrepancy list (referencing `UI-DIFF-###` or `None`), and `- Overall consistency:` (`CONSISTENT` | `CONSISTENT_WITH_DIFFS` | `INCONSISTENT`) into the UI review report referenced by `Review evidence` using `templates/change-assets/evidence/ui-review.md`.
    - Running the comparison and recording discrepancies is mandatory; documented differences do **not** block the user from marking `UI review status: APPROVED` when they accept the differences.
 7. **Stage-End Gates**:

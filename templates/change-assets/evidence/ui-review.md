@@ -8,7 +8,7 @@
 - UI review status: DRAFT (change to `APPROVED` only after the reviewer confirms the HTML review entry and the consistency check below)
 - Overall consistency: PENDING (`CONSISTENT` | `CONSISTENT_WITH_DIFFS` | `INCONSISTENT`)
 
-> Complete this report during Stage 06 (`06-figma-design-review`) by comparing Stage 05 requirements (`proposal.md`, `specs/<capability>/spec.md`, `design/user-stories.md`, and referenced `FLOW/NODE/DO/BR/ROLE` IDs) against Stage 06 UI artifacts (`design/ui-html/`, `design/figma-code/`, `design/figma-audit.md`).
+> Complete this report during Stage 06 (`06-figma-design-review`) by comparing Stage 05 requirements (`proposal.md`, `specs/<capability>/spec.md`, `design/user-stories.md`, and referenced `FLOW/NODE/DO/BR/ROLE` IDs) against Stage 06 UI artifacts (`design/ui-html/`, `design/figma-code/`, `design/figma-audit.md`). Inspect only the authored/project UI files themselves; do **not** read or traverse referenced third-party files or dependency directories (e.g., `node_modules/`, `vendor/`, `dist/`, `.venv/`, external libraries).
 > Running the 6-dimension comparison and recording the result is mandatory. Documented differences (`CONSISTENT_WITH_DIFFS` or `INCONSISTENT` with recorded discrepancies) do **not** block the reviewer from marking `UI review status: APPROVED` when the differences are explicitly accepted.
 
 ## Requirements-UI Consistency Check

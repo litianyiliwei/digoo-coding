@@ -4,6 +4,13 @@
 
 > Release notes for the workflow toolkit. Projects pin a version through `toolkit-lock.json` and upgrade deliberately with `scripts/toolkit-sync.py`.
 
+## 2.6.0 — 2026-12-03 — Stage 06 UI source confirmation, Figma file confirmation, and third-party exclusion
+
+- **Exclude third-party files during Requirements-vs-UI consistency check.** Updated `.claude/skills/figma-design-review/SKILL.md`, `prompts/06-figma-design-review.md`, and `templates/change-assets/evidence/ui-review.md` so Stage 06 only inspects authored/project UI artifacts and never reads or traverses referenced third-party files or dependency directories (e.g., `node_modules/`, `vendor/`, `dist/`, `.venv/`, external libraries).
+- **Confirm existing UI directory and design channel before authoring.** When `design/ui-html/` does not exist yet (and no UI path or source was pre-specified), Stage 06 now asks the user whether an existing UI document directory exists first; back-office/admin management UI may proceed directly to designing HTML, whereas user-facing/front-end UI (e.g., App, mini-program, H5) asks the user whether to use Figma, HTML, or another design channel. Synced into `templates/workflow/agents-managed.md` and `templates/workflow/agents-managed-zh.md`.
+- **Confirm target Figma file before reading Figma UI.** Updated `.claude/skills/figma-design-review/references/figma-source.md`, `.claude/skills/figma-design-review/SKILL.md`, and `prompts/06-figma-design-review.md` to require explicit user confirmation of the target Figma file (URL / `fileKey` and target pages/nodes) before reading Figma UI via MCP.
+- **Migration.** Backward compatible with `2.5.0`; no workflow-state migration is required. Projects upgrade with `scripts/toolkit-sync.py`.
+
 ## 2.5.0 — 2026-12-03 — Stage 06 mandatory Requirements-vs-UI consistency check
 
 - **Structured UI review report template.** Added `templates/change-assets/evidence/ui-review.md` backing `workflow/evidence/06-figma-ui-review.md` with a mandatory 6-dimension `## Requirements-UI Consistency Check` (`Scope & Entry`, `Data & Fields`, `Actions & Flow`, `Business Rules & Boundaries`, `States & Exceptions`, `Platform & Role`), `## Discrepancies & Decisions`, and `- Overall consistency:` (`CONSISTENT` | `CONSISTENT_WITH_DIFFS` | `INCONSISTENT`).
