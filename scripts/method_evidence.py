@@ -30,7 +30,8 @@ DEFAULT_POLICY: dict[str, dict[str, Any]] = {
     },
     "03-project-architecture-baseline": {
         "required": [
-            {"skill": "brainstorming", "requires_artifact": True, "level": "advisory"}
+            {"skill": "brainstorming", "requires_artifact": True, "level": "advisory"},
+            {"skill": "opensource-reference-research", "requires_artifact": True, "level": "advisory"},
         ]
     },
     "04-proposal-planning": {
@@ -54,11 +55,13 @@ DEFAULT_POLICY: dict[str, dict[str, Any]] = {
         "required": [
             {"skill": "brainstorming", "requires_artifact": True, "level": "advisory"},
             {"skill": "writing-plans", "requires_artifact": True, "level": "advisory"},
+            {"skill": "opensource-reference-research", "requires_artifact": True, "level": "advisory"},
             {"skill": "existing-code-impact-analysis", "requires_artifact": True, "level": "advisory"},
         ]
     },
     "08-implementation-orchestrator": {
         "required": [
+            {"skill": "opensource-reference-research", "requires_artifact": True, "level": "advisory"},
             {"skill": "test-driven-development", "requires_artifact": False, "level": "advisory"},
             {"skill": "verification-before-completion", "requires_artifact": False, "level": "advisory"},
         ]

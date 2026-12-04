@@ -9,25 +9,28 @@ description: Design and freeze the project-level architecture baseline, shared c
 Conduct the technology and boundary interview with the user/tech lead, author the project architecture baseline, and prepare the frozen baseline manifest and constraint registry.
 
 ## Required Methods & Guidance
-- Use `brainstorming` for architecture options and trade-offs.
-- Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`03-*`) to cover platform, integration, NFR, security, and ops topics.
+- Load `.claude/skills/opensource-reference-research/SKILL.md` (`opensource-reference-research`) to search GitHub, Gitee, or similar platforms for comparable open-source projects (architecture, tech stack, module layout, deployment, and license risks), and use `brainstorming` for architecture options and trade-offs.
+- Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`03-*`) to cover platform, integration, NFR, security, open-source reference, and ops topics.
 
 ## Execution Flow
 1. Run `python scripts/workflow.py check-entry --step 03-project-architecture-baseline` and `python scripts/agent-context.py --stage 03`.
-2. **Mandatory Architecture Interview (never assume defaults)**:
+2. **Open-Source Reference Project Research**:
+   - Execute `.claude/skills/opensource-reference-research/SKILL.md` to search GitHub/Gitee/etc. for open-source projects with similar functionality or architecture.
+   - Record real repository `https://` URLs, access dates, licenses/activity, architectural lessons, and adopt/reject rationale in `docs/architecture/technology-decisions.md` (`## Open-Source Reference Projects`), or write `NONE + reason` (stating queries tried and why none fit). Mark **BLOCKED** if no network access is available.
+3. **Mandatory Architecture Interview (never assume defaults)**:
    - Confirm target tech stack per declared platform (web/h5/mini-program/app/desktop/pda), native/bridge/offline capabilities, and record in `technology-decisions.md` (`## Interview Record` & `## Platform and Integration Boundary Interview Record`).
    - If extending an existing system: read the actual repository/branch/commit and record `## Existing System Secondary-Development Constraints` (`LEGACY-*` constraints). Otherwise write `N/A + reason`.
    - Record all third-party interfaces in `## Third-Party Interface Dependency List` (`EXT-*` constraints, auth, SLA, sandbox, owner) or `NONE + reason`.
    - Confirm static-analysis adoption: if adopted, create `docs/architecture/quality-gates.json` (structure/selection only; installation happens in Stage 08) and set `QUALITY-STATIC-001` to `ACTIVE`; if not adopted, omit `quality-gates.json`, leave `QUALITY-STATIC-001` `RETIRED`, and write `N/A + reason` in `test-strategy.md` and `technology-decisions.md`.
    - Confirm `docs/architecture/code-layout.json` strategy (`module-packages` default for new projects, `footprint`, or `none`), roots, `package_pattern`, `integration_paths`, `frozen_paths`, and `dependency_rules`.
-3. **Author Architecture Baseline** (using `templates/project-baseline/*`, reference-style, no duplication of `docs/product/*`):
+4. **Author Architecture Baseline** (using `templates/project-baseline/*`, reference-style, no duplication of `docs/product/*`):
    - `docs/architecture/system-context.md`, `domain-boundaries.md`, `containers-and-deployment.md`, `data-flows.md`, `logical-erd.md`
    - `docs/architecture/technology-decisions.md`, `api-conventions.md`, `frontend-conventions.md` (with `## Visual Conventions` for Stage 06/07), `test-strategy.md`
    - `docs/architecture/code-layout.json`, optional `docs/architecture/quality-gates.json`, `docs/adr/README.md`
-4. **Governance & Freeze Audit**:
+5. **Governance & Freeze Audit**:
    - Populate `docs/architecture/baseline-manifest.json` and `docs/architecture/constraint-registry.json`, update `docs/architecture/baseline-status.md`, and write `docs/project/baseline-audit-report.md` (cross-check boundaries ↔ data flows ↔ ERD ↔ shared contracts ↔ glossary).
    - Validate `code-layout.json` structure before freeze so invalid layouts are never frozen.
-5. **Stage-End Gates**:
+6. **Stage-End Gates**:
    - `python scripts/check-required-files.py --strict`
    - `python scripts/check-architecture-baseline.py --strict`
    - `python scripts/check-quality-gates.py --root . --strict`

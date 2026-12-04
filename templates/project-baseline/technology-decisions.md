@@ -22,6 +22,14 @@
 |---|---|---|---|
 | PENDING | PENDING | PENDING | PENDING |
 
+## Open-Source Reference Projects
+
+> Load `.claude/skills/opensource-reference-research/SKILL.md` to search GitHub, Gitee, or similar platforms for open-source projects with comparable goals or architecture. Record real `https://` repository URLs, access dates (`YYYY-MM-DD`), licenses/activity, architectural or tech-stack lessons, and adopt/reject decisions. If thorough searching finds no suitable reference, write `NONE + reason` (stating queries tried and why none fit).
+
+| Project / Repo URL | Platform & Access Date | License & Activity | Relevant Scope | Key Architecture / Tech Lessons | Adopt / Reject & Rationale |
+|---|---|---|---|---|---|
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+
 ## Candidate Comparison
 
 | Domain | Option | Pros | Cons | Cost | Existing-system Constraints | Verdict |

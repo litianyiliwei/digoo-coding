@@ -372,6 +372,7 @@ class WorkflowV2Tests(unittest.TestCase):
             "methods": [
                 self.method_entry(skill, f"{design}#decisions")
                 for skill in ("brainstorming", "writing-plans",
+                              "opensource-reference-research",
                               "existing-code-impact-analysis")
             ],
             "checks": [{"name": "gate", "kind": "automated", "status": "passed",

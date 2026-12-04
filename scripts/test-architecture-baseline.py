@@ -17,6 +17,10 @@ def write_fixture(root: Path) -> None:
     arch.mkdir(parents=True, exist_ok=True)
     (arch / "technology-decisions.md").write_text(
         "# 技术选型\n\n## 1. 技术选型访谈记录\n\n- 后端：Java\n\n"
+        "## Open-Source Reference Projects\n\n"
+        "| Project / Repo URL | Platform & Access Date | License & Activity | Relevant Scope | Key Architecture / Tech Lessons | Adopt / Reject & Rationale |\n"
+        "|---|---|---|---|---|---|\n"
+        "| https://github.com/example/agri-erp | GitHub 2026-12-04 | Apache-2.0, active | Core ERP modules | Modular monolith layout | Adopt module layout |\n\n"
         "## 现有系统二开约束\n\n基于现有系统二开；代码地址：https://example/repo；分支：main；commit：abc123。\n\n"
         "## 第三方接口依赖清单\n\n| 接口 | 提供方 | 协议 | 鉴权 |\n|---|---|---|---|\n| 天气 | 气象平台 | HTTPS | API Key |\n",
         encoding="utf-8",
@@ -69,6 +73,7 @@ def main() -> int:
         write_fixture(root)
         tech.write_text(
             "# 技术选型\n\n## 1. 技术选型访谈记录\n\n- 后端：Java\n\n"
+            "## Open-Source Reference Projects\n\nNONE — searched GitHub/Gitee for proprietary telemetry gateway; no matching open-source implementation.\n\n"
             "## 现有系统二开约束\n\nN/A（新系统，无现有代码）\n\n"
             "## 第三方接口依赖清单\n\nNONE（本阶段无第三方接口）\n",
             encoding="utf-8",
@@ -79,6 +84,30 @@ def main() -> int:
         none_ok = run(root, "--strict")
         if none_ok.returncode != 0:
             failures.append("explicit N/A / NONE should pass: " + none_ok.stdout)
+
+        # Missing Open-Source Reference Projects URL without NONE + reason should fail
+        tech.write_text(
+            "# 技术选型\n\n## 1. 技术选型访谈记录\n\n- 后端：Java\n\n"
+            "## Open-Source Reference Projects\n\nSome project name without any link.\n\n"
+            "## 现有系统二开约束\n\nN/A（新系统，无现有代码）\n\n"
+            "## 第三方接口依赖清单\n\nNONE（本阶段无第三方接口）\n",
+            encoding="utf-8",
+        )
+        missing_oss_url = run(root, "--strict")
+        if missing_oss_url.returncode == 0 or "https?://" not in missing_oss_url.stdout:
+            failures.append("open-source section without URL or NONE should fail: " + missing_oss_url.stdout)
+
+        # Bare NONE without reason should fail
+        tech.write_text(
+            "# 技术选型\n\n## 1. 技术选型访谈记录\n\n- 后端：Java\n\n"
+            "## Open-Source Reference Projects\n\nNONE\n\n"
+            "## 现有系统二开约束\n\nN/A（新系统，无现有代码）\n\n"
+            "## 第三方接口依赖清单\n\nNONE（本阶段无第三方接口）\n",
+            encoding="utf-8",
+        )
+        bare_none_oss = run(root, "--strict")
+        if bare_none_oss.returncode == 0 or "without a reason" not in bare_none_oss.stdout:
+            failures.append("bare NONE in open-source section should fail: " + bare_none_oss.stdout)
 
     if failures:
         for failure in failures:

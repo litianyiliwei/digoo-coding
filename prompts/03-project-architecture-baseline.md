@@ -2,11 +2,12 @@
 
 - Stage ID: `03-project-architecture-baseline` (project-level)
 - Skill: `.claude/skills/project-architecture-baseline/SKILL.md`
-- Required method skills: `brainstorming`
+- Required method skills: `brainstorming`, `opensource-reference-research` (`.claude/skills/opensource-reference-research/SKILL.md`)
 - Question coverage guide: `process/QUESTION-COVERAGE-CHECKLIST.md`
 
 ## User Input
 - Technology stack preferences & constraints: `<must be confirmed via interview; never assume>`
+- Known open-source reference repositories (if any): `<GitHub/Gitee URLs or none>`
 - Existing system repo/branch/commit (if extending): `<path/URL or N/A + reason>`
 - Third-party interfaces (or `NONE + reason`): `<list or NONE + reason>`
 - Static analysis adoption preference: `<adopt / not adopt>`
@@ -17,7 +18,7 @@
 2. `python scripts/agent-context.py --stage 03`
 
 ## Execution Rules
-Follow `.claude/skills/project-architecture-baseline/SKILL.md` to conduct the architecture & platform boundary interview, author the project architecture baseline, `code-layout.json`, optional `quality-gates.json`, `baseline-manifest.json`, `constraint-registry.json`, `baseline-status.md`, and `baseline-audit-report.md`. Use `process/QUESTION-COVERAGE-CHECKLIST.md` (`03-*`) as discovery guidance.
+Follow `.claude/skills/project-architecture-baseline/SKILL.md` and `.claude/skills/opensource-reference-research/SKILL.md` to search GitHub/Gitee/etc. for comparable open-source projects, conduct the architecture & platform boundary interview, and author the project architecture baseline (including `## Open-Source Reference Projects` in `technology-decisions.md`), `code-layout.json`, optional `quality-gates.json`, `baseline-manifest.json`, `constraint-registry.json`, `baseline-status.md`, and `baseline-audit-report.md`. Use `process/QUESTION-COVERAGE-CHECKLIST.md` (`03-*`) as discovery guidance.
 
 ## Mandatory Deliverable Handoff
 - Write all declared outputs to disk and run: `python scripts/check-required-files.py --strict`, `python scripts/check-architecture-baseline.py --strict`, `python scripts/check-quality-gates.py --root . --strict`, `python scripts/check-method-evidence.py --step 03-project-architecture-baseline --evidence workflow/evidence/project/03-project-architecture-baseline.json`, and `python scripts/baseline-governance.py audit --require-frozen`.

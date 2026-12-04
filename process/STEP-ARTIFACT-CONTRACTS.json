@@ -42,7 +42,8 @@
     },
     "03-project-architecture-baseline": {
       "required": [
-        {"skill": "brainstorming", "requires_artifact": true, "level": "advisory"}
+        {"skill": "brainstorming", "requires_artifact": true, "level": "advisory"},
+        {"skill": "opensource-reference-research", "requires_artifact": true, "level": "advisory"}
       ]
     },
     "04-proposal-planning": {
@@ -66,11 +67,13 @@
       "required": [
         {"skill": "brainstorming", "requires_artifact": true, "level": "advisory"},
         {"skill": "writing-plans", "requires_artifact": true, "level": "advisory"},
+        {"skill": "opensource-reference-research", "requires_artifact": true, "level": "advisory"},
         {"skill": "existing-code-impact-analysis", "requires_artifact": true, "level": "advisory"}
       ]
     },
     "08-implementation-orchestrator": {
       "required": [
+        {"skill": "opensource-reference-research", "requires_artifact": true, "level": "advisory"},
         {"skill": "test-driven-development", "requires_artifact": false, "level": "advisory"},
         {"skill": "verification-before-completion", "requires_artifact": false, "level": "advisory"}
       ]

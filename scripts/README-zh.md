@@ -4,7 +4,7 @@
 
 大多数脚本会根据自身位置解析项目根目录；`validate-openapi.sh` 的文件参数可以是绝对路径，也可以是相对于当前目录/项目根目录的路径。复制后，请把脚本放到项目根目录的 `scripts/` 文件夹下。检查脚本在匹配产物章节名/状态标记时同时接受英文规范名与中文对照名，因此产物可跟随用户语言，而模板保持英文优先。项目状态类命令（`workflow.py`、`next-step.py`、`baseline-governance.py` 与项目检查）在引入本工具包的业务项目仓库中运行；工具包仓库自身不携带任何项目状态。
 
-阶段 Skill 与阶段 Prompt 一一配对。本地方法 Skill（例如 `competitor-research`、`existing-code-impact-analysis`、`baseline-impact-classification`）在阶段内调用、不配阶段 Prompt；`check-package.py` 校验每个方法 Skill 都被 `method_policy` 引用，`check-method-evidence.py` 校验其阶段证据。
+阶段 Skill 与阶段 Prompt 一一配对。本地方法 Skill（例如 `competitor-research`、`opensource-reference-research`、`existing-code-impact-analysis`、`baseline-impact-classification`）在阶段内调用、不配阶段 Prompt；`check-package.py` 校验每个方法 Skill 都被 `method_policy` 引用，`check-method-evidence.py` 校验其阶段证据。
 
 | 脚本 | 用途 | 通过意味着 | 不意味着 |
 |---|---|---|---|

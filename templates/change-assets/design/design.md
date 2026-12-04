@@ -27,6 +27,10 @@
 ### Key Decisions and Trade-offs
 - `<Decision, rationale, alternatives rejected, and baseline constraint IDs>`
 
+### Open-Source Reference Projects
+> Load `.claude/skills/opensource-reference-research/SKILL.md` to search GitHub, Gitee, or similar platforms for open-source projects or libraries implementing comparable features. Record real `https://` repository URLs, access dates (`YYYY-MM-DD`), licenses, implementation/design lessons (data model, API/edge-case patterns, reuse vs. custom build), and adopt/reject decisions. If thorough searching finds no suitable reference, write `NONE + reason` (stating queries tried and why none fit).
+- `<Project / https://... (accessed YYYY-MM-DD, License) — relevant implementation pattern and adopt/reject rationale; or NONE + reason>`
+
 ### Existing Code Change Impact
 > Load `.claude/skills/existing-code-impact-analysis/SKILL.md` when modifying existing code; write `N/A + reason` for greenfield features.
 - Affected modules/files, compatibility/migration impact, and rollback notes: `<...>`

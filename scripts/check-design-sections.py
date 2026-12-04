@@ -66,7 +66,7 @@ REQUIRED_SLICE_FIELDS = {
 }
 
 REQUIRED = {
-    "设计决策": ["### 范围与非目标", "### 关键决策与权衡", "### 现有代码变更影响", "### 设计任务分解与接口范围", "### 设计缺口与准入结论"],
+    "设计决策": ["### 范围与非目标", "### 关键决策与权衡", "### 开源参考项目", "### 现有代码变更影响", "### 设计任务分解与接口范围", "### 设计缺口与准入结论"],
     "接口设计": ["### 接口清单", "### 接口边界清单", "### 契约与错误语义", "### 接口追踪"],
     "前端详细设计": [
         "### 路由与组件树", "### 设计令牌与实现映射", "### PAGE→BLOCK→Figma 规格",
@@ -79,6 +79,7 @@ REQUIRED = {
 SUBSECTION_ALIASES = {
     "### 范围与非目标": ["### 范围与非目标", "### Scope and Non-Goals"],
     "### 关键决策与权衡": ["### 关键决策与权衡", "### Key Decisions and Trade-offs"],
+    "### 开源参考项目": ["### 开源参考项目", "### 开源项目参考", "### Open-Source Reference Projects"],
     "### 现有代码变更影响": ["### 现有代码变更影响", "### Existing Code Change Impact"],
     "### 设计任务分解与接口范围": ["### 设计任务分解与接口范围", "### Design Task Breakdown and Interface Scope"],
     "### 设计缺口与准入结论": ["### 设计缺口与准入结论", "### Design Gaps and Entry Conclusion"],
@@ -430,6 +431,29 @@ def check_interface(sections, errors: list[str]) -> None:
             errors.append("## 接口设计 ### 接口边界清单 / ### Interface Boundary Inventory must reference interface-catalog.csv unless N/A")
 
 
+OSS_PLACEHOLDER_RE = re.compile(r"\bTODO\b|\bTBD\b|\bPENDING\b|待确认|待补充|\[填充\]|<Project / https://", re.I)
+OSS_NONE_RE = re.compile(r"^(?:-\s*)?(?:N/A|NONE|无|不适用)\b", re.I)
+OSS_URL_RE = re.compile(r"https?://[^\s|\])>]+")
+
+
+def check_opensource_references(sections, errors: list[str]) -> None:
+    # Detailed design must record real open-source reference URLs or an explicit NONE + reason.
+    decision_body = body_for(sections, "设计决策")
+    if not decision_body.strip().upper().startswith("N/A") and has_subsection(decision_body, "### 开源参考项目"):
+        oss_raw = extract_subsection(decision_body, "### 开源参考项目")
+        oss = "\n".join(line for line in oss_raw.splitlines() if not line.lstrip().startswith(">")).strip()
+        if not oss:
+            errors.append("### 开源参考项目 / ### Open-Source Reference Projects is empty; record real repository URLs or NONE + reason")
+        elif OSS_PLACEHOLDER_RE.search(oss):
+            errors.append("### 开源参考项目 / ### Open-Source Reference Projects still contains placeholders")
+        elif OSS_NONE_RE.match(oss):
+            reason_tail = OSS_NONE_RE.sub("", oss, count=1).strip(" :：-—+＋()（）\n\t")
+            if not reason_tail:
+                errors.append("### 开源参考项目 / ### Open-Source Reference Projects uses NONE/N/A without a reason")
+        elif not OSS_URL_RE.search(oss):
+            errors.append("### 开源参考项目 / ### Open-Source Reference Projects must include at least one real https?:// repository URL or write NONE + reason")
+
+
 def check_existing_code(sections, errors: list[str]) -> None:
     # Existing-code impact must be concrete when the Change modifies existing code.
     decision_body = body_for(sections, "设计决策")
@@ -576,6 +600,7 @@ def main(argv=None):
     else:
         frontend_body = check_sections(sections, errors)
         check_interface(sections, errors)
+        check_opensource_references(sections, errors)
         check_existing_code(sections, errors)
         check_ui(change, sections, frontend_body, errors, warnings)
 

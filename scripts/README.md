@@ -4,7 +4,7 @@
 
 Most scripts resolve the project root from their own location; file arguments to `validate-openapi.sh` may be absolute or relative to the current directory/project root. After copying, place scripts under the project root `scripts/` folder. Check scripts accept both the canonical English artifact section names/status markers and their Chinese equivalents, so artifacts may follow the user's language while templates stay English-first. Project-state commands (`workflow.py`, `next-step.py`, `baseline-governance.py`, and the project checks) run inside a business project repository that vendors this toolkit; the toolkit repository itself carries no project state.
 
-Stage Skills are paired one-to-one with stage Prompts. Local method Skills (for example `competitor-research`, `existing-code-impact-analysis`, `baseline-impact-classification`) are invoked inside a stage and have no stage Prompt; `check-package.py` validates that every method Skill is required by `method_policy`, and `check-method-evidence.py` validates its stage evidence.
+Stage Skills are paired one-to-one with stage Prompts. Local method Skills (for example `competitor-research`, `opensource-reference-research`, `existing-code-impact-analysis`, `baseline-impact-classification`) are invoked inside a stage and have no stage Prompt; `check-package.py` validates that every method Skill is required by `method_policy`, and `check-method-evidence.py` validates its stage evidence.
 
 | Script | Purpose | Success means | Does not mean |
 |---|---|---|---|

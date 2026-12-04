@@ -19,9 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 EXISTING_RE = re.compile(r"(?m)^(?:##|###)\s*(?:[0-9]+\.?\s*)?(?:现有系统二开约束|Existing System Secondary-Development Constraints).*$")
 THIRD_RE = re.compile(r"(?m)^(?:##|###)\s*(?:[0-9]+\.?\s*)?(?:第三方接口依赖清单|Third-Party Interface Dependency List).*$")
+OSS_RE = re.compile(r"(?m)^(?:##|###)\s*(?:[0-9]+\.?\s*)?(?:开源参考项目|开源项目参考|Open-Source Reference Projects).*$", re.I)
 API_THIRD_RE = re.compile(r"(?m)^(?:##|###)\s*(?:[0-9]+\.?\s*)?(?:第三方接口与集成约定|Third-Party Interface and Integration Conventions).*$")
 PLACEHOLDER_RE = re.compile(r"TODO|TBD|PENDING|待确认|待补充|\[填充\]", re.I)
-NONE_RE = re.compile(r"^(N/A|NONE|无|不适用|none)", re.I)
+NONE_RE = re.compile(r"^(?:-\s*)?(N/A|NONE|无|不适用|none)\b", re.I)
+URL_RE = re.compile(r"https?://[^\s|\])>]+")
 
 
 def section_body(text: str, pattern: re.Pattern[str]) -> str | None:
@@ -33,8 +35,13 @@ def section_body(text: str, pattern: re.Pattern[str]) -> str | None:
     return (text[start:start + next_heading.start()] if next_heading else text[start:]).strip()
 
 
+def strip_quotes(body: str) -> str:
+    lines = [line for line in body.splitlines() if not line.lstrip().startswith(">")]
+    return "\n".join(lines).strip()
+
+
 def is_none(body: str) -> bool:
-    return bool(NONE_RE.match(body.strip()))
+    return bool(NONE_RE.match(strip_quotes(body)))
 
 
 def main() -> int:
@@ -58,19 +65,46 @@ def main() -> int:
 
     existing = section_body(tech_text, EXISTING_RE)
     third = section_body(tech_text, THIRD_RE)
+    oss = section_body(tech_text, OSS_RE)
     if existing is None:
         errors.append("technology-decisions.md missing heading: 现有系统二开约束")
     if third is None:
         errors.append("technology-decisions.md missing heading: 第三方接口依赖清单")
+    if oss is None:
+        errors.append("technology-decisions.md missing heading: 开源参考项目 / Open-Source Reference Projects")
     if args.strict:
-        for name, body in (("现有系统二开约束", existing), ("第三方接口依赖清单", third)):
+        for name, body in (
+            ("现有系统二开约束", existing),
+            ("第三方接口依赖清单", third),
+            ("开源参考项目 / Open-Source Reference Projects", oss),
+        ):
             if body and PLACEHOLDER_RE.search(body):
                 errors.append(f"technology-decisions.md section {name} still contains placeholders")
+    if oss is not None:
+        oss_content = strip_quotes(oss)
+        if not oss_content:
+            errors.append(
+                "technology-decisions.md section 开源参考项目 / Open-Source Reference Projects is empty; "
+                "record real repository URLs or NONE + reason"
+            )
+        elif is_none(oss_content):
+            reason_tail = NONE_RE.sub("", oss_content, count=1).strip(" :：-—+＋()（）\n\t")
+            if not reason_tail:
+                errors.append(
+                    "technology-decisions.md section 开源参考项目 / Open-Source Reference Projects "
+                    "uses NONE/N/A without a reason"
+                )
+        elif not URL_RE.search(oss_content):
+            errors.append(
+                "technology-decisions.md section 开源参考项目 / Open-Source Reference Projects "
+                "must include at least one real https?:// repository URL or write NONE + reason"
+            )
     if existing and is_none(existing):
         existing_active = False
     else:
         existing_active = bool(existing)
     third_active = bool(third) and not is_none(third)
+    oss_active = bool(oss) and not is_none(oss)
 
     if existing_active:
         if not any(keyword in existing for keyword in ("代码地址", "仓库", "commit", "分支", "code address", "repository", "branch")):
@@ -109,7 +143,7 @@ def main() -> int:
         print(f"Architecture baseline check failed: {len(errors)} error(s).")
         return 1
     print(f"Architecture baseline passed: existing-system={existing_active}, third-party={third_active}, "
-          f"constraints={len(constraints)}.")
+          f"opensource-refs={oss_active}, constraints={len(constraints)}.")
     return 0
 
 

@@ -332,6 +332,30 @@ if gates_path.is_file():
                             f"tool {tool_id!r}, and exit 0"
                         )
 
+OSS_HEADING_RE = re.compile(
+    r"(?m)^##\s+(?:开源实现参考|开源参考项目|Open-Source Implementation References|Open-Source Reference Projects)\s*$",
+    re.I,
+)
+OSS_NONE_RE = re.compile(r"^(?:-\s*)?(?:N/A|NONE|无|不适用)\b", re.I)
+OSS_URL_RE = re.compile(r"https?://[^\s|\])>]+")
+
+oss_match = OSS_HEADING_RE.search(text)
+if not oss_match:
+    errors.append("missing section: ## Open-Source Implementation References / ## 开源实现参考")
+else:
+    oss_start = oss_match.end()
+    next_h2 = re.search(r"(?m)^##\s+", text[oss_start:])
+    oss_raw = text[oss_start:oss_start + next_h2.start()] if next_h2 else text[oss_start:]
+    oss_body = "\n".join(line for line in oss_raw.splitlines() if not line.lstrip().startswith(">")).strip()
+    if not oss_body:
+        errors.append("## Open-Source Implementation References is empty; record real https?:// repository URLs or NONE + reason")
+    elif OSS_NONE_RE.match(oss_body):
+        reason_tail = OSS_NONE_RE.sub("", oss_body, count=1).strip(" :：-—+＋()（）\n\t")
+        if not reason_tail:
+            errors.append("## Open-Source Implementation References uses NONE/N/A without a reason")
+    elif not OSS_URL_RE.search(oss_body):
+        errors.append("## Open-Source Implementation References must include at least one real https?:// repository URL or write NONE + reason")
+
 if errors:
     for e in errors:
         print("ERROR:", e)

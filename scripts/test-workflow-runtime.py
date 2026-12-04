@@ -939,7 +939,7 @@ class WorkflowRuntimeTests(unittest.TestCase):
         methods=[{'skill':skill,'mode':'stage-scoped','summary':'slice design','questions':[],
                   'alternatives':[],'decisions':[],'open_questions':[],
                   'artifact_section':rel+'#设计决策','evidence':rel}
-                 for skill in ('brainstorming','writing-plans','existing-code-impact-analysis')]
+                 for skill in ('brainstorming','writing-plans','opensource-reference-research','existing-code-impact-analysis')]
         evidence={'step_id':'07-detailed-design','change_id':change_id,
                   'outputs':[{'path':'out.md','status':'created','required':True}],
                   'methods':methods,

@@ -54,12 +54,12 @@
 | 阶段 | 必需方法 | 必须落地的位置 |
 |---|---|---|
 | 02 需求业务梳理 | `brainstorming` + `internet-research` + `competitor-research` | 结论/问题写入 `requirements-analysis.md`、`open-questions.md` 或 `reference-research.md`；`competitor-research` 负责询问同类产品、记录真实来源与对比、重大偏差取得用户确认；互联网调研仍需通过 `python scripts/check-reference-research.py --strict` |
-| 03 项目总体架构 | `brainstorming` | `technology-decisions.md` 的访谈记录、现有系统二开约束与第三方接口依赖清单 |
+| 03 项目总体架构 | `brainstorming` + `opensource-reference-research` | `technology-decisions.md` 的访谈记录、`Open-Source Reference Projects`（真实 GitHub/Gitee 链接或 `NONE + 理由`）、现有系统二开约束与第三方接口依赖清单 |
 | 04 提案拆分 | `brainstorming` | `proposal-roadmap.md` |
 | 05 提案需求 | `brainstorming` + `baseline-impact-classification` | `design/user-stories.md` 或 `proposal.md`；`design/baseline-impact.md` 与 `baseline-binding.json` 分类 |
 | 06 UI 设计与评审 | `brainstorming` | `figma-audit.md` 的状态覆盖/差异决策（按平台/交互状态） |
-| 07 详细设计 | `brainstorming` + `writing-plans` + `existing-code-impact-analysis` | `design.md` 的 `### 关键决策与权衡`、`### 现有代码变更影响`、`### 设计任务分解与接口范围`；使用 `baseline-impact-classification` 时写基线复核 `NO_IMPACT`/`REBASE_REQUIRED` |
-| 08 实现 | `test-driven-development` + `verification-before-completion` | 各自有真实证据路径（测试/验证记录） |
+| 07 详细设计 | `brainstorming` + `writing-plans` + `opensource-reference-research` + `existing-code-impact-analysis` | `design.md` 的 `### 关键决策与权衡`、`### 开源参考项目`（真实 GitHub/Gitee 链接或 `NONE + 理由`）、`### 现有代码变更影响`、`### 设计任务分解与接口范围`；使用 `baseline-impact-classification` 时写基线复核 `NO_IMPACT`/`REBASE_REQUIRED` |
+| 08 实现 | `opensource-reference-research` + `test-driven-development` + `verification-before-completion` | `design/evidence/code-review.md` 的 `## Open-Source Implementation References`（真实 GitHub/Gitee 链接或 `NONE + 理由`），以及测试/验证记录的真实证据路径 |
 | 09 独立验证 | `verification-before-completion` | 独立命令结果的真实证据路径 |
 | 10 验收归档 | `verification-before-completion` + `baseline-impact-classification` | 验收验证与基线回写决策的真实证据路径 |
 

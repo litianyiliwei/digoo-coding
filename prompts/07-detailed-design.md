@@ -2,11 +2,12 @@
 
 - Stage ID: `07-detailed-design` (Change-scoped)
 - Skill: `.claude/skills/detailed-design/SKILL.md`
-- Required method skills: `brainstorming`, `writing-plans`, `existing-code-impact-analysis` (`.claude/skills/existing-code-impact-analysis/SKILL.md`)
+- Required method skills: `brainstorming`, `writing-plans`, `opensource-reference-research` (`.claude/skills/opensource-reference-research/SKILL.md`), `existing-code-impact-analysis` (`.claude/skills/existing-code-impact-analysis/SKILL.md`)
 - Question coverage guide: `process/QUESTION-COVERAGE-CHECKLIST.md`
 
 ## User Input
 - Change ID: `<change-id>`
+- Known open-source reference repositories/libraries for this feature (if any): `<GitHub/Gitee URLs or none>`
 - Existing code paths (if modifying existing functionality): `<paths or N/A>`
 - Third-party interfaces for this Change (if any): `<list or N/A>`
 
@@ -15,7 +16,7 @@
 2. `python scripts/agent-context.py --stage 07 --change <change-id>`
 
 ## Execution Rules
-Follow `.claude/skills/detailed-design/SKILL.md` (using `templates/change-assets/design/design.md` as the skeleton) and `.claude/skills/existing-code-impact-analysis/SKILL.md` to produce `design.md` (including `### Implementation Slice`), API/IO/interface contracts, UI bindings (`figma-layout.csv`, `ui-actions.csv`), `test-cases.csv`, `traceability.csv`, and design evidence in `baseline-impact.md` / `baseline-binding.json`. Use `process/QUESTION-COVERAGE-CHECKLIST.md` (`07-*`) as guidance.
+Follow `.claude/skills/detailed-design/SKILL.md` (using `templates/change-assets/design/design.md` as the skeleton), `.claude/skills/opensource-reference-research/SKILL.md`, and `.claude/skills/existing-code-impact-analysis/SKILL.md` to search GitHub/Gitee/etc. for comparable open-source feature implementations and produce `design.md` (including `### Implementation Slice` and `### Open-Source Reference Projects`), API/IO/interface contracts, UI bindings (`figma-layout.csv`, `ui-actions.csv`), `test-cases.csv`, `traceability.csv`, and design evidence in `baseline-impact.md` / `baseline-binding.json`. Use `process/QUESTION-COVERAGE-CHECKLIST.md` (`07-*`) as guidance.
 
 ## Mandatory Deliverable Handoff
 - Write all declared outputs to disk and run all applicable gates (`bash scripts/check-design-assets.sh <change-id>`, `check-design-sections.py`, `check-ui-actions.py`, `check-api-io-mapping.py`, `check-interface-catalog.py`, `check-test-cases.py`, `check-traceability.py`, `check-baseline-impact.py --strict`, `baseline-governance.py check-change --phase design`, `check-change-footprint.py --declaration-only`, `check-method-evidence.py`).

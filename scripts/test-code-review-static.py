@@ -100,6 +100,12 @@ def review_text(static_section: bool = True, static_line: str = "| app | lint | 
         "",
         "Reviewed against the Change spec.",
         "",
+        "## Open-Source Implementation References",
+        "",
+        "| Repo / Example URL | Access Date | License | Implementation / Test Pattern Referenced | License & Contract Check |",
+        "|---|---|---|---|---|",
+        "| https://github.com/example/demo-impl | 2026-12-04 | MIT | Retry helper & table-driven unit tests | License compatible; within slice |",
+        "",
     ]
     if static_section:
         lines.extend(
@@ -251,6 +257,35 @@ class CodeReviewStaticTests(unittest.TestCase):
 
         result = self.run_checker(root=project)
 
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_opensource_references_gate(self):
+        # Missing section fails
+        base = review_text(static_section=False)
+        no_oss = base.split("## Open-Source Implementation References")[0].strip() + "\n"
+        (self.evidence_dir / "code-review.md").write_text(no_oss, encoding="utf-8")
+        self.assert_fails(self.run_checker(), "Open-Source Implementation References")
+
+        # Missing URL without NONE fails
+        (self.evidence_dir / "code-review.md").write_text(
+            no_oss + "\n## Open-Source Implementation References\n\nChecked a repo name without URL.\n",
+            encoding="utf-8",
+        )
+        self.assert_fails(self.run_checker(), "https?://")
+
+        # Bare NONE without reason fails
+        (self.evidence_dir / "code-review.md").write_text(
+            no_oss + "\n## Open-Source Implementation References\n\nNONE\n",
+            encoding="utf-8",
+        )
+        self.assert_fails(self.run_checker(), "without a reason")
+
+        # Explicit NONE + reason passes
+        (self.evidence_dir / "code-review.md").write_text(
+            no_oss + "\n## Open-Source Implementation References\n\nNONE — trivial config wiring; searched GitHub with no matching reference needed.\n",
+            encoding="utf-8",
+        )
+        result = self.run_checker()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 

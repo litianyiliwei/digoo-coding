@@ -53,12 +53,12 @@ The checker proves participation and landing, not writing volume: it requires th
 | Stage | Required Methods | Required landing |
 |---|---|---|
 | 02 Requirements business analysis | `brainstorming` + `internet-research` + `competitor-research` | Conclusions/questions written to `requirements-analysis.md`, `open-questions.md`, or `reference-research.md`; `competitor-research` asks for same-category products, records real sources and comparisons, and obtains user confirmation for major deviations; internet research still passes `python scripts/check-reference-research.py --strict` |
-| 03 Overall project architecture | `brainstorming` | Interview records, `Existing System Secondary-Development Constraints`, and `Third-Party Interface Dependency List` in `technology-decisions.md` |
+| 03 Overall project architecture | `brainstorming` + `opensource-reference-research` | Interview records, `Open-Source Reference Projects` (real GitHub/Gitee URLs or `NONE + reason`), `Existing System Secondary-Development Constraints`, and `Third-Party Interface Dependency List` in `technology-decisions.md` |
 | 04 Proposal splitting | `brainstorming` | `proposal-roadmap.md` |
 | 05 Proposal requirements | `brainstorming` + `baseline-impact-classification` | `design/user-stories.md` or `proposal.md`; `design/baseline-impact.md` and `baseline-binding.json` classification |
 | 06 UI design and review | `brainstorming` | State coverage/difference decisions in `figma-audit.md` (per-platform/interaction states) |
-| 07 Detailed design | `brainstorming` + `writing-plans` + `existing-code-impact-analysis` | `### Key Decisions and Trade-offs`, `### Existing Code Change Impact`, and `### Design Task Breakdown and Interface Scope` in `design.md`; baseline recheck `NO_IMPACT`/`REBASE_REQUIRED` when using `baseline-impact-classification` |
-| 08 Implementation | `test-driven-development` + `verification-before-completion` | A real evidence path for each (tests/verification records) |
+| 07 Detailed design | `brainstorming` + `writing-plans` + `opensource-reference-research` + `existing-code-impact-analysis` | `### Key Decisions and Trade-offs`, `### Open-Source Reference Projects` (real GitHub/Gitee URLs or `NONE + reason`), `### Existing Code Change Impact`, and `### Design Task Breakdown and Interface Scope` in `design.md`; baseline recheck `NO_IMPACT`/`REBASE_REQUIRED` when using `baseline-impact-classification` |
+| 08 Implementation | `opensource-reference-research` + `test-driven-development` + `verification-before-completion` | `## Open-Source Implementation References` in `design/evidence/code-review.md` (real GitHub/Gitee URLs or `NONE + reason`) and real evidence paths for tests/verification records |
 | 09 Independent verification | `verification-before-completion` | A real evidence path for the independent command results |
 | 10 Acceptance and archiving | `verification-before-completion` + `baseline-impact-classification` | A real evidence path for the acceptance verification and the baseline write-back decision |
 

@@ -33,6 +33,7 @@
 - 项目级基线放 `docs/product/`、`docs/architecture/`、`docs/adr/`；单个功能内容放 `openspec/changes/<change-id>/`。
 - 每份 Markdown 正式产物开头注明：Change ID（若适用）、状态、来源基线、关联需求/AC ID、生成日期或版本。
 - 阶段 02 必须加载本地方法 Skill `competitor-research`，询问用户是否存在同类产品/竞品/相似系统；存在参考产品时至少调研一个同类产品，并在 `docs/product/reference-research.md` 写入 `## 9. 同类产品偏差确认`；重大偏差必须在评审前取得用户明确确认（确认人+日期），否则 `python scripts/check-reference-research.py --strict` 不通过。
+- 阶段 03、07、08 必须加载本地方法 Skill `opensource-reference-research`，在 GitHub、Gitee 等平台按阶段粒度搜索同类功能开源项目作为参考（03 偏总体架构与选型、07 偏功能详细设计、08 偏代码与测试实现），分别在 `docs/architecture/technology-decisions.md`（`## Open-Source Reference Projects`）、`openspec/changes/<change-id>/design.md`（`### Open-Source Reference Projects`）与 `openspec/changes/<change-id>/design/evidence/code-review.md`（`## Open-Source Implementation References`）记录真实 `https://` 仓库链接、访问日期、License、借鉴与取舍结论（或显式 `NONE + 理由`），并分别由 `check-architecture-baseline.py --strict`、`check-design-sections.py` 与 `check-code-review.py --strict` 强制校验。
 - UI 相关 Change 的界面阶段（06）以 HTML 为主（Figma 可选）：
   - 默认来源：在 `openspec/changes/<change-id>/design/ui-html/` 产出按平台的自包含高保真 HTML 设计稿（每个声明平台每个 PAGE 一个 HTML 文件，外加评审入口 `index.html`、`README.md` 与 `tokens.css`），并写明唯一的 HTML 来源：用户直接提供、AI 按需求生成，或由 Figma-to-HTML 转换。当 `design/ui-html/` 尚不存在时，先询问用户是否已有 UI 文档目录；后台管理类 UI 可直接设计 HTML，前台界面（如 App、小程序、H5 等）须先询问用户走 Figma、HTML 还是其他渠道。设计负责人在 HTML 评审入口完成 UI 评审。Figma 是 Figma-to-HTML 路径的上游输入，不是单独的评审交付物；HTML 由用户提供或 AI 生成时不得强制依赖 Figma MCP。
   - 目标平台：读取 `design/user-stories.md` 的 `- Target platforms:`（规范值 `web|h5|mini-program|app|android|ios|harmonyos|desktop|pda`）；每个声明平台至少有一个 PAGE；PAGE ID 全局唯一并在 06 冻结。
@@ -67,7 +68,7 @@
 - 基线文件检查：`python scripts/check-required-files.py`
 - 各阶段校验命令见 `scripts/README-zh.md`；脚本 fail-closed，不可伪造通过结果。
 - 参考调研与 UI 控件检查：`python scripts/check-reference-research.py --strict`（同类产品 + 用户已确认的重大偏差）与 `python scripts/check-ui-actions.py --change <change-id> --strict`（按钮/图标跳转或 API 映射）。
-- 本地方法 Skill：`competitor-research`（阶段 02）、`existing-code-impact-analysis`（阶段 07）、`baseline-impact-classification`（阶段 05/07/10）。在要求的阶段加载；其 `methods` 证据由 `python scripts/check-method-evidence.py --step <step-id> --evidence <evidence.json>` 校验。
+- 本地方法 Skill：`competitor-research`（阶段 02）、`opensource-reference-research`（阶段 03/07/08）、`existing-code-impact-analysis`（阶段 07）、`baseline-impact-classification`（阶段 05/07/10）。在要求的阶段加载；其 `methods` 证据由 `python scripts/check-method-evidence.py --step <step-id> --evidence <evidence.json>` 校验。
 
 ## 语言与风格
 

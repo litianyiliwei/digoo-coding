@@ -40,7 +40,7 @@ python scripts/check-layout.py --mode toolkit  # 更严格的工具包专用布�
 
 | 路径 | 作用 |
 |---|---|
-| `.claude/skills/` | 11 个项目流程 Skill（10 个阶段 + `workflow-orchestrator`）与本地方法 Skill（`competitor-research`、`existing-code-impact-analysis`、`baseline-impact-classification`）；OpenSpec 辅助 Skill 由 OpenSpec CLI 在项目仓库中生成 |
+| `.claude/skills/` | 11 个项目流程 Skill（10 个阶段 + `workflow-orchestrator`）与本地方法 Skill（`competitor-research`、`opensource-reference-research`、`existing-code-impact-analysis`、`baseline-impact-classification`）；OpenSpec 辅助 Skill 由 OpenSpec CLI 在项目仓库中生成 |
 | `prompts/` | 与 Skill 一一对应的阶段 Prompt；`prompts/00-next-step.md` 是入口 |
 | `scripts/` | 结构、追踪、OpenAPI、测试、基线治理、工作流状态机等检查与工具脚本 |
 | `templates/` | 项目基线、Change 辅助产物、工作流证据与交接报告模板 |

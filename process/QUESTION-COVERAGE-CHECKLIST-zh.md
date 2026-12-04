@@ -103,6 +103,7 @@
 | 03-T12-01 | 环境、发布、可观测性、灾备 | dev/test/staging/prod 拓扑、网络分区、域名/证书/VPN、发布/回滚/灰度/开关、DB 迁移策略、日志/指标/追踪/告警/SLO/值班/runbook、备份/灾备是什么？ | `containers-and-deployment.md`；`test-strategy.md`；`constraint-registry.json` | 07 配置/发布；08 实现；10 验收环境 | [ ] |
 | 03-T13-01 | 基线 owner 与审批 | 每个基线域（产品/架构/数据/API/前端/测试）的 owner 和 approver 是谁，约束级别、例外流程和审批证据是什么？ | `baseline-manifest.json`；`constraint-registry.json`；`baseline-status.md` | 04/05 基线门禁；07/08/09/10 约束检查 | [ ] |
 | 03-T14-01 | 批处理与调度窗口 | 批处理/定时任务/报表生成的窗口和 SLA 是什么，与业务日历和监管截止日有什么关系？ | `containers-and-deployment.md`；`data-flows.md`；`test-strategy.md` | 05 时间窗 AC；07 调度；08 测试数据 | [ ] |
+| 03-T16-01 | 开源参考项目（总体架构与选型） | 是否已在 GitHub/Gitee 等平台搜索同类目标或架构的开源项目，记录真实仓库 URL、访问日期、License/活跃度、架构与选型借鉴以及采纳/拒绝理由（或显式 `NONE + 理由`）？ | `technology-decisions.md` `## Open-Source Reference Projects` | 04 拆分；07 详细设计；08 实现 | [ ] |
 
 ### 3.3 05 提案级需求分析
 
@@ -147,6 +148,7 @@
 | 07-T13-01 | 设计与执行负责人 | 设计、实现、测试、验收的 owner 是谁，未决决策的截止/阻塞条件是什么？ | `design.md` `### Key Decisions and Trade-offs`；`### Open Decisions` | 08/09/10 审批 | [ ] |
 | 07-T03-01 | 权限与审计实现 | 每个页面、接口、IO 的权限、数据范围、脱敏和审计如何实现？ | `api/openapi.yaml`；前端/后端子节；`design/test-cases.csv` | 08 实现；09 验证 | [ ] |
 | 07-T17-01 | 实现切片、模块 footprint 与模块卡 | `design.md` 是否含 `### Implementation Slice`，并写明 Primary capability、Owner module、Related modules、Slice type/coverage、Code packages、Owned paths、Integration paths 与 Module card？代码包与拥有路径是否位于归属/关联模块路径下，`shared_paths` 变更是否以拥有条目出现，集成路径是否匹配 `code-layout.json` 且带理由与 task ID，模块卡是否为 create/update（或 `N/A + reason`）？`strategy=none` 时不要求切片；`footprint` 时仅要求 Owned paths 与 Integration paths。 | `design.md` `### Implementation Slice`；`docs/product/capabilities.csv`；`docs/product/modules.csv`；`docs/architecture/code-layout.json`；`<module_path>/MODULE.md` | 08 实现；09 footprint 验证 | [ ] |
+| 07-T16-02 | 开源参考项目（功能详细实现） | 是否已在 GitHub/Gitee 等平台搜索实现当前 Change 同类功能的开源项目或库，记录真实仓库 URL、访问日期、License、数据模型/接口/边界处理借鉴及复用 vs 自研理由（或显式 `NONE + 理由`）？ | `design.md` `### Open-Source Reference Projects` | 08 实现；09 验证 | [ ] |
 
 ## 4. 建议的阶段退出检查
 

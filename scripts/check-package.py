@@ -30,6 +30,7 @@ SPECIAL_PROMPT_PAIRS = {"workflow-orchestrator": "00-next-step.md", "independent
 # Local method Skills are invoked inside a stage and do not own a stage prompt.
 METHOD_SKILLS = {
     "competitor-research",
+    "opensource-reference-research",
     "existing-code-impact-analysis",
     "baseline-impact-classification",
 }

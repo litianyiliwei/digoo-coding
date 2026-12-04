@@ -40,6 +40,7 @@ MODULE_HEADER = (
 DECISION_SUBSECTIONS = (
     "### 范围与非目标\nN/A + reason\n\n"
     "### 关键决策与权衡\n- decision\n\n"
+    "### 开源参考项目\n- https://github.com/example/report-export (accessed 2026-12-04, MIT) — adopt streaming CSV pattern\n\n"
     "### 现有代码变更影响\nN/A + reason\n\n"
     "### 设计任务分解与接口范围\n- task\n\n"
     "### 设计缺口与准入结论\nN/A + reason\n"
@@ -544,6 +545,50 @@ class DesignSectionsTests(unittest.TestCase):
     def test_slice_only_strategy_none_does_not_require_slice(self):
         self.design("# Design\n\n## Design Decisions\n\nNo slice here.\n")
         code, output = self.run_main()
+        self.assertEqual(0, code, output)
+
+    # -- open-source references -----------------------------------------------
+    def test_opensource_references_requires_url_or_none_reason(self):
+        base_no_oss = DECISION_SUBSECTIONS.replace(
+            "### 开源参考项目\n- https://github.com/example/report-export (accessed 2026-12-04, MIT) — adopt streaming CSV pattern\n\n",
+            "",
+        )
+        # Missing subsection fails in full mode
+        self.design("# Design\n\n## Design Decisions\n\n" + base_no_oss + "\n" + OTHER_SECTIONS)
+        code, output = self.run_main(slice_only=False)
+        self.assertEqual(1, code, output)
+        self.assertIn("### 开源参考项目", output)
+
+        # Missing URL without NONE fails
+        self.design(
+            "# Design\n\n## Design Decisions\n\n"
+            + base_no_oss
+            + "\n### Open-Source Reference Projects\n- Some repo name without a link\n\n"
+            + OTHER_SECTIONS
+        )
+        code, output = self.run_main(slice_only=False)
+        self.assertEqual(1, code, output)
+        self.assertIn("https?://", output)
+
+        # Bare NONE without reason fails
+        self.design(
+            "# Design\n\n## Design Decisions\n\n"
+            + base_no_oss
+            + "\n### Open-Source Reference Projects\nNONE\n\n"
+            + OTHER_SECTIONS
+        )
+        code, output = self.run_main(slice_only=False)
+        self.assertEqual(1, code, output)
+        self.assertIn("without a reason", output)
+
+        # Explicit NONE + reason passes
+        self.design(
+            "# Design\n\n## Design Decisions\n\n"
+            + base_no_oss
+            + "\n### Open-Source Reference Projects\nNONE — searched GitHub for internal glue handler; no comparable open-source project.\n\n"
+            + OTHER_SECTIONS
+        )
+        code, output = self.run_main(slice_only=False)
         self.assertEqual(0, code, output)
 
     # -- CLI ------------------------------------------------------------------

@@ -9,13 +9,14 @@ description: Author unified detailed design, implementation slice, OpenAPI/IO/in
 Produce the single unified `design.md` (using `templates/change-assets/design/design.md`), complete interface/API/IO/UI/test contracts, update design-phase baseline evidence, and declare the `### Implementation Slice` that governs Stage 08.
 
 ## Required Methods & Guidance
+- Load `.claude/skills/opensource-reference-research/SKILL.md` (`opensource-reference-research`) to search GitHub, Gitee, or similar platforms for open-source projects implementing comparable features (module design, data model, API/edge-case patterns, reuse vs. custom build, license).
 - Load `.claude/skills/existing-code-impact-analysis/SKILL.md` (`existing-code-impact-analysis`) when modifying existing code, and use `brainstorming` + `writing-plans`.
-- Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`07-*`) for technical, contract, security, and failure-path blind spots.
+- Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`07-*`) for technical, contract, security, open-source reference, and failure-path blind spots.
 
 ## Execution Flow
 1. **Entry**: Run `python scripts/workflow.py check-entry --step 07-detailed-design --change-id <change-id>` and `python scripts/agent-context.py --stage 07 --change <change-id>`.
 2. **Unified `design.md`** (copy skeleton from `templates/change-assets/design/design.md`; keep reference-style—point to CSV/YAML by ID instead of duplicating full tables):
-   - **`## Design Decisions`**: Fill `### Implementation Slice` (`Primary capability`, `Owner module`, `Related modules`, `Slice type/coverage`, `Code packages`, `Owned paths`, `Integration paths`, `Module card`; optional `Frozen approvals`, `Out of context`) and `### Existing Code Change Impact` (via `existing-code-impact-analysis` or `N/A + reason`).
+   - **`## Design Decisions`**: Fill `### Implementation Slice` (`Primary capability`, `Owner module`, `Related modules`, `Slice type/coverage`, `Code packages`, `Owned paths`, `Integration paths`, `Module card`; optional `Frozen approvals`, `Out of context`), `### Open-Source Reference Projects` (via `opensource-reference-research`: real GitHub/Gitee `https://` repo URLs, access dates, license, feature/implementation lessons, adopt/reject rationale; or `NONE + reason`), and `### Existing Code Change Impact` (via `existing-code-impact-analysis` or `N/A + reason`).
    - **`## Interface Design`**: Reference `api/openapi.yaml` (`x-api-scope: none` when no HTTP API) and `design/interface-catalog.csv` (cross-boundary interfaces; avoid duplicating internal DB/cache calls already in `io-catalog.csv`).
    - **`## Frontend Detailed Design`** (or `N/A + reason`):
      - Finalize `route` and `dom_selector` in `design/figma-layout.csv` (keep geometry/text/font faithful to Stage 06).

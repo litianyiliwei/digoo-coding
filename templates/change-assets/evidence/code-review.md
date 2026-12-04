@@ -34,6 +34,14 @@ Waived items copied from the evidence `waivers_applied` list (write `none` when 
 
 TODO
 
+## Open-Source Implementation References
+
+> Load `.claude/skills/opensource-reference-research/SKILL.md` to record real GitHub/Gitee repository or official example `https://` URLs consulted during implementation/testing (including references carried forward from Stage 07), the code/test patterns adapted, and license compliance. If no open-source implementation reference applied, write `NONE + reason` (stating what was checked and why none applied).
+
+| Repo / Example URL | Access Date | License | Implementation / Test Pattern Referenced | License & Contract Check |
+|---|---|---|---|---|
+| TODO | TODO | TODO | TODO | TODO |
+
 ## UI fidelity
 
 > Required for UI Changes; when there is no UI, delete this section and write `- UI fidelity: N/A (no UI)`.
