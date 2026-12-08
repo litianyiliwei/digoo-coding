@@ -137,7 +137,7 @@
 | 07-T07-01 | 跨边界接口目录 | 所有 HTTP/原生/设备/第三方/IoT/异步/文件边界是否登记了协议、认证、契约、错误、超时/重试/幂等、版本、测试和 owner？ | `design/interface-catalog.csv`；`design.md` `## Interface Design` | 08 实现；09 接口验证 | [ ] |
 | 07-T08-01 | 报表、打印、导出、文件存储 | 报表/打印/导出/文件存储落在哪些接口、表、组件，格式、权限、保留和失败路径是什么？ | `design.md` Interface/Backend；`design/io-catalog.csv`；`design/test-cases.csv` | 08 实现；10 验收 | [ ] |
 | 07-T09-01 | NFR 测试设计 | 每个 NFR（性能、负载、安全、可访问性、审计）用什么阈值、环境、数据量和证据验证？ | `design.md` `## Test Design`；`design/test-cases.csv` | 08 测试；09 独立验证 | [ ] |
-| 07-T10-01 | 数据迁移执行 | 数据迁移的 backfill、转换、校验、对账、双跑、回滚和部署顺序是什么？ | `design.md` `### Data Model and Migration`；`design/test-cases.csv` | 08 割接；09 验证 | [ ] |
+| 07-T10-01 | 数据迁移与初始化种子数据 | 数据迁移的 backfill、转换、校验、对账、双跑、回滚、部署顺序，以及数据库初始化脚本所需的幂等基础数据（如内置角色、默认管理员账号、基础字典等）是什么？ | `design.md` `### Data Model and Migration`；`design/test-cases.csv` | 08 实现/割接；09 验证 | [ ] |
 | 07-T11-01 | UAT 与验收输入 | UAT/试点场景、验收环境、种子数据、手工验证步骤是什么，谁执行、谁签字？ | `design.md` `### Manual Verification`；验收证据 | 10 验收 | [ ] |
 | 07-T12-01 | 配置、密钥、开关、发布 | 配置、密钥、特性开关、环境晋级、发布、回滚和 runbook 怎么处理？ | `design.md` `### Shared Concerns`；基线约束 | 08 发布；10 验收 | [ ] |
 | 07-T12-02 | 可观测性与 SLO | 日志、指标、追踪、告警、SLO 和审计日志落在哪里，阈值和 owner 是什么？ | `design.md` `### Shared Concerns`；`design/test-cases.csv` | 08 实现；09/10 证据 | [ ] |

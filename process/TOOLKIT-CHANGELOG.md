@@ -4,6 +4,13 @@
 
 > Release notes for the workflow toolkit. Projects pin a version through `toolkit-lock.json` and upgrade deliberately with `scripts/toolkit-sync.py`.
 
+## 2.8.1 — 2026-12-08 — Stage 08 database initialization scripts require idempotent seed data
+
+- **Stage 08 database initialization & seed data requirement.** Updated `.claude/skills/implementation-orchestrator/SKILL.md`, `prompts/08-implementation-orchestrator.md`, `process/STEP-ARTIFACT-CONTRACTS.json` (`outputs`, `start_guidance.must_do`, `start_guidance.avoid`), `process/STEP-ARTIFACT-CONTRACTS*.md`, `templates/workflow/agents-managed*.md`, and `templates/change-assets/evidence/code-review.md` so database initialization and schema migration scripts in Stage 08 must include idempotent required bootstrap/seed data (e.g., built-in roles, default admin account with hashed/configurable credentials, core permissions/menus, and baseline dictionaries) rather than DDL-only schemas.
+- **Stage 07 upstream design alignment.** Updated `templates/change-assets/design/design.md` (`### Data Model and Migration`) and `process/QUESTION-COVERAGE-CHECKLIST*.md` (`07-T10-01`) so required initialization/seed data is planned during detailed design.
+- **Generated files.** Regenerated `process/STAGE-IO-OVERVIEW.md` (and synced `process/STAGE-IO-OVERVIEW-zh.md`) and `process/TOOLKIT-MANIFEST.json`.
+- **Migration.** Backward compatible with `2.8.0`; no workflow-state migration is required. Projects upgrade with `scripts/toolkit-sync.py`.
+
 ## 2.8.0 — 2026-12-08 — Behavioral verification gates (Stages 07–09), upfront stage guidance, and `lite` behavioral-first default
 
 - **Stage 08/09 real-source UI wiring gate (`scripts/check-ui-wiring.py`).** Scans real frontend source code (excluding `design/figma-code/` and comments) against Stage 07's `design/ui-actions.csv`: verifies `api` calls and query return-value consumption, `navigate` routes, rejects unrecognized `action_type` values, and catches empty handlers, placeholder toast stubs, and unbound form pages. Supports `--independent` and Change-scoped `design/ui-wiring-waivers.json` (`scripts/test-ui-wiring.py`).

@@ -33,7 +33,7 @@ Waived items copied from the evidence `waivers_applied` list (write `none` when 
 
 ## Spec compliance, security, data consistency, failure paths
 
-> Record substantive review findings and verification notes here (empty or placeholder-only content fails Stage 08). Reference machine evidence where applicable: `evidence/ui-wiring-check.json` (UI Changes with `ui-actions.csv`), `evidence/test-execution-check.json` (when test reports are configured or present), and `evidence/smoke-check.json` (when smoke checks are configured for affected stacks).
+> Record substantive review findings and verification notes here (empty or placeholder-only content fails Stage 08). Reference machine evidence where applicable: `evidence/ui-wiring-check.json` (UI Changes with `ui-actions.csv`), `evidence/test-execution-check.json` (when test reports are configured or present), and `evidence/smoke-check.json` (when smoke checks are configured for affected stacks). When database initialization or migration scripts are included, verify they contain idempotent required bootstrap/seed data (e.g., built-in roles, default admin account without plaintext production secrets, baseline dictionaries).
 
 TODO
 

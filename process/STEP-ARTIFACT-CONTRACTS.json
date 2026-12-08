@@ -869,7 +869,7 @@
         "openspec/changes/<change-id>/design/baseline-binding.json (approved constraint bindings)"
       ],
       "outputs": [
-        "actual source code/migrations/configuration",
+        "actual source code/migrations/database initialization scripts (DDL + required idempotent seed data such as roles, default admin account, and baseline dictionaries)/configuration",
         "automated test code and run results",
         "openspec/changes/<change-id>/design/evidence/code-review.md (written by an independent Reviewer with Reviewer/tool != Builder identity; when UI is involved, includes a ## UI fidelity per-PAGE numeric table from figma-layout-check.json and references ui-wiring-check.json; references test-execution-check.json and smoke-check.json when applicable; when quality gates are adopted, includes a ## Static analysis table copied verbatim from static-analysis.json)",
         "openspec/changes/<change-id>/design/evidence/ui-wiring-check.json (when UI is involved; produced by scripts/check-ui-wiring.py: real state/API/action wiring check, no hardcoded static business arrays or stub handlers)",
@@ -906,11 +906,12 @@
       "start_guidance": {
         "must_do": [
           "Treat design/figma-code/ as a visual/style reference ONLY (not an untouchable static skeleton): wire real reactive state, form bindings (v-model/controlled inputs), real API calls consuming return values, and feed layout fixtures via design/layout-mock-routes.json (--mock-routes) when layout checks are enabled.",
+          "Whenever the Change includes database initialization or schema migration scripts, include idempotent required bootstrap/seed data (e.g., built-in roles, default admin account with hashed/configurable credentials, core permissions/menus, and baseline dictionaries) so the system runs out of the box.",
           "Implement and run automated tests carrying explicit TEST-xxx IDs across EVERY affected stack (Java/Web/App); verify dev proxy/smoke when configured; run scripts/verify-before-completion.py before review.",
           "Dispatch an independent Reviewer (subagent or human; Reviewer/tool != Builder identity) to author design/evidence/code-review.md referencing ui-wiring-check.json, test-execution-check.json, and smoke-check.json."
         ],
         "avoid": [
-          "Never hardcode static HTML business data to pass check-figma-layout.py, discard query API return values (bare await listX()), leave empty/toast-only stub handlers, cherry-pick a single --test-dir, or self-review code-review.md."
+          "Never hardcode static HTML business data to pass check-figma-layout.py, discard query API return values (bare await listX()), leave empty/toast-only stub handlers, cherry-pick a single --test-dir, ship DDL-only database initialization scripts missing required bootstrap/seed data (e.g., roles, default admin account), or self-review code-review.md."
         ]
       }
     },

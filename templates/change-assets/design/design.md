@@ -104,7 +104,7 @@
 - Reference `design/io-catalog.csv` (transaction boundaries, timeouts, retries, idempotency, error mapping).
 
 ### Data Model and Migration
-- Physical schema changes, indexes, backward-compatible migration and rollback plan.
+- Physical schema changes, indexes, required initialization/seed data (e.g., built-in roles, default admin account with hashed/configurable credentials, core permissions/menus, baseline dictionaries), backward-compatible migration and rollback plan.
 
 ### Non-Database IO
 - Cache, MQ, object storage, third-party HTTP/RPC calls (or `N/A + reason`).
