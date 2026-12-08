@@ -2,6 +2,7 @@
 
 - Change ID: TODO
 - Reviewer/tool: TODO
+- Builder identity: TODO (must be distinct from Reviewer/tool; builder self-review is forbidden)
 - Review date/commit: TODO
 - Review conclusion: TODO (PASS / APPROVED / NO_BLOCKING_FINDINGS; FAIL/BLOCKED must not transition out of stage 08)
 - Findings: none
@@ -31,6 +32,8 @@ Waived items copied from the evidence `waivers_applied` list (write `none` when 
 > `scripts/check-code-review.py` requires a line containing the stack id, the tool id, and the literal `exit 0`; `exit code 0` and `exit=0` are not accepted. An expired or invalid waiver blocks review.
 
 ## Spec compliance, security, data consistency, failure paths
+
+> Record substantive review findings and verification notes here (empty or placeholder-only content fails Stage 08). Reference machine evidence where applicable: `evidence/ui-wiring-check.json` (UI Changes with `ui-actions.csv`), `evidence/test-execution-check.json` (when test reports are configured or present), and `evidence/smoke-check.json` (when smoke checks are configured for affected stacks).
 
 TODO
 

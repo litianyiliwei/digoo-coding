@@ -22,10 +22,11 @@ Produce the single unified `design.md` (using `templates/change-assets/design/de
      - Finalize `route` and `dom_selector` in `design/figma-layout.csv` (keep geometry/text/font faithful to Stage 06).
      - Create `design/ui-actions.csv` mapping every functional control to `navigate` (route + `route_params`), `api` (`operationId` in `openapi.yaml`), `local-ui` (pure presentation state such as expand/collapse, tab switch, dialog toggle, or local sort/filter — record reason in `notes`, no user approval needed), or user-confirmed `local-only` (business meaning without navigation/API, with `approver` + `confirmed_at`).
      - Reference real `element_id` values from `design/ui-actions.csv` in `### Event Handling`. Never redesign styles/layout/copy; routine states (loading/empty/error/toast/skeleton) may be filled with project tokens and recorded as `UI-DERIVED (routine)` without approver, while non-routine `UI-DERIVED` / `UI-DEVIATION` items still require an approver.
+     - For API-driven pages, plan deterministic network-layer fixtures (`design/layout-mock-routes.json`) so Stage 08 verifies layout via `--mock-routes` without hardcoding static business data in page components.
    - **`## Backend Detailed Design`** (or `N/A + reason`):
      - When APIs exist, author `api/openapi.yaml`, `design/api-io-mapping.csv` (every `operationId` → ≥ 1 real IO), and `design/io-catalog.csv` (contracts, timeouts, retries, idempotency, errors).
    - **`## Test Design`**:
-     - Author `design/test-cases.csv` (every AC/PAGE/operationId/IO/interface → ≥ 1 `TEST` ID; failure injection & test doubles explicit).
+     - Author `design/test-cases.csv` (every AC/PAGE/operationId/IO/interface → ≥ 1 `TEST` ID across all affected stacks; failure injection & test doubles explicit). Note that Stage 08/09 `check-test-execution.py` reconciles automated `TEST-xxx` IDs directly against JUnit/Vitest/Playwright test names, and `manual` rows require a concrete `manual_reason`.
      - Include `### Static Analysis` referencing `docs/architecture/quality-gates.json` (or `N/A + reason`) and `design/static-waivers.json` (only when approved Change-scoped waivers are needed).
 3. **Traceability & Baseline Evidence**:
    - Build `openspec/changes/<change-id>/traceability.csv` (single traceability aggregate; use `scripts/gen-traceability.py` if available or verify closure).

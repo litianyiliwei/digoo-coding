@@ -13,6 +13,8 @@ Exit codes:
   1 FAIL (missing element / geometry / text / font mismatch)
   2 BLOCKED (missing inputs, Playwright unavailable, login/browser failure)
 """
+from __future__ import annotations
+
 import argparse
 import csv
 import json
@@ -73,6 +75,153 @@ def parse_viewport(raw):
     return int(match.group(1)), int(match.group(2))
 
 
+def _display_path(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _glob_to_regex(pattern: str) -> re.Pattern:
+    parts = ["^"]
+    i = 0
+    n = len(pattern)
+    while i < n:
+        if pattern[i : i + 2] == "**":
+            parts.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            parts.append("[^/]*")
+            i += 1
+        else:
+            parts.append(re.escape(pattern[i]))
+            i += 1
+    parts.append("$")
+    return re.compile("".join(parts), re.DOTALL)
+
+
+def load_mock_routes(path: Path) -> list[dict]:
+    path = Path(path)
+    if not path.is_file():
+        raise Blocked(f"missing mock routes file: {_display_path(path)}")
+    try:
+        raw_text = path.read_text(encoding="utf-8-sig")
+        data = json.loads(raw_text)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise Blocked(f"invalid mock routes JSON in {_display_path(path)}: {exc}")
+
+    if not isinstance(data, dict) or not isinstance(data.get("routes"), list):
+        raise Blocked(
+            f"invalid mock routes schema in {_display_path(path)}: "
+            "expected top-level object with 'routes' list"
+        )
+
+    normalized: list[dict] = []
+    for idx, entry in enumerate(data["routes"]):
+        where = f"{_display_path(path)} routes[{idx}]"
+        if not isinstance(entry, dict):
+            raise Blocked(f"{where}: route entry must be an object")
+
+        url_pattern = entry.get("url_pattern")
+        if not isinstance(url_pattern, str) or not url_pattern.strip():
+            raise Blocked(f"{where}: url_pattern must be a non-empty string")
+
+        method = entry.get("method", "")
+        if not isinstance(method, str):
+            raise Blocked(f"{where}: method must be a string")
+
+        pages = entry.get("pages", [])
+        if not isinstance(pages, list) or any(
+            not isinstance(p, str) or not PAGE_RE.fullmatch(p) for p in pages
+        ):
+            raise Blocked(f"{where}: pages must be a list of PAGE-NNN strings")
+
+        required = entry.get("required", False)
+        if not isinstance(required, bool):
+            raise Blocked(f"{where}: required must be a boolean")
+
+        status = entry.get("status", 200)
+        if isinstance(status, bool) or not isinstance(status, int) or not (100 <= status <= 599):
+            raise Blocked(f"{where}: status must be an HTTP status integer (100-599)")
+
+        content_type = entry.get("content_type", "application/json")
+        if not isinstance(content_type, str) or not content_type.strip():
+            raise Blocked(f"{where}: content_type must be a non-empty string")
+
+        body = entry.get("body", {})
+
+        normalized.append(
+            {
+                "url_pattern": url_pattern.strip(),
+                "method": method.strip().upper(),
+                "pages": list(pages),
+                "required": required,
+                "status": status,
+                "content_type": content_type.strip(),
+                "body": body,
+            }
+        )
+    return normalized
+
+
+def match_mock_route(
+    routes: list[dict], url: str, method: str, page_id: str
+) -> tuple[int, dict] | None:
+    req_method = (method or "").strip().upper()
+    for idx, route in enumerate(routes):
+        pages = route.get("pages") or []
+        if pages and page_id not in pages:
+            continue
+        route_method = str(route.get("method", "")).strip().upper()
+        if route_method and route_method != req_method:
+            continue
+        pattern = str(route.get("url_pattern", ""))
+        if _glob_to_regex(pattern).match(url):
+            return (idx, route)
+    return None
+
+
+def evaluate_mock_usage(
+    routes: list[dict],
+    matched_counts: dict[int, int],
+    tested_pages: list[str],
+    *,
+    require_api_requests: bool = False,
+) -> tuple[bool, list[str], dict]:
+    total_matched = sum(matched_counts.values())
+    tested_set = set(tested_pages)
+    unmatched_required: list[str] = []
+
+    for idx, route in enumerate(routes):
+        if route.get("required") is True:
+            route_pages = route.get("pages") or []
+            applies = (not route_pages) or any(p in tested_set for p in route_pages)
+            if applies and matched_counts.get(idx, 0) == 0:
+                method = str(route.get("method", "")).strip().upper()
+                pattern = str(route.get("url_pattern", ""))
+                label = f"{method} {pattern}" if method else pattern
+                unmatched_required.append(label)
+
+    passed = True
+    warnings: list[str] = []
+    if unmatched_required:
+        passed = False
+    if require_api_requests and routes and total_matched == 0:
+        passed = False
+    elif routes and total_matched == 0:
+        warnings.append(
+            "mock_routes configured but 0 API requests matched across tested pages"
+        )
+
+    summary = {
+        "count": len(routes),
+        "matched_requests": total_matched,
+        "unmatched_required": unmatched_required,
+        "warnings": warnings,
+    }
+    return passed, warnings, summary
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--change", required=True)
@@ -86,6 +235,8 @@ def main():
     parser.add_argument("--token-key", default="platform.token")
     parser.add_argument("--frame-selector", default="#app")
     parser.add_argument("--page", action="append", default=[])
+    parser.add_argument("--mock-routes", default="")
+    parser.add_argument("--require-api-requests", action="store_true", default=False)
     args = parser.parse_args()
 
     if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", args.change):
@@ -96,9 +247,21 @@ def main():
     if not out_path.is_absolute():
         out_path = ROOT / out_path
 
+    default_mock_path = base / "layout-mock-routes.json"
+    mock_routes_path = None
+    if args.mock_routes:
+        mock_routes_path = Path(args.mock_routes)
+        if not mock_routes_path.is_absolute():
+            mock_routes_path = ROOT / mock_routes_path
+    elif default_mock_path.is_file():
+        mock_routes_path = default_mock_path
+
     try:
         layout = load_csv(layout_path, LAYOUT_REQUIRED)
         width, height = parse_viewport(args.viewport)
+        mock_routes = (
+            load_mock_routes(mock_routes_path) if mock_routes_path is not None else []
+        )
     except Blocked as exc:
         fail(f"BLOCKED: {exc}", 2)
 
@@ -159,6 +322,8 @@ def main():
         "result": "PASS",
     }
 
+    matched_counts: dict[int, int] = {}
+
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -202,6 +367,32 @@ def main():
                         f"sessionStorage.setItem({args.token_key!r}, {token!r});"
                     )
                 page = context.new_page()
+                if mock_routes:
+                    def _handle_route(pw_route, _pid=pid):
+                        matched = match_mock_route(
+                            mock_routes,
+                            pw_route.request.url,
+                            pw_route.request.method,
+                            _pid,
+                        )
+                        if matched is None:
+                            pw_route.continue_()
+                            return
+                        idx, cfg = matched
+                        matched_counts[idx] = matched_counts.get(idx, 0) + 1
+                        body = cfg.get("body", {})
+                        body_str = (
+                            body
+                            if isinstance(body, str)
+                            else json.dumps(body, ensure_ascii=False)
+                        )
+                        pw_route.fulfill(
+                            status=cfg.get("status", 200),
+                            content_type=cfg.get("content_type", "application/json"),
+                            body=body_str,
+                        )
+
+                    page.route("**/*", _handle_route)
                 page.goto(url, wait_until="networkidle")
 
                 frame_rect = None
@@ -324,9 +515,23 @@ def main():
     except Exception as exc:  # noqa: BLE001
         fail(f"BLOCKED: runtime layout measurement failed ({type(exc).__name__}: {exc})", 2)
 
+    if mock_routes_path is not None:
+        mock_passed, _mock_warnings, mock_summary = evaluate_mock_usage(
+            mock_routes,
+            matched_counts,
+            page_ids,
+            require_api_requests=args.require_api_requests,
+        )
+        result["mock_routes"] = {
+            "file": _display_path(mock_routes_path),
+            **mock_summary,
+        }
+        if not mock_passed:
+            result["result"] = "FAIL"
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({
+    stdout_payload = {
         "change_id": args.change,
         "viewport": result["viewport"],
         "result": result["result"],
@@ -341,7 +546,10 @@ def main():
             for p in result["pages"]
         ],
         "out": str(out_path),
-    }, ensure_ascii=False))
+    }
+    if "mock_routes" in result:
+        stdout_payload["mock_routes"] = result["mock_routes"]
+    print(json.dumps(stdout_payload, ensure_ascii=False))
     sys.exit(0 if result["result"] == "PASS" else 1)
 
 

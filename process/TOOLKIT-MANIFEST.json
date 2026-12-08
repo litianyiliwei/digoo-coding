@@ -1,5 +1,5 @@
 {
-  "version": "2.7.0",
+  "version": "2.8.0",
   "state_schema": "2.0",
   "migrations": [],
   "files": [
@@ -41,7 +41,7 @@
     {
       "path": ".claude/skills/detailed-design/SKILL.md",
       "install": ".claude/skills/detailed-design/SKILL.md",
-      "sha256": "da8306c5ae2a55141f6392483472e269671fd5b1aff0d714b4d9726b5393bd47",
+      "sha256": "259022212b97bbe690e6b8417a4157e650c7db290ac7cca1816f8083d2c99dcd",
       "class": "toolkit",
       "vendor": true
     },
@@ -76,14 +76,14 @@
     {
       "path": ".claude/skills/implementation-orchestrator/SKILL.md",
       "install": ".claude/skills/implementation-orchestrator/SKILL.md",
-      "sha256": "4a4ffe55b5565a0939ef9ab82a1b838b8abc6b8407b4879ceb44688fdf01b807",
+      "sha256": "7862d513c442e8c32e7fd0b53f25bb6413c465ebb77711f64aa48a6b06dcce33",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": ".claude/skills/independent-verifier/SKILL.md",
       "install": ".claude/skills/independent-verifier/SKILL.md",
-      "sha256": "e86ace06c7851e794a55016d83a5f249c8080529b6483f8e7749e483f55a548e",
+      "sha256": "d3b6d2fe7279ce195df9cafd6070f837cb6aebcaedce5fab29f28b7b9d161e04",
       "class": "toolkit",
       "vendor": true
     },
@@ -97,7 +97,7 @@
     {
       "path": ".claude/skills/project-architecture-baseline/SKILL.md",
       "install": ".claude/skills/project-architecture-baseline/SKILL.md",
-      "sha256": "7e3b924611e57f0ae510ac7246e1c99854b7cc77557d8042bc0230d09f898f5f",
+      "sha256": "38c0b6f25134b9edc6110601145de35ef4f78bca0f200a487b7ea48d96a6d8d9",
       "class": "toolkit",
       "vendor": true
     },
@@ -160,7 +160,7 @@
     {
       "path": "process/OUTPUT-TEMPLATE-MATRIX.csv",
       "install": "process/OUTPUT-TEMPLATE-MATRIX.csv",
-      "sha256": "8b8b20b31a6b75d20faab3eaab3ef18cfb5b02e2dfd9d5007bc956109dffb96d",
+      "sha256": "76a4eeda7170aaa21036a697734860b9f3acfba2a66ae64fdd7b7bb53bd2d20e",
       "class": "toolkit",
       "vendor": true
     },
@@ -209,35 +209,35 @@
     {
       "path": "process/STAGE-IO-OVERVIEW-zh.md",
       "install": "process/STAGE-IO-OVERVIEW-zh.md",
-      "sha256": "7d0d63e7f999c1ae2b20e821796fa8e6adf5a7abb006054e8323d6ac7778310a",
+      "sha256": "f28c4c2ed4d0aecb0e8fbf1acbbb75dee9f1de3172b9ec456538ad9e8cb2a6b1",
       "class": "generated",
       "vendor": true
     },
     {
       "path": "process/STAGE-IO-OVERVIEW.md",
       "install": "process/STAGE-IO-OVERVIEW.md",
-      "sha256": "e60c9fdbdeab16a4bb96b5f1a0a07c758a7c8dd8d99672c276d00a86cb417862",
+      "sha256": "72f86f3470f0ab0ccbc9bdef863fbc7c0f1496f60cb86a47d6006a4d580c04fd",
       "class": "generated",
       "vendor": true
     },
     {
       "path": "process/STEP-ARTIFACT-CONTRACTS-zh.md",
       "install": "process/STEP-ARTIFACT-CONTRACTS-zh.md",
-      "sha256": "a694b574850951cc95b0fe9fab03aba7af7a35d3e8440103ecaa427cce61c310",
+      "sha256": "5b0546f0059e147f791f7a5bce813b54fd54a8e8c996add4733cca1bec60246b",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "process/STEP-ARTIFACT-CONTRACTS.json",
       "install": "process/STEP-ARTIFACT-CONTRACTS.json",
-      "sha256": "4b695481ecb5e91d1ba108ebdd63fc4eeac86487c5cab6bda9ba986382067228",
+      "sha256": "bed982e5b9c3e24788987b32e99ba53f856b5db1e3cd861213483678514109c0",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "process/STEP-ARTIFACT-CONTRACTS.md",
       "install": "process/STEP-ARTIFACT-CONTRACTS.md",
-      "sha256": "b95ad098bc4f1d6ff6c45d0989321d19c6bc84bf2085f09fda1fbc5e336f1de5",
+      "sha256": "c9d7a642cc53a5770aca7d6938625cdbfcc468608fbda60f0f5f8251fc442467",
       "class": "toolkit",
       "vendor": true
     },
@@ -272,7 +272,7 @@
     {
       "path": "process/TOOLKIT-CHANGELOG.md",
       "install": "process/TOOLKIT-CHANGELOG.md",
-      "sha256": "72219b781c626aa26d2e58ab3d57fd566fb9dfb22b19e28ab8acbdc9962385a8",
+      "sha256": "c7811dbb1d1dbb14a855a0414716c7b291ad41c266c59e924014d7a2283855db",
       "class": "toolkit",
       "vendor": true
     },
@@ -321,7 +321,7 @@
     {
       "path": "prompts/03-project-architecture-baseline.md",
       "install": "prompts/03-project-architecture-baseline.md",
-      "sha256": "778fb994d0b68da09e8cd076236cf5e09e09e82771f3cb6d1c7ef38434f238d6",
+      "sha256": "c282a8304970cb2b239c9f0237e8d79aa1657f9d2121af37c6751de69794b9ae",
       "class": "toolkit",
       "vendor": true
     },
@@ -349,21 +349,21 @@
     {
       "path": "prompts/07-detailed-design.md",
       "install": "prompts/07-detailed-design.md",
-      "sha256": "250accdb5a2c1727c68ece4ad996daf727c688be74393ce6a2de0a259f8b2241",
+      "sha256": "acfb307143f04af2e9b474c63cfaf70f5a16a28f5370c31c9a54eb0646ec22fc",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "prompts/08-implementation-orchestrator.md",
       "install": "prompts/08-implementation-orchestrator.md",
-      "sha256": "725313eb852cadb13457e467d81b331c94ec9b2325c9c4de477e1eceb1e924a7",
+      "sha256": "b04ad02d1f79810cecbe3608044df53e205c7a26bad6c408cdfeda3c0996ac5c",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "prompts/09-independent-verification.md",
       "install": "prompts/09-independent-verification.md",
-      "sha256": "f0c2b781f3f1bb5d78d0afb066e57d87790c77a7ae9810af33156801e03a8eab",
+      "sha256": "5e4ca592a2d8a6ee134e728cd8969b86c51188347b2c0bef9a91b6d5525a0c01",
       "class": "toolkit",
       "vendor": true
     },
@@ -398,7 +398,7 @@
     {
       "path": "scripts/agent-context.py",
       "install": "scripts/agent-context.py",
-      "sha256": "716e7de80761b3942a6dad3d6f0a20d9731906922563a50a61cdb8fcbd6452fd",
+      "sha256": "ff08a9e79e1684e6fea573b93ee81bb0cf5ea2287c96cfa0009e88edfcef13b4",
       "class": "toolkit",
       "vendor": true
     },
@@ -433,7 +433,7 @@
     {
       "path": "scripts/check-architecture-baseline.py",
       "install": "scripts/check-architecture-baseline.py",
-      "sha256": "f41f63959c03dc14d29e4df67ddd7d21a153bf92d23f61674bc341f86598926e",
+      "sha256": "4ded2ec49e4f2a73af662817879619092432cd8cc4a2f58a9205503fc60a788d",
       "class": "toolkit",
       "vendor": true
     },
@@ -468,7 +468,7 @@
     {
       "path": "scripts/check-code-review.py",
       "install": "scripts/check-code-review.py",
-      "sha256": "051e17dfac80b22ba6e4ad26159179a41af69eec5a6278048de7bef5e7173e00",
+      "sha256": "c11d83ec5923f81cdc37a117f2045b28bf52376e562e4091618e95ff5b451ac1",
       "class": "toolkit",
       "vendor": true
     },
@@ -503,14 +503,14 @@
     {
       "path": "scripts/check-figma-layout.py",
       "install": "scripts/check-figma-layout.py",
-      "sha256": "2496d326d896eb628b75db3bb9a4ea1bae4ca7c0c614c866197c8a6b22877445",
+      "sha256": "913cfe59ba3b93fa67381d32346d0463cb5b50aa24d3ff569ebfee50674d6fd1",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "scripts/check-independent-verification.py",
       "install": "scripts/check-independent-verification.py",
-      "sha256": "103e28151e6eb064e25c1f081a0bfd368a85f9b32a74f848e39cf0389ff3a991",
+      "sha256": "1c84fce4ccbf526eaad771081081ed4cc81494456c8ce5f6018a28960cffe461",
       "class": "toolkit",
       "vendor": true
     },
@@ -531,7 +531,7 @@
     {
       "path": "scripts/check-method-evidence.py",
       "install": "scripts/check-method-evidence.py",
-      "sha256": "13a12d8a2792bb4ff49c40425a648cbc32f857524dfa8cb86181c59b09f98e08",
+      "sha256": "1d2c2b82406ce5ba818c0648838f6968b3ac4e79d14279b359a1c93bcc279726",
       "class": "toolkit",
       "vendor": true
     },
@@ -587,7 +587,7 @@
     {
       "path": "scripts/check-reference-research.py",
       "install": "scripts/check-reference-research.py",
-      "sha256": "4c4542093fdbf5b58034ce2405ec4d6c5139f44f79b7b71c8749e32741e5c3b0",
+      "sha256": "5e251a70d6f12743a1fe5ef69365c7c836641af5b559af69aa39eb4b931a4f76",
       "class": "toolkit",
       "vendor": true
     },
@@ -629,7 +629,7 @@
     {
       "path": "scripts/check-step-contracts.py",
       "install": "scripts/check-step-contracts.py",
-      "sha256": "b292dc56c61028398906d37f337148bf329a7df4a031c70c1c02314182a24453",
+      "sha256": "0a572edaecfd59acc83a6b58b49ecbf1a3ba788b61d9a81ca844d94ed0b821d8",
       "class": "toolkit",
       "vendor": true
     },
@@ -637,6 +637,13 @@
       "path": "scripts/check-test-cases.py",
       "install": "scripts/check-test-cases.py",
       "sha256": "952950e88f7d5711499673e4195968cf11aa0d99bbb898fbef424e78d0357cf0",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
+      "path": "scripts/check-test-execution.py",
+      "install": "scripts/check-test-execution.py",
+      "sha256": "f2d4ff0f815eac5c91cb8e0b5f7485a0ee9d786e5a7d4b645883faa8b93ddd1a",
       "class": "toolkit",
       "vendor": true
     },
@@ -662,6 +669,13 @@
       "vendor": true
     },
     {
+      "path": "scripts/check-ui-wiring.py",
+      "install": "scripts/check-ui-wiring.py",
+      "sha256": "02de8a414d15654a7eef35f1bf41f6f44496a46b12864cdb06ffe188cf72508c",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
       "path": "scripts/ci-check.sh",
       "install": "scripts/ci-check.sh",
       "sha256": "3d0e23d65ae81ccabe4aa72cb691251c8d5cf65b5a96f1f3ebf091d92b9206af",
@@ -678,7 +692,7 @@
     {
       "path": "scripts/gate_common.py",
       "install": "scripts/gate_common.py",
-      "sha256": "ccae3e0d01c0f6055e4c2cd5172bb3770efda83377a737bc3b99f4f6f65a6384",
+      "sha256": "2a1b102e4e0b47c6a87298d6771b95e80924ec30bb3a08a4e7e5c323bf45f3b3",
       "class": "toolkit",
       "vendor": true
     },
@@ -734,14 +748,14 @@
     {
       "path": "scripts/next-step.py",
       "install": "scripts/next-step.py",
-      "sha256": "6e5f955d72c70376d74cc3fd3dc34f00d740514a42b31197cf322d1ccdf54dd1",
+      "sha256": "f1b4635f10ad9931351d7ea2691670e81f5dce147d94f31e98e2f0e400da63e0",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "scripts/quality_gates.py",
       "install": "scripts/quality_gates.py",
-      "sha256": "fb74ff75478d1cd87562867736d92d7094beef5213945013a7fe38f266400f71",
+      "sha256": "185b141e1296038ccf9654040e2a4a495dc2b662df1ecd151db5bfb5c9c9eba1",
       "class": "toolkit",
       "vendor": true
     },
@@ -776,7 +790,7 @@
     {
       "path": "scripts/test-agent-context.py",
       "install": "scripts/test-agent-context.py",
-      "sha256": "de9b3e8cb7b8e2a7b4a2653720c107740966bc32a183174e4ee8e57078007599",
+      "sha256": "dbdd0decd0793e26c17b9c6e3cc1ad4a568f3603b39d0a14ebd1f2096797aded",
       "class": "toolkit",
       "vendor": true
     },
@@ -860,7 +874,7 @@
     {
       "path": "scripts/test-code-review-static.py",
       "install": "scripts/test-code-review-static.py",
-      "sha256": "7936a731ed9c27e7754be1299354a3cb1f1b706d1b66ed33157e2a241bffd088",
+      "sha256": "5b7d7ffa092a6b2e418cc2298ceb201afb9cf698b08e7e791815d216774a15ad",
       "class": "toolkit",
       "vendor": true
     },
@@ -886,9 +900,16 @@
       "vendor": true
     },
     {
+      "path": "scripts/test-figma-layout-mock.py",
+      "install": "scripts/test-figma-layout-mock.py",
+      "sha256": "785b0fc09897d1bd0cef139d10e0832d31683eadd50ab3a5524da5bf431856dd",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
       "path": "scripts/test-gate-common.py",
       "install": "scripts/test-gate-common.py",
-      "sha256": "e8aed9aaa66b25999d162861ef08f7fa036a15479aa66258e84f74635ffb0c43",
+      "sha256": "5fa88cc2d095c3f82d4bbcc3a91ef8278ee6682ba393426449244ea499d24a16",
       "class": "toolkit",
       "vendor": true
     },
@@ -909,7 +930,7 @@
     {
       "path": "scripts/test-independent-verification.py",
       "install": "scripts/test-independent-verification.py",
-      "sha256": "64dda14cdff51cc8823a98aa294b91045f8d3e79daf96e545a651b4aeee2602c",
+      "sha256": "09cae00355439ff3b6f031f68acfe22218688845bd0fb7b116ef4069d20933a2",
       "class": "toolkit",
       "vendor": true
     },
@@ -917,6 +938,13 @@
       "path": "scripts/test-interface-catalog.py",
       "install": "scripts/test-interface-catalog.py",
       "sha256": "1fc958f95b74fda020aa2b96ea1204b4fc99cc4db2516943c68fc8f607a9a733",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
+      "path": "scripts/test-lite-profile.py",
+      "install": "scripts/test-lite-profile.py",
+      "sha256": "3d3742820d5dfa803f4a52668723f2696b8013c66ff8548b5d0d79e4d7b0f3e2",
       "class": "toolkit",
       "vendor": true
     },
@@ -944,7 +972,7 @@
     {
       "path": "scripts/test-quality-gates.py",
       "install": "scripts/test-quality-gates.py",
-      "sha256": "79d97ce7291775ee5178cb5c072bf5ae04b4e615de30e442e46ecd15b9f09d72",
+      "sha256": "117d67badd225b791f411ce163a0ea0aab40f722603fac4233cce20ff127a0f1",
       "class": "toolkit",
       "vendor": true
     },
@@ -1005,6 +1033,13 @@
       "vendor": true
     },
     {
+      "path": "scripts/test-test-execution.py",
+      "install": "scripts/test-test-execution.py",
+      "sha256": "e1739c3b0fec0bf21ce78812c9dafe9ade32ee54a0e495ad66f58f4a0e0ac6e8",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
       "path": "scripts/test-toolchain.py",
       "install": "scripts/test-toolchain.py",
       "sha256": "7a1d43a92cdb46b836f10d1537424b88720d05fde05028601c9eecebe47c0020",
@@ -1026,6 +1061,13 @@
       "vendor": true
     },
     {
+      "path": "scripts/test-ui-wiring.py",
+      "install": "scripts/test-ui-wiring.py",
+      "sha256": "075b3b596fc818ca15ceb4b53b2859623596acb556d7d94c884f1da2f3e62d74",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
       "path": "scripts/test-update-capabilities.py",
       "install": "scripts/test-update-capabilities.py",
       "sha256": "cd1891a5403e21b90a3a63a712fbe48df9947620afd4329ca23d5c101e7da81f",
@@ -1036,6 +1078,13 @@
       "path": "scripts/test-upgrade-rehearsal.py",
       "install": "scripts/test-upgrade-rehearsal.py",
       "sha256": "60fd69ee150013c3cfaeeff895aecd7587987790329b44240069f2eb187e6742",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
+      "path": "scripts/test-verify-before-completion.py",
+      "install": "scripts/test-verify-before-completion.py",
+      "sha256": "97bbca875053b60e7a24b00440c5d2f9bdc9cc124b25fc402d26f378478005d0",
       "class": "toolkit",
       "vendor": true
     },
@@ -1077,7 +1126,7 @@
     {
       "path": "scripts/verify-before-completion.py",
       "install": "scripts/verify-before-completion.py",
-      "sha256": "8e2d3f10840eb86e61798a51ecd853426ec23a8f49f38bd9343d4f59cc117994",
+      "sha256": "348f51e2c896a65ea4c34efd78e465da19ecf638458fe509e600c2ce3e7ea411",
       "class": "toolkit",
       "vendor": true
     },
@@ -1182,7 +1231,7 @@
     {
       "path": "templates/change-assets/design/independent-verification.schema.json",
       "install": "templates/change-assets/design/independent-verification.schema.json",
-      "sha256": "1f6f949275c7a6702740ca054b12c25d62e86113f431db6c8a94d51b18bed91a",
+      "sha256": "a324f68d0412da1f53d8feaad2812578d0d7e0e218ad4e0191c9476c71eb0dd6",
       "class": "toolkit",
       "vendor": true
     },
@@ -1259,7 +1308,7 @@
     {
       "path": "templates/change-assets/evidence/code-review.md",
       "install": "templates/change-assets/evidence/code-review.md",
-      "sha256": "6cfcf6148dfed7f46ba07988e6099883c65ebb2db6553bd7e8fecc3c177f418a",
+      "sha256": "38d89f81ef12ac980be6ca7f1c6e397660daf0bf6cf0e531f93b04992e85c57a",
       "class": "toolkit",
       "vendor": true
     },
@@ -1448,7 +1497,7 @@
     {
       "path": "templates/project-baseline/baseline-manifest.json",
       "install": "templates/project-baseline/baseline-manifest.json",
-      "sha256": "012a78c018ed8bee34e8fee9e8bf931db5d90e0c65b383f08b6ffd9872b42a52",
+      "sha256": "402215a8ac732f107a6c56b0267c1d9f2c26af07dc7dfe295e80ddb1f196bddd",
       "class": "toolkit",
       "vendor": true
     },
@@ -1462,7 +1511,7 @@
     {
       "path": "templates/project-baseline/code-layout.json",
       "install": "templates/project-baseline/code-layout.json",
-      "sha256": "87303e527d1680e7d5aa09a4902a1b7f2cc4a88249b6e1f382e2fe7c8c274d0a",
+      "sha256": "e037bea3c486c0a2658224a4a86d77d0f99a13293567458a044d567513400c78",
       "class": "toolkit",
       "vendor": true
     },
@@ -1511,7 +1560,7 @@
     {
       "path": "templates/project-baseline/quality-gates.json",
       "install": "templates/project-baseline/quality-gates.json",
-      "sha256": "ee57f7860a4f80cf2299c2b7bdfd96a11c51ed0ce3143781ca7c5fb6802c276e",
+      "sha256": "633426aa2fab724b2dd0bb149ec49c58b62a301bd695e012a053c8a66d268f92",
       "class": "toolkit",
       "vendor": true
     },
@@ -1679,14 +1728,14 @@
     {
       "path": "templates/workflow/agents-managed-zh.md",
       "install": "templates/workflow/agents-managed-zh.md",
-      "sha256": "c96c1c07ef05a41d4319fa67aed63f2ac70ad6ac904577b231e0bb80b934231a",
+      "sha256": "9383dbda748a67d910d0d4842714ab30fcc8c11c25e54a1bf9539f6a38a749d8",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "templates/workflow/agents-managed.md",
       "install": "templates/workflow/agents-managed.md",
-      "sha256": "227ec1b320eeb6fbd2d312bf20f999140def8a47c119cec2f654b124e420e7c7",
+      "sha256": "6593f7a0fc930cf756fe8391b43f57dd17bedc33bb9741c3271513063c611e0f",
       "class": "toolkit",
       "vendor": true
     },

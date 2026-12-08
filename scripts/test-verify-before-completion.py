@@ -1,0 +1,552 @@
+#!/usr/bin/env python3
+"""Regression tests for scripts/verify-before-completion.py (affected-stack completion gate)."""
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("verify-before-completion.py")
+
+TEST_CASES_HEADER = (
+    "test_id,level,ac_ids,page_ids,block_ids,api_ids,io_ids,"
+    "preconditions,data,steps,expected,failure_injection,fakes_env,"
+    "manual_reason,automation,status,notes\n"
+)
+
+UI_ACTIONS_HEADER = (
+    "page_id,element_id,element_type,action_type,route,operation_id,handler,ac_ids\n"
+)
+
+
+def make_test_case_row(test_id: str, ac_id: str = "AC-001") -> str:
+    return (
+        f"{test_id},unit,{ac_id},N/A,N/A,N/A,N/A,"
+        f"ready,sample,run,pass,none,local,N/A,auto,planned,N/A\n"
+    )
+
+
+def py_cmd(code: str) -> str:
+    """Build a cross-platform shell command that runs Python code with sys.executable."""
+    exe = sys.executable.replace("\\", "/")
+    if " " in exe:
+        exe = f'"{exe}"'
+    return f'{exe} -c "{code}"'
+
+
+def make_gates_doc(stacks: list[dict]) -> dict:
+    return {
+        "schema_version": "1.1",
+        "project": "demo",
+        "status": "APPROVED",
+        "policy": {
+            "blocking_severities": ["error"],
+            "require_clean_exit": True,
+            "waiver_file": "openspec/changes/<change-id>/design/static-waivers.json",
+            "waiver": {"allowed": False, "requires_approver": True, "max_days": 30},
+            "allow_network_install": False,
+            "command_timeout_seconds": 300,
+        },
+        "stacks": stacks,
+    }
+
+
+def make_stack(
+    stack_id: str,
+    root: str,
+    *,
+    language: str = "python",
+    platform: str | None = None,
+    config_file: str = "config.json",
+    test: dict | None = None,
+    smoke: dict | None = None,
+    ui_wiring: dict | None = None,
+) -> dict:
+    stack: dict = {
+        "id": stack_id,
+        "language": language,
+        "root": root,
+        "tools": [
+            {
+                "id": "lint",
+                "mode": "blocking",
+                "command": py_cmd("print('lint ok')"),
+                "configs": [config_file],
+            }
+        ],
+    }
+    if platform is not None:
+        stack["platform"] = platform
+    if test is not None:
+        stack["test"] = test
+    if smoke is not None:
+        stack["smoke"] = smoke
+    if ui_wiring is not None:
+        stack["ui_wiring"] = ui_wiring
+    return stack
+
+
+class VerifyBeforeCompletionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "repo"
+        self.root.mkdir(parents=True)
+        self.shim_dir = Path(self.tmp.name) / "bin"
+        self.shim_dir.mkdir(parents=True)
+        self._install_openspec_shim()
+        self._init_git_repo()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _install_openspec_shim(self) -> None:
+        if os.name == "nt":
+            shim = self.shim_dir / "openspec.cmd"
+            shim.write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+        else:
+            shim = self.shim_dir / "openspec"
+            shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            shim.chmod(shim.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    def _git(self, *args: str) -> None:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=str(self.root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise AssertionError(f"git {' '.join(args)} failed: {proc.stderr or proc.stdout}")
+
+    def _init_git_repo(self) -> None:
+        self._git("init")
+        self._git("config", "user.email", "test@example.com")
+        self._git("config", "user.name", "Test User")
+        self._write("README.md", "# Demo\n")
+        self._git("add", "README.md")
+        self._git("commit", "-m", "initial")
+
+    def _write(self, rel: str, content: str) -> Path:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def _write_json(self, rel: str, data: dict) -> Path:
+        return self._write(rel, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+    def _run_verify(self, change_id: str, *extra_args: str) -> subprocess.CompletedProcess:
+        env = os.environ.copy()
+        env["PATH"] = str(self.shim_dir) + os.pathsep + env.get("PATH", "")
+        cmd = [
+            sys.executable,
+            str(SCRIPT),
+            change_id,
+            "--root",
+            str(self.root),
+            *extra_args,
+        ]
+        return subprocess.run(
+            cmd,
+            cwd=str(self.root),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+
+    def test_runs_all_affected_stacks_and_produces_test_execution_and_smoke_evidence(self) -> None:
+        change_id = "add-orders"
+        self._write(f"openspec/changes/{change_id}/proposal.md", "# Proposal\n")
+        self._write(
+            f"openspec/changes/{change_id}/design/test-cases.csv",
+            TEST_CASES_HEADER
+            + make_test_case_row("TEST-001", "AC-001")
+            + make_test_case_row("TEST-002", "AC-002"),
+        )
+
+        # Materialize stack dirs and static tool config files
+        self._write("backend/config.json", "{}\n")
+        self._write("frontend/config.json", "{}\n")
+        self._write("mobile/config.json", "{}\n")
+
+        # Scripts that emit valid JUnit XML / Vitest JSON reports when executed in each stack root
+        self._write(
+            "backend/run_tests.py",
+            (
+                "from pathlib import Path\n"
+                "Path('reports').mkdir(exist_ok=True)\n"
+                "Path('reports/junit.xml').write_text(\n"
+                "    '<testsuite name=\"backend\"><testcase classname=\"orders\" name=\"TEST-001 create order\"/></testsuite>',\n"
+                "    encoding='utf-8',\n"
+                ")\n"
+                "print('backend tests passed')\n"
+            ),
+        )
+        self._write(
+            "frontend/run_tests.py",
+            (
+                "import json\n"
+                "from pathlib import Path\n"
+                "Path('reports').mkdir(exist_ok=True)\n"
+                "payload = {\n"
+                "    'testResults': [\n"
+                "        {\n"
+                "            'assertionResults': [\n"
+                "                {'ancestorTitles': ['OrderList'], 'title': 'TEST-002 renders list', 'fullName': 'OrderList TEST-002 renders list', 'status': 'passed'}\n"
+                "            ]\n"
+                "        }\n"
+                "    ]\n"
+                "}\n"
+                "Path('reports/vitest.json').write_text(json.dumps(payload), encoding='utf-8')\n"
+                "print('frontend tests passed')\n"
+            ),
+        )
+        self._write(
+            "mobile/run_tests.py",
+            "from pathlib import Path\nPath('should_not_run.txt').write_text('ran', encoding='utf-8')\n",
+        )
+
+        exe = sys.executable.replace("\\", "/")
+        if " " in exe:
+            exe = f'"{exe}"'
+
+        gates = make_gates_doc(
+            [
+                make_stack(
+                    "backend",
+                    "backend",
+                    language="python",
+                    test={
+                        "command": f"{exe} run_tests.py",
+                        "report_format": "junit",
+                        "report_glob": "reports/*.xml",
+                        "timeout_seconds": 60,
+                    },
+                    smoke={
+                        "command": py_cmd("print('backend smoke ok')"),
+                        "timeout_seconds": 30,
+                    },
+                ),
+                make_stack(
+                    "frontend",
+                    "frontend",
+                    language="typescript",
+                    platform="web",
+                    test={
+                        "command": f"{exe} run_tests.py",
+                        "report_format": "vitest-json",
+                        "report_glob": "reports/*.json",
+                        "timeout_seconds": 60,
+                    },
+                    smoke={
+                        "command": py_cmd("print('frontend smoke ok')"),
+                        "timeout_seconds": 30,
+                    },
+                ),
+                make_stack(
+                    "mobile",
+                    "mobile",
+                    language="typescript",
+                    platform="app",
+                    test={
+                        "command": f"{exe} run_tests.py",
+                        "report_format": "vitest-json",
+                        "report_glob": "reports/*.json",
+                    },
+                    smoke={
+                        "command": py_cmd("from pathlib import Path; Path('smoke_ran.txt').write_text('1')"),
+                    },
+                ),
+            ]
+        )
+        self._write_json("docs/architecture/quality-gates.json", gates)
+        self._write_json(
+            "docs/architecture/code-layout.json",
+            {"strategy": "footprint", "roots": {"backend": "backend", "frontend": "frontend", "mobile": "mobile"}},
+        )
+
+        self._git("add", ".")
+        self._git("commit", "-m", "setup stacks")
+
+        # Touch only backend and frontend files
+        self._write("backend/service.py", "def create_order():\n    return True\n")
+        self._write("frontend/order.ts", "export const ok = true;\n")
+
+        proc = self._run_verify(change_id)
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"expected 0, got {proc.returncode}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+
+        # Verify test-execution-check.json
+        test_ev_path = (
+            self.root / "openspec" / "changes" / change_id / "design" / "evidence" / "test-execution-check.json"
+        )
+        self.assertTrue(test_ev_path.is_file(), "test-execution-check.json was not generated")
+        test_ev = json.loads(test_ev_path.read_text(encoding="utf-8"))
+        self.assertEqual(test_ev["verdict"], "PASS")
+        self.assertEqual(test_ev["passed_test_ids"], ["TEST-001", "TEST-002"])
+
+        # Verify smoke-check.json
+        smoke_ev_path = (
+            self.root / "openspec" / "changes" / change_id / "design" / "evidence" / "smoke-check.json"
+        )
+        self.assertTrue(smoke_ev_path.is_file(), "smoke-check.json was not generated")
+        smoke_ev = json.loads(smoke_ev_path.read_text(encoding="utf-8"))
+        self.assertEqual(smoke_ev["verdict"], "PASS")
+        self.assertEqual(smoke_ev["change_id"], change_id)
+        self.assertIn("schema_version", smoke_ev)
+        self.assertIn("generated_at", smoke_ev)
+        stack_ids = [r["stack_id"] for r in smoke_ev["results"]]
+        self.assertEqual(stack_ids, ["backend", "frontend"])
+        for res in smoke_ev["results"]:
+            self.assertEqual(res["exit_code"], 0)
+            self.assertNotIn("\\", res["log"])
+            log_file = self.root / res["log"]
+            self.assertTrue(log_file.is_file(), f"missing smoke log: {res['log']}")
+            self.assertIn(f"{res['stack_id']} smoke ok", log_file.read_text(encoding="utf-8"))
+
+        # Verify unaffected stack did not execute
+        self.assertFalse((self.root / "mobile" / "should_not_run.txt").exists())
+        self.assertFalse((self.root / "mobile" / "smoke_ran.txt").exists())
+
+    def test_fails_when_affected_stack_missing_test_config_even_if_test_dir_passed(self) -> None:
+        change_id = "missing-test-cfg"
+        self._write(f"openspec/changes/{change_id}/proposal.md", "# Proposal\n")
+        self._write("backend/config.json", "{}\n")
+        self._write("frontend/config.json", "{}\n")
+
+        gates = make_gates_doc(
+            [
+                make_stack(
+                    "backend",
+                    "backend",
+                    language="python",
+                    test={
+                        "command": py_cmd("print('backend ok')"),
+                        "report_format": "junit",
+                        "report_glob": "reports/*.xml",
+                    },
+                ),
+                # frontend intentionally has NO test block and NO package.json/pytest.ini
+                make_stack("frontend", "frontend", language="typescript", platform="web"),
+            ]
+        )
+        self._write_json("docs/architecture/quality-gates.json", gates)
+        self._git("add", ".")
+        self._git("commit", "-m", "setup")
+
+        # Change a file in frontend (the stack without test config)
+        self._write("frontend/index.ts", "export const x = 1;\n")
+
+        proc = self._run_verify(change_id, "--test-dir", "backend", "--skip-static")
+        self.assertNotEqual(
+            proc.returncode,
+            0,
+            f"expected non-zero when affected stack lacks test config\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+        combined = proc.stdout + "\n" + proc.stderr
+        self.assertIn("frontend", combined)
+
+    def test_fails_when_changed_file_under_uncovered_code_layout_root(self) -> None:
+        change_id = "uncovered-root"
+        self._write(f"openspec/changes/{change_id}/proposal.md", "# Proposal\n")
+        self._write("backend/config.json", "{}\n")
+        self._write("mobile/README.md", "# Mobile\n")
+
+        gates = make_gates_doc(
+            [
+                make_stack(
+                    "backend",
+                    "backend",
+                    language="python",
+                    test={
+                        "command": py_cmd("print('backend ok')"),
+                        "report_format": "junit",
+                        "report_glob": "reports/*.xml",
+                    },
+                ),
+            ]
+        )
+        self._write_json("docs/architecture/quality-gates.json", gates)
+        self._write_json(
+            "docs/architecture/code-layout.json",
+            {"strategy": "footprint", "roots": {"backend": "backend", "mobile": "mobile"}},
+        )
+        self._git("add", ".")
+        self._git("commit", "-m", "setup")
+
+        # Modify file under mobile/, which is in code-layout.json but NOT in quality-gates.json
+        self._write("mobile/app.ts", "export const mobile = true;\n")
+
+        proc = self._run_verify(change_id, "--skip-static")
+        self.assertNotEqual(
+            proc.returncode,
+            0,
+            f"expected non-zero for uncovered code-layout root\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+        combined = proc.stdout + "\n" + proc.stderr
+        self.assertIn("mobile", combined)
+
+    def test_runs_ui_wiring_for_ui_change(self) -> None:
+        change_id = "ui-wiring-demo"
+        self._write(f"openspec/changes/{change_id}/proposal.md", "# Proposal\n")
+        self._write(
+            f"openspec/changes/{change_id}/design/figma-audit.md",
+            "- Design source status: HTML\n",
+        )
+        self._write(
+            f"openspec/changes/{change_id}/design/ui-actions.csv",
+            UI_ACTIONS_HEADER
+            + "PAGE-001,EL-001,button,api,N/A,createOrder,handleSubmit,AC-001\n",
+        )
+        self._write("frontend/config.json", "{}\n")
+        self._write(
+            "frontend/src/api/order.ts",
+            "export async function createOrder(payload: any) { return fetch('/api/orders', { method: 'POST', body: JSON.stringify(payload) }); }\n",
+        )
+        # Initially broken: empty handler
+        self._write(
+            "frontend/src/views/OrderPage.vue",
+            (
+                "<template><button @click=\"handleSubmit\">Submit</button></template>\n"
+                "<script setup lang=\"ts\">\n"
+                "function handleSubmit() {}\n"
+                "</script>\n"
+            ),
+        )
+
+        gates = make_gates_doc(
+            [
+                make_stack(
+                    "frontend",
+                    "frontend",
+                    language="typescript",
+                    platform="web",
+                    test={
+                        "command": py_cmd("print('ok')"),
+                        "report_format": "vitest-json",
+                        "report_glob": "reports/*.json",
+                    },
+                    ui_wiring={
+                        "source_roots": ["frontend/src"],
+                        "api_module_globs": ["frontend/src/api/**"],
+                    },
+                )
+            ]
+        )
+        self._write_json("docs/architecture/quality-gates.json", gates)
+        self._git("add", ".")
+        self._git("commit", "-m", "setup ui")
+
+        # Modify frontend file so frontend stack is affected
+        self._write(
+            "frontend/src/views/OrderPage.vue",
+            (
+                "<template><button @click=\"handleSubmit\">Submit</button></template>\n"
+                "<script setup lang=\"ts\">\n"
+                "function handleSubmit() { console.log('stub'); }\n"
+                "</script>\n"
+            ),
+        )
+
+        proc_fail = self._run_verify(change_id, "--skip-static", "--skip-smoke")
+        self.assertNotEqual(
+            proc_fail.returncode,
+            0,
+            f"expected UI wiring failure\nSTDOUT:\n{proc_fail.stdout}\nSTDERR:\n{proc_fail.stderr}",
+        )
+        ui_ev_path = (
+            self.root / "openspec" / "changes" / change_id / "design" / "evidence" / "ui-wiring-check.json"
+        )
+        self.assertTrue(ui_ev_path.is_file(), "ui-wiring-check.json was not written on failure")
+        ui_ev = json.loads(ui_ev_path.read_text(encoding="utf-8"))
+        self.assertEqual(ui_ev["verdict"], "FAIL")
+
+        # Fix the handler so it wires createOrder properly
+        self._write(
+            "frontend/src/views/OrderPage.vue",
+            (
+                "<template><button @click=\"handleSubmit\">Submit</button></template>\n"
+                "<script setup lang=\"ts\">\n"
+                "import { createOrder } from '../api/order';\n"
+                "async function handleSubmit() {\n"
+                "  const res = await createOrder({ id: 1 });\n"
+                "  return res;\n"
+                "}\n"
+                "</script>\n"
+            ),
+        )
+
+        proc_pass = self._run_verify(change_id, "--skip-static", "--skip-smoke")
+        self.assertEqual(
+            proc_pass.returncode,
+            0,
+            f"expected UI wiring pass\nSTDOUT:\n{proc_pass.stdout}\nSTDERR:\n{proc_pass.stderr}",
+        )
+        ui_ev_pass = json.loads(ui_ev_path.read_text(encoding="utf-8"))
+        self.assertEqual(ui_ev_pass["verdict"], "PASS")
+
+    def test_skip_smoke_and_smoke_failure(self) -> None:
+        change_id = "smoke-modes"
+        self._write(f"openspec/changes/{change_id}/proposal.md", "# Proposal\n")
+        self._write("backend/config.json", "{}\n")
+
+        gates = make_gates_doc(
+            [
+                make_stack(
+                    "backend",
+                    "backend",
+                    language="python",
+                    test={
+                        "command": py_cmd("print('backend test ok')"),
+                        "report_format": "junit",
+                        "report_glob": "reports/*.xml",
+                    },
+                    smoke={
+                        "command": py_cmd("import sys; print('boom'); sys.exit(1)"),
+                        "timeout_seconds": 30,
+                    },
+                )
+            ]
+        )
+        self._write_json("docs/architecture/quality-gates.json", gates)
+        self._git("add", ".")
+        self._git("commit", "-m", "setup smoke")
+        self._write("backend/app.py", "print('changed')\n")
+
+        # With --skip-smoke: passes and does not write smoke-check.json
+        proc_skip = self._run_verify(change_id, "--skip-static", "--skip-smoke")
+        self.assertEqual(
+            proc_skip.returncode,
+            0,
+            f"expected 0 with --skip-smoke\nSTDOUT:\n{proc_skip.stdout}\nSTDERR:\n{proc_skip.stderr}",
+        )
+        smoke_ev_path = (
+            self.root / "openspec" / "changes" / change_id / "design" / "evidence" / "smoke-check.json"
+        )
+        self.assertFalse(smoke_ev_path.exists())
+
+        # Without --skip-smoke: fails and writes FAIL smoke-check.json
+        proc_fail = self._run_verify(change_id, "--skip-static")
+        self.assertNotEqual(proc_fail.returncode, 0)
+        self.assertTrue(smoke_ev_path.is_file())
+        smoke_ev = json.loads(smoke_ev_path.read_text(encoding="utf-8"))
+        self.assertEqual(smoke_ev["verdict"], "FAIL")
+        self.assertEqual(smoke_ev["results"][0]["exit_code"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

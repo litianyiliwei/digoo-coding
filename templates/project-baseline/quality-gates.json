@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "project": "PENDING",
   "status": "DRAFT",
   "policy": {
@@ -16,8 +16,34 @@
   },
   "stacks": [
     {
+      "id": "backend-java",
+      "language": "java",
+      "platform": "backend",
+      "root": "backend",
+      "tools": [
+        {
+          "id": "checkstyle",
+          "mode": "blocking",
+          "scope": "repo",
+          "command": "mvn -o checkstyle:check",
+          "configs": ["pom.xml"]
+        }
+      ],
+      "test": {
+        "command": "mvn -o test",
+        "report_format": "junit",
+        "report_glob": "target/surefire-reports/TEST-*.xml",
+        "timeout_seconds": 300
+      },
+      "smoke": {
+        "command": "node scripts/smoke-backend.mjs",
+        "timeout_seconds": 120
+      }
+    },
+    {
       "id": "frontend-web",
       "language": "typescript",
+      "platform": "web",
       "root": "frontend",
       "tools": [
         {
@@ -39,7 +65,58 @@
           "command": "npx --no-install tsc --noEmit",
           "configs": ["tsconfig.json"]
         }
-      ]
+      ],
+      "test": {
+        "command": "npx --no-install vitest run --reporter=json --outputFile=test-results/vitest.json",
+        "report_format": "vitest-json",
+        "report_glob": "test-results/vitest.json",
+        "timeout_seconds": 180
+      },
+      "ui_wiring": {
+        "source_roots": ["web/src"],
+        "exclude_globs": ["**/*.test.*", "**/*.spec.*"],
+        "api_module_globs": ["web/src/api/**"]
+      },
+      "smoke": {
+        "command": "node scripts/smoke-proxy.mjs",
+        "timeout_seconds": 120
+      }
+    },
+    {
+      "id": "frontend-app",
+      "language": "typescript",
+      "platform": "app",
+      "root": "app",
+      "tools": [
+        {
+          "id": "eslint",
+          "mode": "blocking",
+          "scope": "repo",
+          "command": "npx --no-install eslint .",
+          "configs": ["eslint.config.js"]
+        },
+        {
+          "id": "tsc",
+          "mode": "blocking",
+          "command": "npx --no-install tsc --noEmit",
+          "configs": ["tsconfig.json"]
+        }
+      ],
+      "test": {
+        "command": "npx --no-install vitest run --reporter=json --outputFile=test-results/vitest.json",
+        "report_format": "vitest-json",
+        "report_glob": "test-results/vitest.json",
+        "timeout_seconds": 180
+      },
+      "ui_wiring": {
+        "source_roots": ["app/src"],
+        "exclude_globs": ["**/*.test.*", "**/*.spec.*"],
+        "api_module_globs": ["app/src/api/**"]
+      },
+      "smoke": {
+        "command": "node scripts/smoke-proxy.mjs",
+        "timeout_seconds": 120
+      }
     }
   ]
 }

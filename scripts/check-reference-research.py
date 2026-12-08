@@ -7,6 +7,11 @@ import re
 import sys
 from pathlib import Path
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common as gm  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 HEADINGS = {
     "1": ("研究范围与问题", "Research Scope and Questions"),
@@ -78,6 +83,9 @@ def main() -> int:
     ap.add_argument("--strict", action="store_true")
     args = ap.parse_args()
     root = Path(args.root).resolve()
+    if gm.get_governance_profile(root) == "lite":
+        print("REFERENCE_RESEARCH_SKIPPED (governance_profile=lite)")
+        return 0
     path = Path(args.file)
     path = (root / path).resolve() if not path.is_absolute() else path.resolve()
     if not path.is_file():

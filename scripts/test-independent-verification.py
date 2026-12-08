@@ -311,6 +311,292 @@ class IndependentVerificationTests(unittest.TestCase):
 
         self.assert_fails(result, "escape")
 
+    # --- behavioral verification gates (Stage 09) ------------------------
+    def test_ui_change_requires_independent_ui_wiring_check_and_run(self):
+        self.report.write_text(
+            REPORT_TEXT + "## UI Consistency Verification\n",
+            encoding="utf-8",
+        )
+        design_dir = self.root / "openspec" / "changes" / CHANGE / "design"
+        evidence_dir = design_dir / "evidence"
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        (design_dir / "figma-audit.md").write_text(
+            "- Design source status: HTML-first\n## PAGEs and Nodes\n- PAGE-001\n",
+            encoding="utf-8",
+        )
+        (evidence_dir / "figma-layout-check.json").write_text(
+            json.dumps({"verdict": "PASS"}),
+            encoding="utf-8",
+        )
+        (design_dir / "ui-actions.csv").write_text(
+            "page_id,element_id,element_type,action_type,route,operation_id,handler\n"
+            "PAGE-001,btn-save,button,api,/api/save,saveItem,onSave\n",
+            encoding="utf-8",
+        )
+
+        self.payload["layout_checks"] = [
+            {
+                "page_id": "PAGE-001",
+                "figma_node": "1:2",
+                "asserted_elements": 3,
+                "max_delta_px": 0,
+                "tolerance_px": 2,
+                "missing_elements": [],
+                "result": "PASS",
+                "evidence": f"openspec/changes/{CHANGE}/design/evidence/figma-layout-check.json",
+            }
+        ]
+        self.payload["test_runs"] = [
+            {"command": "python scripts/check-figma-layout.py", "exit_code": 0, "log": str(self.log)},
+            {"command": "python scripts/check-design-tokens.py", "exit_code": 0, "log": str(self.log)},
+        ]
+
+        # Missing ui_wiring_check and check-ui-wiring.py run must fail.
+        self.write_evidence()
+        res_missing = self.run_checker()
+        self.assert_fails(res_missing, "ui_wiring_check", "check-ui-wiring.py")
+
+        # Non-independent wiring evidence must fail.
+        wiring_rel = f"openspec/changes/{CHANGE}/design/evidence/independent-ui-wiring-check.json"
+        wiring_path = self.root / wiring_rel
+        wiring_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "change_id": CHANGE,
+                    "independent": False,
+                    "verifier_identity": "verifier-session",
+                    "builder_identity": "builder-session",
+                    "verdict": "PASS",
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.payload["ui_wiring_check"] = {
+            "evidence": wiring_rel,
+            "result": "PASS",
+            "verifier_identity": "verifier-session",
+            "builder_identity": "builder-session",
+        }
+        self.payload["test_runs"].append(
+            {"command": f"python scripts/check-ui-wiring.py --change {CHANGE} --independent", "exit_code": 0, "log": str(self.log)}
+        )
+        self.write_evidence()
+        res_not_indep = self.run_checker()
+        self.assert_fails(res_not_indep, "independent")
+
+        # Valid independent wiring evidence + test run must pass.
+        wiring_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "change_id": CHANGE,
+                    "independent": True,
+                    "verifier_identity": "verifier-session",
+                    "builder_identity": "builder-session",
+                    "verdict": "PASS",
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.write_evidence()
+        res_ok = self.run_checker()
+        self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
+
+    def test_affected_stack_requires_both_test_run_and_independent_test_execution_check(self):
+        gates = make_gates()
+        gates["stacks"][0]["test"] = {
+            "command": "pytest -q",
+            "report_format": "junit",
+            "report_glob": "reports/junit.xml",
+        }
+        gates["stacks"].append(
+            {
+                "id": "web",
+                "language": "typescript",
+                "root": "web",
+                "tools": [
+                    {
+                        "id": "eslint",
+                        "mode": "blocking",
+                        "command": "npx eslint .",
+                        "configs": ["package.json"],
+                    }
+                ],
+                "test": {
+                    "command": "npm test",
+                    "report_format": "vitest-json",
+                    "report_glob": "reports/vitest.json",
+                },
+            }
+        )
+        gates_path = self.root / "docs/architecture/quality-gates.json"
+        gates_path.parent.mkdir(parents=True, exist_ok=True)
+        gates_path.write_text(json.dumps(gates, indent=2), encoding="utf-8")
+        (self.root / "app").mkdir(exist_ok=True)
+        (self.root / "web").mkdir(exist_ok=True)
+        self.write_static_evidence()
+
+        design_dir = self.root / "openspec" / "changes" / CHANGE / "design"
+        evidence_dir = design_dir / "evidence"
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        # Only `app` is affected; `web` is unaffected.
+        (evidence_dir / "implementation-diff.json").write_text(
+            json.dumps({"changed_paths": ["app/service.py"]}),
+            encoding="utf-8",
+        )
+        (design_dir / "test-cases.csv").write_text(
+            "test_id,level,ac_ids,manual_reason,automation,status,notes\n"
+            "TEST-001,unit,AC-001,,pytest,pass,\n",
+            encoding="utf-8",
+        )
+
+        self.payload["static_checks"] = [
+            make_static_check(stack_id="app", tool="lint", command="ruff check ."),
+            make_static_check(stack_id="web", tool="eslint", command="npx eslint ."),
+        ]
+        self.payload["acceptance_checks"] = [
+            {
+                "id": "AC-001",
+                "result": "PASS",
+                "evidence": "reports/junit.xml",
+                "test_ids": ["TEST-001"],
+            }
+        ]
+        # Does not run app's test command and lacks test_execution_check / check-test-execution.py
+        self.payload["test_runs"] = [
+            {"command": "echo unrelated", "exit_code": 0, "log": str(self.log)}
+        ]
+        self.write_evidence()
+        res_fail = self.run_checker()
+        self.assert_fails(res_fail, "app", "test_execution_check", "check-test-execution.py")
+
+        # Provide app's test run + independent test_execution_check (web is unaffected so omitted).
+        exec_rel = f"openspec/changes/{CHANGE}/design/evidence/independent-test-execution-check.json"
+        (self.root / exec_rel).write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "change_id": CHANGE,
+                    "independent": True,
+                    "verifier_identity": "verifier-session",
+                    "builder_identity": "builder-session",
+                    "passed_test_ids": ["TEST-001"],
+                    "ac_to_passed_tests": {"AC-001": ["TEST-001"]},
+                    "verdict": "PASS",
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.payload["test_execution_check"] = {
+            "evidence": exec_rel,
+            "result": "PASS",
+            "verifier_identity": "verifier-session",
+            "builder_identity": "builder-session",
+        }
+        self.payload["test_runs"] = [
+            {"command": "pytest -q", "stack_id": "app", "exit_code": 0, "log": str(self.log)},
+            {
+                "command": f"python scripts/check-test-execution.py --change {CHANGE} --independent",
+                "exit_code": 0,
+                "log": str(self.log),
+            },
+        ]
+        self.write_evidence()
+        res_ok = self.run_checker()
+        self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
+
+    def test_ac_must_bind_to_passed_test_id_or_manual_row(self):
+        design_dir = self.root / "openspec" / "changes" / CHANGE / "design"
+        evidence_dir = design_dir / "evidence"
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        (design_dir / "test-cases.csv").write_text(
+            "test_id,level,ac_ids,manual_reason,automation,status,notes\n"
+            "TEST-001,unit,AC-001,,pytest,pass,\n"
+            "TEST-002,manual,AC-002,Hardware LED inspection,manual,pass,\n"
+            "TEST-003,manual,AC-003,,manual,pass,\n",
+            encoding="utf-8",
+        )
+        exec_rel = f"openspec/changes/{CHANGE}/design/evidence/independent-test-execution-check.json"
+        (self.root / exec_rel).write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "change_id": CHANGE,
+                    "independent": True,
+                    "verifier_identity": "verifier-session",
+                    "builder_identity": "builder-session",
+                    "passed_test_ids": ["TEST-001"],
+                    "ac_to_passed_tests": {"AC-001": ["TEST-001"]},
+                    "verdict": "PASS",
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.payload["test_execution_check"] = {
+            "evidence": exec_rel,
+            "result": "PASS",
+            "verifier_identity": "verifier-session",
+            "builder_identity": "builder-session",
+        }
+        self.payload["test_runs"] = [
+            {"command": "pytest -q", "exit_code": 0, "log": str(self.log)},
+            {
+                "command": f"python scripts/check-test-execution.py --change {CHANGE} --independent",
+                "exit_code": 0,
+                "log": str(self.log),
+            },
+        ]
+
+        # Automated AC without test_ids must fail.
+        self.payload["acceptance_checks"] = [
+            {"id": "AC-001", "result": "PASS", "evidence": "pytest log"}
+        ]
+        self.write_evidence()
+        res_no_tids = self.run_checker()
+        self.assert_fails(res_no_tids, "test_ids")
+
+        # Automated AC referencing unpassed TEST-999 must fail.
+        self.payload["acceptance_checks"] = [
+            {"id": "AC-001", "result": "PASS", "evidence": "pytest log", "test_ids": ["TEST-999"]}
+        ]
+        self.write_evidence()
+        res_unpassed = self.run_checker()
+        self.assert_fails(res_unpassed, "TEST-999")
+
+        # Manual AC without a valid manual_reason row in CSV must fail.
+        self.payload["acceptance_checks"] = [
+            {
+                "id": "AC-003",
+                "result": "PASS",
+                "evidence": "manual observation",
+                "verification_mode": "manual",
+            }
+        ]
+        self.write_evidence()
+        res_bad_manual = self.run_checker()
+        self.assert_fails(res_bad_manual, "manual")
+
+        # Automated AC bound to passed TEST-001 + manual AC with valid manual_reason row must pass.
+        self.payload["acceptance_checks"] = [
+            {
+                "id": "AC-001",
+                "result": "PASS",
+                "evidence": "pytest log",
+                "verification_mode": "automated",
+                "test_ids": ["TEST-001"],
+            },
+            {
+                "id": "AC-002",
+                "result": "PASS",
+                "evidence": "LED verified green",
+                "verification_mode": "manual",
+            },
+        ]
+        self.write_evidence()
+        res_ok = self.run_checker()
+        self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

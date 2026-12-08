@@ -14,6 +14,13 @@ for row in data.get('steps',[]):
     if not sid or sid in seen: errors.append(f'duplicate/missing skill id: {sid}'); continue
     seen.add(sid); contract_by_skill[sid]=row
     if not row.get('inputs') or not row.get('outputs') or not row.get('next_inputs'): errors.append(f'incomplete contract arrays: {sid}')
+    sg=row.get('start_guidance')
+    if not isinstance(sg,dict) or not sg.get('must_do') or not sg.get('avoid'):
+        errors.append(f'start_guidance must define non-empty must_do and avoid lists: {sid}')
+    else:
+        for sg_key in ('must_do','avoid'):
+            if not isinstance(sg.get(sg_key),list) or any(not isinstance(x,str) or not x.strip() for x in sg.get(sg_key)):
+                errors.append(f'start_guidance.{sg_key} must be a list of non-empty strings: {sid}')
     skill=SKILLS_DIR/sid/'SKILL.md'
     prompt=ROOT/row.get('prompt','')
     if not skill.is_file(): errors.append(f'missing Skill: {skill.relative_to(ROOT)}')

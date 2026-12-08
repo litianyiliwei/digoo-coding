@@ -3,7 +3,7 @@
 ## 流程入口
 
 - 当用户说"下一步/继续/接着做"时，先运行 `python scripts/next-step.py`（并加载 `workflow-orchestrator` Skill / `prompts/00-next-step.md`），依据 `workflow-state.json` 与真实产物判定唯一安全的下一阶段。
-- 每阶段开始前运行 `python scripts/agent-context.py --stage <NN> [--change <change-id>]` 获取该阶段的精简输入、输出与门禁，避免整份读取 `STEP-ARTIFACT-CONTRACTS*.md/.json`。
+- 每阶段开始前运行 `python scripts/agent-context.py --stage <NN> [--change <change-id>]`，在动手写任何文档或代码之前先读取该阶段的 `Start-of-Stage Guidance`（开工必做/避坑）、`Live Preflight Hints`（实时预检摘要）、精简输入、输出与门禁，避免整份读取 `STEP-ARTIFACT-CONTRACTS*.md/.json`。
 - 阶段结束使用 `templates/workflow/step-handoff-report.md` 展示交接报告；产物必须落盘到契约指定路径，不得只在聊天中输出。
 
 ## 阶段边界与评审停等（强制）
@@ -20,6 +20,8 @@
 - 默认 `approval_policy` 为 `standard`。risk-based 快车道需用户通过 `python scripts/workflow.py set-approval-policy --policy risk-based --reason "<原因>" --by "<用户>"` 主动开启；低风险阶段（01 初始化、04 路线图、06 Figma、08 实现）门禁通过后可直接 transition，无需记录审批；高风险阶段仍保持审批要求。不得把该策略理解为整体放弃人工评审。
 - **09（独立验证）必须始终由独立 Verifier 在独立上下文完成并等待用户审批**（Builder 不得在同一会话代跑验证并进入 10）。`standard` 策略下 **08（实现）同样等待用户评审**；`risk-based` 策略下 08 门禁全过后可直接 transition 到 09（由 09 报告作为人对实现的首次实质评审）。
 - **静态分析门禁**：当 `docs/architecture/quality-gates.json` 存在时，08/09 门禁集合包含静态分析证据（08 为 `openspec/changes/<change-id>/design/evidence/static-analysis.json`，09 为 `static-analysis-independent.json`）；仅在该 gates 文件存在后门禁生效，不存在时无静态门禁。
+- **阶段 08/09 行为门禁**：阶段 08 将 `design/figma-code/` 仅作为视觉与样式参考（绝非不可修改的静态 HTML 骨架）——UI 页面必须接入真实状态、表单绑定与 API 返回值消费（禁止硬编码静态业务数据或空壳处理器；启用布局检查时通过 `--mock-routes` / `design/layout-mock-routes.json` 注入夹具）并通过 `check-ui-wiring.py`（09 独立重跑 `--independent`）；阶段 08/09 测试自动覆盖所有受影响技术栈并通过 `check-test-execution.py` 闭合 `design/test-cases.csv`（`TEST-xxx`）；阶段 08 `design/evidence/code-review.md` 禁止 Builder 自审（`Reviewer/tool != Builder identity`）。
+- **治理档位（默认 `lite` 减行政、强行为 vs `standard` 全量审计）**：新项目默认在 `docs/architecture/baseline-manifest.json` 采用 `governance_profile: "lite"`（`code-layout.json` 默认 `strategy: "footprint"`）。`lite` 模式下所有**真实行为门禁**（全栈测试、`check-test-execution.py`、`check-ui-wiring.py`、`static-analysis.json`、`smoke-check.json`、`check-design-tokens.py`、08/09 独立审查与验收）依然**强制生效**，而行政/抄表类门禁（`check-reference-research.py`、`check-method-evidence.py`、开源链接表、手抄 `## Static analysis` / `## UI fidelity` 表格、像素几何 `check-figma-layout.py` 及次级追踪表）降级为**可选**（由 `agent-context.py` 标注 `[OPTIONAL in lite]`）；强合规审计项目可显式切换为 `"standard"`。
 - **06 为条件阶段**：无 UI 的 Change 可直接运行 `workflow.py skip-stage --step 06-figma-design-review [--change-id <id>] --reason "<理由>"`（无 skip evidence 时自动生成最小 N/A `design/figma-audit.md`、调用 `check-figma-audit.py --strict --no-ui` 并写入 skip evidence；也可显式传入 `--evidence`）；有 UI 的 Change 必须完成完整 UI 设计评审，且 evidence 要设置 `approval.required=true`。
 - 某一泳道的 `pending_approvals` 非空时，该泳道不得推进；项目泳道的待审批项会阻止所有 Change 泳道。`workflow-state.json` 只能由 `workflow.py` 命令（`upgrade-state`/`start-change`/`request-review`/`approve`/`transition`/`reopen`/`skip-stage`/`reset-state`/`migrate-state`/`abandon-change`）写入，`check-entry` 与 `list-changes` 为只读命令；禁止直接编辑状态文件。
 - Claude Code 下由 `.claude/settings.json` 的 PreToolUse hook 拒绝写入当前阶段之后的阶段产物、已完成阶段中非 volatile 的产物、待评审期间当前阶段的声明产物，以及直接编辑 `workflow-state.json`。被拒绝时必须停止并说明，不得绕过（更换写入路径、禁用 hook 或改用其他工具规避均属违规）。Bash 驱动的写入不在该 hook 拦截范围内，属于已记录的信任边界。

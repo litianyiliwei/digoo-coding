@@ -567,6 +567,146 @@ Nothing.
             self.gm.extract_warnings(sample),
         )
 
+    def test_collect_changed_files_prefers_diff_json_and_normalizes_backslashes(self):
+        self.write(
+            "openspec/changes/demo/design/evidence/implementation-diff.json",
+            json.dumps(
+                {
+                    "files": [
+                        {"path": r".\backend\src\OrderService.java", "status": "modified"},
+                        r"frontend\src\views\OrderList.vue",
+                    ],
+                    "deleted": [r"backend\src\Legacy.java"],
+                }
+            ),
+        )
+        # Also write an implementation-base.json with different files to verify priority 1 wins
+        self.write(
+            "openspec/changes/demo/design/evidence/implementation-base.json",
+            json.dumps({"files": {"other/ignored.txt": "0" * 64}}),
+        )
+        changed = self.gm.collect_changed_files(self.root, "demo")
+        self.assertEqual(
+            [
+                "backend/src/Legacy.java",
+                "backend/src/OrderService.java",
+                "frontend/src/views/OrderList.vue",
+            ],
+            changed,
+        )
+
+    def test_collect_changed_files_supports_changed_paths_schema(self):
+        self.write(
+            "openspec/changes/demo/design/evidence/implementation-diff.json",
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "change_id": "demo",
+                    "changed_paths": [
+                        {"path": "backend/src/App.java", "status": "modified", "sha256": "a" * 64},
+                        {"path": ".github/workflows/ci.yml", "status": "added", "sha256": "b" * 64},
+                    ],
+                }
+            ),
+        )
+        changed = self.gm.collect_changed_files(self.root, "demo")
+        self.assertEqual(
+            [".github/workflows/ci.yml", "backend/src/App.java"],
+            changed,
+        )
+
+    def test_collect_changed_files_diffs_against_implementation_base_json(self):
+        unchanged_bytes = b"unchanged\n"
+        modified_old_bytes = b"old\n"
+        self.write("backend/unchanged.java", "unchanged\n")
+        self.write("backend/modified.java", "new\n")
+        self.write("frontend/added.ts", "export const a = 1;\n")
+        # Excluded files must not appear in the diff
+        self.write("openspec/changes/demo/design.md", "# design\n")
+        self.write("workflow/state.log", "log\n")
+        self.write("node_modules/pkg/index.js", "module.exports = {};\n")
+
+        self.write(
+            "openspec/changes/demo/design/evidence/implementation-base.json",
+            json.dumps(
+                {
+                    "files": {
+                        "backend/unchanged.java": hashlib.sha256(unchanged_bytes).hexdigest(),
+                        "backend/modified.java": hashlib.sha256(modified_old_bytes).hexdigest(),
+                        "backend/deleted.java": "f" * 64,
+                    }
+                }
+            ),
+        )
+        changed = self.gm.collect_changed_files(self.root, "demo")
+        self.assertEqual(
+            [
+                "backend/deleted.java",
+                "backend/modified.java",
+                "frontend/added.ts",
+            ],
+            changed,
+        )
+
+    def test_collect_changed_files_falls_back_to_git(self):
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.com")
+        self.git("config", "user.name", "Test User")
+        self.write("backend/a.java", "class A {}\n")
+        self.write("backend/b.java", "class B {}\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "init")
+
+        self.write("backend/a.java", "class A { int x; }\n")
+        self.write("frontend/staged.ts", "export const s = 1;\n")
+        self.git("add", "frontend/staged.ts")
+        self.write("frontend/untracked.ts", "export const u = 2;\n")
+
+        changed = self.gm.collect_changed_files(self.root, "demo")
+        self.assertEqual(
+            ["backend/a.java", "frontend/staged.ts", "frontend/untracked.ts"],
+            changed,
+        )
+
+    def test_resolve_affected_stacks_detects_single_stack_and_uncovered_layout_root(self):
+        self.write(
+            "docs/architecture/code-layout.json",
+            json.dumps(
+                {
+                    "version": 1,
+                    "strategy": "footprint",
+                    "roots": {
+                        "backend": "backend/",
+                        "frontend": "frontend/",
+                        "mobile": "app/",
+                    },
+                }
+            ),
+        )
+        self.write(
+            "openspec/changes/demo/design/evidence/implementation-diff.json",
+            json.dumps(
+                {
+                    "files": [
+                        {"path": "backend/src/Main.java"},
+                        {"path": "app/src/Home.vue"},
+                    ]
+                }
+            ),
+        )
+        gates_doc = {
+            "stacks": [
+                {"id": "backend-java", "root": "backend"},
+                {"id": "frontend-web", "root": "frontend"},
+            ]
+        }
+        affected, uncovered, changed = self.gm.resolve_affected_stacks(
+            self.root, "demo", gates_doc
+        )
+        self.assertEqual(["backend-java"], [s["id"] for s in affected])
+        self.assertEqual(["app"], uncovered)
+        self.assertEqual(["app/src/Home.vue", "backend/src/Main.java"], changed)
+
 
 if __name__ == "__main__":
     unittest.main()

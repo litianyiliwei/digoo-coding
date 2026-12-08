@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "strategy": "module-packages",
+  "strategy": "footprint",
   "roots": {
     "backend": "server/",
     "frontend": "web/"

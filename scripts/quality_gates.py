@@ -55,6 +55,8 @@ NETWORK_PATTERNS = (
      "mvn -U may fetch updates from the network"),
 )
 
+SCHEMA_VERSIONS = ("1.0", "1.1")
+REPORT_FORMATS = ("junit", "vitest-json", "playwright-json")
 STATUSES = ("DRAFT", "FROZEN", "APPROVED")
 SEVERITIES = ("error", "warning", "info")
 TOOL_MODES = ("blocking", "advisory")
@@ -142,8 +144,8 @@ def validate_gates(data: dict, root: Path, *, require_materialized: bool = False
     if not isinstance(data, dict):
         return [f"{GATES_REL} must contain a JSON object"]
 
-    if data.get("schema_version") != "1.0":
-        errors.append('schema_version must be "1.0"')
+    if data.get("schema_version") not in SCHEMA_VERSIONS:
+        errors.append('schema_version must be "1.0" or "1.1"')
     project = data.get("project")
     if not isinstance(project, str) or not project.strip():
         errors.append("project must be a non-empty string")
@@ -288,6 +290,94 @@ def validate_gates(data: dict, root: Path, *, require_materialized: bool = False
                         errors.append(
                             f"{tool_label}.configs must be safe stack-relative paths: {config!r}"
                         )
+
+        if "platform" in stack:
+            platform = stack.get("platform")
+            if not isinstance(platform, str) or not platform.strip():
+                errors.append(f"{label}.platform must be a non-empty string")
+
+        if "test" in stack:
+            test_cfg = stack.get("test")
+            if not isinstance(test_cfg, dict):
+                errors.append(f"{label}.test must be an object")
+            else:
+                test_cmd = test_cfg.get("command")
+                if not isinstance(test_cmd, str) or not test_cmd.strip():
+                    errors.append(f"{label}.test.command must be a non-empty string")
+                elif not allow_network_install:
+                    reason = find_network_command(test_cmd)
+                    if reason is not None:
+                        errors.append(
+                            f"{label}.test.command may fetch from the network: {reason}"
+                        )
+                report_format = test_cfg.get("report_format")
+                if not isinstance(report_format, str) or report_format not in REPORT_FORMATS:
+                    errors.append(
+                        f"{label}.test.report_format must be one of {', '.join(REPORT_FORMATS)}"
+                    )
+                report_glob = test_cfg.get("report_glob")
+                if not isinstance(report_glob, str) or not report_glob.strip() or safe_relative_path(report_glob) is None:
+                    errors.append(
+                        f"{label}.test.report_glob must be a safe stack-relative path: {report_glob!r}"
+                    )
+                if "timeout_seconds" in test_cfg:
+                    t_timeout = test_cfg.get("timeout_seconds")
+                    if isinstance(t_timeout, bool) or not isinstance(t_timeout, int) or t_timeout <= 0:
+                        errors.append(f"{label}.test.timeout_seconds must be a positive integer")
+
+        if "ui_wiring" in stack:
+            ui_wiring = stack.get("ui_wiring")
+            if not isinstance(ui_wiring, dict):
+                errors.append(f"{label}.ui_wiring must be an object")
+            else:
+                source_roots = ui_wiring.get("source_roots")
+                if (
+                    not isinstance(source_roots, list)
+                    or not source_roots
+                    or not all(
+                        isinstance(p, str) and p.strip() and safe_relative_path(p) is not None
+                        for p in source_roots
+                    )
+                ):
+                    errors.append(
+                        f"{label}.ui_wiring.source_roots must be a non-empty list of safe relative paths"
+                    )
+                if "exclude_globs" in ui_wiring:
+                    exclude_globs = ui_wiring.get("exclude_globs")
+                    if not isinstance(exclude_globs, list) or not all(
+                        isinstance(g, str) and g.strip() for g in exclude_globs
+                    ):
+                        errors.append(
+                            f"{label}.ui_wiring.exclude_globs must be a list of non-empty strings"
+                        )
+                if "api_module_globs" in ui_wiring:
+                    api_globs = ui_wiring.get("api_module_globs")
+                    if not isinstance(api_globs, list) or not all(
+                        isinstance(g, str) and g.strip() and safe_relative_path(g) is not None
+                        for g in api_globs
+                    ):
+                        errors.append(
+                            f"{label}.ui_wiring.api_module_globs must be a list of safe relative paths"
+                        )
+
+        if "smoke" in stack:
+            smoke_cfg = stack.get("smoke")
+            if not isinstance(smoke_cfg, dict):
+                errors.append(f"{label}.smoke must be an object")
+            else:
+                smoke_cmd = smoke_cfg.get("command")
+                if not isinstance(smoke_cmd, str) or not smoke_cmd.strip():
+                    errors.append(f"{label}.smoke.command must be a non-empty string")
+                elif not allow_network_install:
+                    reason = find_network_command(smoke_cmd)
+                    if reason is not None:
+                        errors.append(
+                            f"{label}.smoke.command may fetch from the network: {reason}"
+                        )
+                if "timeout_seconds" in smoke_cfg:
+                    s_timeout = smoke_cfg.get("timeout_seconds")
+                    if isinstance(s_timeout, bool) or not isinstance(s_timeout, int) or s_timeout <= 0:
+                        errors.append(f"{label}.smoke.timeout_seconds must be a positive integer")
 
     if stacks and not blocking_found:
         errors.append('at least one tool must have mode "blocking"')

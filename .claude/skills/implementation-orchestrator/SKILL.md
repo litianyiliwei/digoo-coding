@@ -27,17 +27,18 @@ Implement the approved Change strictly inside its declared `### Implementation S
 - **Optional Context Splitting (Self-Managed, Non-Gating)**: For small or single-platform Changes, execute directly in one session. When a Change spans multiple platforms/stacks or multiple heavy capabilities, you may autonomously split Phase 2 into scoped batches or sub-agents—prefer splitting by **platform/stack** first (e.g., backend/contracts first, then each client platform loading only `openapi.yaml` plus its own `figma-code/`, `figma-layout.csv`, `ui-actions.csv`, and `Owned paths`), and further by **capability** if a single platform is still large. No extra approvals or sub-stage gates are required; keep the main session focused on task coordination, conflict resolution, and unified Phase 3–4 convergence.
 7. Execute tasks in `openspec/changes/<change-id>/tasks.md` (TDD recommended), consulting real open-source implementations/examples (`opensource-reference-research`) for idiomatic code, edge-case handling, and tests while staying strictly inside `Owned paths` ∪ `Integration paths` (`frozen_paths` require an approved BCR) and never adding unapproved dependencies.
 8. Implement every row in `api/openapi.yaml`, `design/api-io-mapping.csv`, `design/io-catalog.csv`, and `design/interface-catalog.csv` with corresponding automated tests from `design/test-cases.csv`.
-9. For UI Changes: port `design/figma-code/PAGE-00N.<ext>` directly as the page skeleton, wiring routes/APIs/events from `design/ui-actions.csv` without rewriting styles, layout, or copy.
+9. For UI Changes: port `design/figma-code/PAGE-00N.<ext>` for **visual structure, tokens, and layout only**, wiring real state, routes, APIs, and events from `design/ui-actions.csv` without rewriting styles, layout, or copy. **Never** retain hardcoded static business arrays/forms or discard API return values to satisfy `check-figma-layout.py`; use `design/layout-mock-routes.json` (`--mock-routes`) to inject deterministic API fixtures during layout verification.
 10. Update `- [x]` checkboxes in `tasks.md`. Create/update `<module_path>/MODULE.md` when creating a new module or changing a module's external contract; for minor internal edits, update at your discretion.
 
 ### Phase 3: Verify & Evidence
 > Execution order and intermediate re-runs (such as running `run-quality-gates.py` during debugging) are AI-owned; final submission relies on fresh `verify-before-completion.py` results and running `check-change-footprint.py` **after the last edit**.
 11. Run the completion verification script (final pass):
-    `python scripts/verify-before-completion.py <change-id> --test-dir <dir> --static-identity <builder-id>`
+    `python scripts/verify-before-completion.py <change-id> [--test-dir <dir>] --static-identity <builder-id>`
+    (`--test-dir` is optional when `docs/architecture/quality-gates.json` exists; affected tech stacks are auto-detected from the Change diff). This runs each affected stack's tests + `check-test-execution.py` (`design/evidence/test-execution-check.json`) + `check-ui-wiring.py` (`design/evidence/ui-wiring-check.json`, for UI Changes) + `smoke` (`design/evidence/smoke-check.json`, when configured) + static gates (`design/evidence/static-analysis.json`, when adopted).
 12. For UI Changes, run:
-    - `python scripts/check-figma-layout.py --change <change-id> --base-url <url>` → produces `design/evidence/figma-layout-check.json`
+    - `python scripts/check-figma-layout.py --change <change-id> --base-url <url> [--mock-routes openspec/changes/<change-id>/design/layout-mock-routes.json]` → produces `design/evidence/figma-layout-check.json`
     - `python scripts/check-design-tokens.py --change <change-id> --tokens <token.css>`
-13. Write `openspec/changes/<change-id>/design/evidence/code-review.md` (using `templates/change-assets/evidence/code-review.md`, including `## Open-Source Implementation References` with real `https://` URLs consulted or `NONE + reason`; reference JSON paths and explain only differing/`UI-DERIVED` PAGEs; never use screenshots) and run `python scripts/check-code-review.py --change <change-id> --strict`.
+13. Have an **independent Reviewer** (subagent or human; `Reviewer/tool != Builder identity`, no Builder self-review) write `openspec/changes/<change-id>/design/evidence/code-review.md` (using `templates/change-assets/evidence/code-review.md`, including `## Open-Source Implementation References` with real `https://` URLs consulted or `NONE + reason`, and referencing `ui-wiring-check.json`, `test-execution-check.json`, and `smoke-check.json` when applicable; reference JSON paths and explain only differing/`UI-DERIVED` PAGEs; never use screenshots) and run `python scripts/check-code-review.py --change <change-id> --strict`.
 14. Update implementation evidence in `design/baseline-binding.json` and run `python scripts/baseline-governance.py check-change --change-id <change-id> --phase implementation`.
 
 ### Phase 4: Freeze Footprint & Submit (Footprint Must Run After Last Edit)
@@ -46,7 +47,7 @@ Implement the approved Change strictly inside its declared `### Implementation S
 
 ## Input/Output/Handoff Contract
 - **Inputs**: Run `python scripts/agent-context.py --stage 08 --change <change-id>` plus `design/context-manifest.json` `read_set`.
-- **Outputs**: Source code/migrations/tests, updated `tasks.md`, `<module_path>/MODULE.md` (when new module or external contract changes), `design/evidence/code-review.md`, `implementation-base.json`, `implementation-diff.json`, `design/context-manifest.json`, and conditional `figma-layout-check.json`, `static-analysis.json`, `static-analysis-logs/`.
+- **Outputs**: Source code/migrations/tests, updated `tasks.md`, `<module_path>/MODULE.md` (when new module or external contract changes), `design/evidence/code-review.md`, `implementation-base.json`, `implementation-diff.json`, `design/context-manifest.json`, and conditional `figma-layout-check.json`, `ui-wiring-check.json`, `test-execution-check.json`, `smoke-check.json`, `layout-mock-routes.json`, `static-analysis.json`, `static-analysis-logs/`.
 - **Downstream Handoff**: Verified code revision, diff fingerprint, and Builder evidence for independent verification (Stage 09).
 - **Review & Boundaries**:
   - Generate `workflow/evidence/<change-id>/08-implementation-orchestrator.json` and run:

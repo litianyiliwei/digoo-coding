@@ -298,5 +298,76 @@ class NetworkPatternTests(unittest.TestCase):
                 self.assertIsNone(qg.find_network_command(command))
 
 
+class QualityGatesV11SchemaTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(dir=SCRIPTS)
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_validate_gates_accepts_v11_test_ui_wiring_and_smoke(self):
+        gates = make_gates()
+        gates["schema_version"] = "1.1"
+        gates["stacks"][0]["platform"] = "web"
+        gates["stacks"][0]["test"] = {
+            "command": "npx --no-install vitest run --reporter=json --outputFile=test-results/vitest.json",
+            "report_format": "vitest-json",
+            "report_glob": "test-results/vitest.json",
+            "timeout_seconds": 180,
+        }
+        gates["stacks"][0]["ui_wiring"] = {
+            "source_roots": ["src"],
+            "exclude_globs": ["**/*.test.*", "**/*.spec.*"],
+            "api_module_globs": ["src/api/**"],
+        }
+        gates["stacks"][0]["smoke"] = {
+            "command": "node scripts/smoke-proxy.mjs",
+            "timeout_seconds": 120,
+        }
+        errors = qg.validate_gates(gates, self.root)
+        self.assertEqual([], errors)
+
+    def test_validate_gates_rejects_bad_test_report_format_and_network_smoke(self):
+        gates = make_gates()
+        gates["schema_version"] = "1.1"
+        gates["stacks"][0]["platform"] = "   "
+        gates["stacks"][0]["test"] = {
+            "command": "npx vitest run",
+            "report_format": "tap",
+            "report_glob": "../outside/*.xml",
+            "timeout_seconds": 0,
+        }
+        gates["stacks"][0]["ui_wiring"] = {
+            "source_roots": ["../escape"],
+            "exclude_globs": [""],
+            "api_module_globs": ["/abs/api/**"],
+        }
+        gates["stacks"][0]["smoke"] = {
+            "command": "npx playwright test",
+            "timeout_seconds": True,
+        }
+        errors = qg.validate_gates(gates, self.root)
+        joined = "\n".join(errors)
+        self.assertIn("platform", joined)
+        self.assertIn("report_format", joined)
+        self.assertIn("report_glob", joined)
+        self.assertIn("test.command", joined)
+        self.assertIn("test.timeout_seconds", joined)
+        self.assertIn("ui_wiring.source_roots", joined)
+        self.assertIn("ui_wiring.exclude_globs", joined)
+        self.assertIn("ui_wiring.api_module_globs", joined)
+        self.assertIn("smoke.command", joined)
+        self.assertIn("smoke.timeout_seconds", joined)
+
+    def test_project_baseline_template_validates_cleanly(self):
+        template_path = REPO_ROOT / "templates/project-baseline/quality-gates.json"
+        data = json.loads(template_path.read_text(encoding="utf-8"))
+        self.assertEqual("1.1", data.get("schema_version"))
+        self.assertEqual([], qg.validate_gates(data, REPO_ROOT))
+        stack_ids = {s["id"] for s in data["stacks"]}
+        self.assertTrue({"backend-java", "frontend-web", "frontend-app"}.issubset(stack_ids))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

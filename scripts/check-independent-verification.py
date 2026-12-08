@@ -4,8 +4,11 @@
 UI Changes are verified by independent runtime geometry measurements
 (`layout_checks` + `figma-layout-check.json`), not by screenshots.
 """
-import argparse, json, re, sys
+import argparse, csv, json, re, sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate_common
 
 p = argparse.ArgumentParser()
 p.add_argument("--report", required=True)
@@ -14,6 +17,7 @@ p.add_argument("--root", default=str(Path(__file__).resolve().parents[1]),
                help="Project root (defaults to this repository)")
 a = p.parse_args()
 root = Path(a.root).resolve()
+profile = gate_common.get_governance_profile(root)
 GATES_REL = "docs/architecture/quality-gates.json"
 
 
@@ -44,6 +48,100 @@ def blocking_gate_pairs(gates_doc):
     return blocking
 
 
+def _as_str(val):
+    """Return stripped string when ``val`` is a ``str``, else empty string."""
+    return val.strip() if isinstance(val, str) else ""
+
+
+def validate_independent_evidence(block, label, expected_change, errors):
+    """Validate an independent sub-gate block (ui_wiring_check / test_execution_check).
+
+    Returns the parsed nested evidence dict when valid/readable, or None.
+    """
+    if not isinstance(block, dict):
+        errors.append(f"{label} must be an object")
+        return None
+    if block.get("result") != "PASS":
+        errors.append(f"{label}: result must be PASS, found {block.get('result')!r}")
+    raw_evidence = block.get("evidence")
+    if not isinstance(raw_evidence, str) or not raw_evidence.strip():
+        errors.append(f"{label}: evidence must be a non-empty path")
+        return None
+    try:
+        nested_path = resolve(raw_evidence)
+    except ValueError:
+        errors.append(f"{label}: evidence escapes the project root: {raw_evidence}")
+        return None
+    if not nested_path.is_file():
+        errors.append(f"{label}: evidence file does not exist: {raw_evidence}")
+        return None
+    try:
+        nested = json.loads(nested_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        errors.append(f"{label}: evidence is not readable JSON: {exc}")
+        return None
+    if not isinstance(nested, dict):
+        errors.append(f"{label}: evidence JSON must be an object")
+        return None
+    if nested.get("independent") is not True:
+        errors.append(f"{label}: evidence must have independent: true")
+    if nested.get("verdict") != "PASS":
+        errors.append(
+            f"{label}: evidence verdict must be PASS, found {nested.get('verdict')!r}"
+        )
+    if _as_str(nested.get("change_id")) != _as_str(expected_change):
+        errors.append(
+            f"{label}: evidence change_id must match {expected_change!r}, "
+            f"found {nested.get('change_id')!r}"
+        )
+    verifier = nested.get("verifier_identity")
+    builder = nested.get("builder_identity")
+    if not (isinstance(verifier, str) and verifier.strip()):
+        errors.append(f"{label}: evidence verifier_identity must be non-empty")
+    if not (isinstance(builder, str) and builder.strip()):
+        errors.append(f"{label}: evidence builder_identity must be non-empty")
+    if (isinstance(verifier, str) and verifier.strip()
+            and isinstance(builder, str) and builder.strip()
+            and verifier.strip().casefold() == builder.strip().casefold()):
+        errors.append(
+            f"{label}: evidence verifier_identity and builder_identity must be distinct"
+        )
+    return nested
+
+
+def load_test_cases_csv(csv_path, errors):
+    """Parse design/test-cases.csv into (manual_acs, csv_ac_to_tests)."""
+    manual_acs = set()
+    csv_ac_to_tests = {}
+    try:
+        with csv_path.open(newline="", encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+    except OSError as exc:
+        errors.append(f"cannot read test-cases.csv: {exc}")
+        return manual_acs, csv_ac_to_tests
+
+    for row in rows:
+        status = (row.get("status") or "").strip().lower()
+        if status == "n/a":
+            continue
+        ac_ids = re.findall(r"\bAC-\d+\b", row.get("ac_ids") or "")
+        level = (row.get("level") or "").strip().lower()
+        automation = (row.get("automation") or "").strip()
+        manual_reason = (row.get("manual_reason") or "").strip()
+        if level == "manual" or automation.lower().startswith("manual"):
+            if manual_reason and manual_reason.upper() != "N/A":
+                for ac_id in ac_ids:
+                    manual_acs.add(ac_id)
+            continue
+        raw_tid = (row.get("test_id") or "").strip()
+        m = re.fullmatch(r"TEST[-_](\d{3,})", raw_tid, re.IGNORECASE)
+        if m:
+            tid = f"TEST-{m.group(1)}"
+            for ac_id in ac_ids:
+                csv_ac_to_tests.setdefault(ac_id, set()).add(tid)
+    return manual_acs, csv_ac_to_tests
+
+
 try:
     report = resolve(a.report)
     evidence = resolve(a.evidence)
@@ -67,7 +165,9 @@ try:
         errors.append("revision_stable must be true")
     if d["read_only"] is not True:
         errors.append("read_only must be true")
-    if not d["verifier_identity"] or not d["builder_identity"] or d["verifier_identity"] == d["builder_identity"]:
+    if (not str(d["verifier_identity"] or "").strip()
+            or not str(d["builder_identity"] or "").strip()
+            or str(d["verifier_identity"]).strip().casefold() == str(d["builder_identity"]).strip().casefold()):
         errors.append("verifier_identity and builder_identity must be present and distinct")
     if not d["acceptance_checks"]:
         errors.append("acceptance_checks is empty")
@@ -120,6 +220,7 @@ try:
     # independent verification must cover every blocking stack/tool with its
     # own independent evidence file.
     gates_path = root / GATES_REL
+    gates_doc = None
     if gates_path.is_file():
         try:
             gates_doc = json.loads(gates_path.read_text(encoding="utf-8"))
@@ -195,7 +296,7 @@ try:
                     errors.append(f"{label}: evidence builder_identity must be non-empty")
                 if (isinstance(verifier, str) and verifier.strip()
                         and isinstance(builder, str) and builder.strip()
-                        and verifier.strip() == builder.strip()):
+                        and verifier.strip().casefold() == builder.strip().casefold()):
                     errors.append(
                         f"{label}: evidence verifier_identity and builder_identity "
                         "must be distinct"
@@ -239,54 +340,184 @@ try:
         return next((x for x in candidates if x.is_file()), None)
 
     if ui_change:
-        if "## UI 一致性验证" not in md and "## UI Consistency Verification" not in md:
-            errors.append("UI Change report missing section: ## UI Consistency Verification (UI 一致性验证)")
         checks = d.get("layout_checks") or []
-        if not checks:
-            errors.append("UI Change requires layout_checks with per-PAGE runtime geometry evidence")
-        covered = set()
-        for ui in checks:
-            pid = ui.get("page_id")
-            covered.add(pid)
-            if not re.fullmatch(r"PAGE-\d{3}", str(pid or "")):
-                errors.append(f"layout_check has invalid page_id: {pid!r}")
-                continue
-            if not re.search(r"\d+\s*:\s*\d+|[A-Za-z_][A-Za-z0-9_.:-]+", str(ui.get("figma_node", ""))):
-                errors.append(f"{pid}: layout_check missing design source reference (HTML data-node-id or Figma node)")
-            if not isinstance(ui.get("asserted_elements"), int) or ui["asserted_elements"] <= 0:
-                errors.append(f"{pid}: asserted_elements must be a positive integer")
-            if not isinstance(ui.get("max_delta_px"), (int, float)):
-                errors.append(f"{pid}: max_delta_px must be numeric")
-            if not isinstance(ui.get("tolerance_px"), (int, float)) or ui["tolerance_px"] <= 0:
-                errors.append(f"{pid}: tolerance_px must be a positive number")
-            if ui.get("max_delta_px", 0) > ui.get("tolerance_px", 0):
-                errors.append(f"{pid}: max_delta_px exceeds tolerance_px")
-            if ui.get("missing_elements"):
-                errors.append(f"{pid}: missing asserted elements: {ui['missing_elements']}")
-            if ui.get("result") != "PASS":
-                errors.append(f"UI check not PASS: {pid}")
-            if not str(ui.get("evidence", "")).strip():
-                errors.append(f"UI check missing evidence: {pid}")
-            elif not resolve_artifact(ui.get("evidence", "")):
-                errors.append(f"{pid}: layout evidence file not found: {ui.get('evidence')}")
-            elif "figma-layout-check" not in str(ui.get("evidence", "")):
-                errors.append(f"{pid}: layout evidence must reference a figma-layout-check JSON file (08 or independent)")
-            differences = str(ui.get("differences", "")).strip()
-            if differences and differences.lower() not in {"-", "—", "无", "n/a", "none"}:
-                if not ui.get("deviation_approved"):
-                    errors.append(f"{pid}: recorded differences require deviation_approved=true")
-                if not str(ui.get("approved_by", "")).strip():
-                    errors.append(f"{pid}: approved deviation requires approved_by")
-        for pid in expected_pages:
-            if pid not in covered:
-                errors.append(f"UI check missing PAGE: {pid}")
-        extra_pages = sorted(covered - set(expected_pages)) if expected_pages else []
-        if extra_pages:
-            errors.append("layout_checks reference PAGE(s) outside the frozen figma-audit PAGE list: " + ", ".join(extra_pages))
-        if not any("check-figma-layout.py" in str(t.get("command", "")) for t in d["test_runs"]):
-            errors.append("UI Change requires an independent check-figma-layout.py test run")
+        require_layout_checks = (profile != "lite") or bool(checks)
+        if require_layout_checks:
+            if "## UI 一致性验证" not in md and "## UI Consistency Verification" not in md:
+                errors.append("UI Change report missing section: ## UI Consistency Verification (UI 一致性验证)")
+            if not checks:
+                errors.append("UI Change requires layout_checks with per-PAGE runtime geometry evidence")
+            covered = set()
+            for ui in checks:
+                pid = ui.get("page_id")
+                covered.add(pid)
+                if not re.fullmatch(r"PAGE-\d{3}", str(pid or "")):
+                    errors.append(f"layout_check has invalid page_id: {pid!r}")
+                    continue
+                if not re.search(r"\d+\s*:\s*\d+|[A-Za-z_][A-Za-z0-9_.:-]+", str(ui.get("figma_node", ""))):
+                    errors.append(f"{pid}: layout_check missing design source reference (HTML data-node-id or Figma node)")
+                if not isinstance(ui.get("asserted_elements"), int) or ui["asserted_elements"] <= 0:
+                    errors.append(f"{pid}: asserted_elements must be a positive integer")
+                if not isinstance(ui.get("max_delta_px"), (int, float)):
+                    errors.append(f"{pid}: max_delta_px must be numeric")
+                if not isinstance(ui.get("tolerance_px"), (int, float)) or ui["tolerance_px"] <= 0:
+                    errors.append(f"{pid}: tolerance_px must be a positive number")
+                if ui.get("max_delta_px", 0) > ui.get("tolerance_px", 0):
+                    errors.append(f"{pid}: max_delta_px exceeds tolerance_px")
+                if ui.get("missing_elements"):
+                    errors.append(f"{pid}: missing asserted elements: {ui['missing_elements']}")
+                if ui.get("result") != "PASS":
+                    errors.append(f"UI check not PASS: {pid}")
+                if not str(ui.get("evidence", "")).strip():
+                    errors.append(f"UI check missing evidence: {pid}")
+                elif not resolve_artifact(ui.get("evidence", "")):
+                    errors.append(f"{pid}: layout evidence file not found: {ui.get('evidence')}")
+                elif "figma-layout-check" not in str(ui.get("evidence", "")):
+                    errors.append(f"{pid}: layout evidence must reference a figma-layout-check JSON file (08 or independent)")
+                differences = str(ui.get("differences", "")).strip()
+                if differences and differences.lower() not in {"-", "—", "无", "n/a", "none"}:
+                    if not ui.get("deviation_approved"):
+                        errors.append(f"{pid}: recorded differences require deviation_approved=true")
+                    if not str(ui.get("approved_by", "")).strip():
+                        errors.append(f"{pid}: approved deviation requires approved_by")
+            for pid in expected_pages:
+                if pid not in covered:
+                    errors.append(f"UI check missing PAGE: {pid}")
+            extra_pages = sorted(covered - set(expected_pages)) if expected_pages else []
+            if extra_pages:
+                errors.append("layout_checks reference PAGE(s) outside the frozen figma-audit PAGE list: " + ", ".join(extra_pages))
+            if not any("check-figma-layout.py" in str(t.get("command", "")) for t in d["test_runs"]):
+                errors.append("UI Change requires an independent check-figma-layout.py test run")
         if not any("check-design-tokens.py" in str(t.get("command", "")) for t in d["test_runs"]):
             errors.append("UI Change requires an independent check-design-tokens.py test run")
+
+    passing_runs = [
+        t for t in d["test_runs"]
+        if isinstance(t, dict) and t.get("exit_code") == 0
+    ]
+
+    # 1. Independent UI Wiring Check
+    if ui_change:
+        if not (base / "ui-actions.csv").is_file():
+            errors.append(
+                f"UI Change requires design/ui-actions.csv: openspec/changes/{change}/design/ui-actions.csv"
+            )
+        validate_independent_evidence(
+            d.get("ui_wiring_check"), "ui_wiring_check", change, errors
+        )
+        if not any("check-ui-wiring.py" in _as_str(t.get("command")) for t in passing_runs):
+            errors.append(
+                "UI Change requires a passing check-ui-wiring.py test run"
+            )
+
+    # 2. Independent Test Execution Check & Affected-Stack Test Coverage
+    affected_stacks = []
+    if gates_path.is_file() and gates_doc is not None:
+        affected_stacks, _, _ = gate_common.resolve_affected_stacks(
+            root, str(change), gates_doc
+        )
+
+    for stack in affected_stacks:
+        test_cfg = stack.get("test")
+        if not isinstance(test_cfg, dict):
+            continue
+        stack_cmd = _as_str(test_cfg.get("command"))
+        if not stack_cmd:
+            continue
+        stack_id = _as_str(stack.get("id"))
+        matched = any(
+            (stack_id and _as_str(t.get("stack_id")) == stack_id)
+            or (stack_cmd in _as_str(t.get("command")))
+            for t in passing_runs
+        )
+        if not matched:
+            errors.append(
+                f"affected stack {stack_id!r} requires a passing test_run matching "
+                f"stack_id={stack_id!r} or command containing {stack_cmd!r}"
+            )
+
+    test_cases_csv = base / "test-cases.csv"
+    any_stack_has_report_format = any(
+        isinstance(stack.get("test"), dict)
+        and bool(_as_str(stack["test"].get("report_format")))
+        for stack in affected_stacks
+    )
+    need_test_exec_check = test_cases_csv.is_file() and (
+        d.get("test_execution_check") is not None or any_stack_has_report_format
+    )
+    exec_doc = None
+    if need_test_exec_check:
+        exec_doc = validate_independent_evidence(
+            d.get("test_execution_check"), "test_execution_check", change, errors
+        )
+        if not any("check-test-execution.py" in _as_str(t.get("command")) for t in passing_runs):
+            errors.append(
+                "test_execution_check requires a passing check-test-execution.py test run"
+            )
+
+    # 3. AC -> Real TEST-xxx Binding
+    if exec_doc is not None and test_cases_csv.is_file():
+        raw_ac_to_passed = exec_doc.get("ac_to_passed_tests")
+        ac_to_passed = (
+            {
+                _as_str(k): {_as_str(tid) for tid in v if isinstance(tid, str)}
+                for k, v in raw_ac_to_passed.items()
+                if isinstance(k, str) and isinstance(v, list)
+            }
+            if isinstance(raw_ac_to_passed, dict)
+            else {}
+        )
+        raw_passed = exec_doc.get("passed_test_ids")
+        passed_set = (
+            {_as_str(tid) for tid in raw_passed if isinstance(tid, str)}
+            if isinstance(raw_passed, list)
+            else set()
+        )
+        manual_acs, csv_ac_to_tests = load_test_cases_csv(test_cases_csv, errors)
+        for ac in d["acceptance_checks"]:
+            if not isinstance(ac, dict):
+                continue
+            ac_id = _as_str(ac.get("id"))
+            raw_mode = ac.get("verification_mode")
+            if raw_mode is None:
+                mode = "automated"
+            elif isinstance(raw_mode, str):
+                mode = raw_mode.strip().lower()
+            else:
+                mode = repr(raw_mode)
+            if mode == "manual":
+                if ac_id not in manual_acs:
+                    errors.append(
+                        f"AC {ac_id}: verification_mode=manual requires a manual row with "
+                        "valid manual_reason in design/test-cases.csv"
+                    )
+                if not _as_str(ac.get("evidence")):
+                    errors.append(f"AC {ac_id}: manual AC requires non-empty evidence")
+            elif mode == "automated":
+                test_ids = ac.get("test_ids")
+                if not isinstance(test_ids, list) or not test_ids:
+                    errors.append(
+                        f"AC {ac_id}: automated AC requires non-empty test_ids bound to passed TEST-xxx"
+                    )
+                    continue
+                for raw_tid in test_ids:
+                    tid = str(raw_tid).strip()
+                    if not re.fullmatch(r"TEST-\d{3,}", tid):
+                        errors.append(f"AC {ac_id}: invalid test_id {raw_tid!r}")
+                        continue
+                    if tid not in passed_set:
+                        errors.append(f"AC {ac_id}: test_id {tid} is not in passed_test_ids")
+                        continue
+                    allowed_for_ac = ac_to_passed.get(ac_id, set()) | csv_ac_to_tests.get(ac_id, set())
+                    if tid not in allowed_for_ac:
+                        errors.append(
+                            f"AC {ac_id}: test_id {tid} is not mapped to {ac_id} in "
+                            "ac_to_passed_tests or design/test-cases.csv"
+                        )
+            else:
+                errors.append(
+                    f"AC {ac_id}: invalid verification_mode {mode!r} (expected 'automated' or 'manual')"
+                )
 
     if errors:
         print("INDEPENDENT_VERIFICATION_FAILED")

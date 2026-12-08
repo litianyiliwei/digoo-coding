@@ -8,6 +8,9 @@ UI Changes are gated by machine-readable runtime geometry evidence
 from pathlib import Path
 import json, re, sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate_common
+
 ROOT = Path(__file__).resolve().parents[1]
 GATES_REL = "docs/architecture/quality-gates.json"
 USAGE = "Usage: check-code-review.py --change <change-id> [--root <project-root>] [--strict]"
@@ -38,6 +41,7 @@ if args or not change:
     sys.exit(2)
 
 root = Path(root_arg).resolve() if root_arg else ROOT
+profile = gate_common.get_governance_profile(root)
 
 path = root / "openspec/changes" / change / "design/evidence/code-review.md"
 if not path.is_file() or not path.stat().st_size:
@@ -111,6 +115,51 @@ def page_ids():
     return sorted(set(re.findall(r"PAGE-\d{3}", scope)))
 
 
+HEADER_PLACEHOLDERS = {"TODO", "TBD", "PENDING", "N/A", "待确认", "待补充"}
+SPEC_PLACEHOLDERS = {"todo", "tbd", "pending", "n/a", "无", "-"}
+
+
+def validate_machine_evidence(evidence_path, filename, change_id, review_text, errors):
+    if not evidence_path.is_file() or not evidence_path.stat().st_size:
+        errors.append(
+            f"missing or empty {filename}: "
+            f"openspec/changes/{change_id}/design/evidence/{filename}"
+        )
+    else:
+        try:
+            doc = json.loads(evidence_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            errors.append(f"{filename} is invalid JSON: {exc}")
+            doc = None
+        if doc is not None:
+            if not isinstance(doc, dict):
+                errors.append(f"{filename} must be a JSON object")
+            else:
+                if doc.get("change_id") != change_id:
+                    errors.append(
+                        f"{filename} change_id {doc.get('change_id')!r} != {change_id!r}"
+                    )
+                if doc.get("verdict") != "PASS":
+                    errors.append(
+                        f"{filename} verdict is not PASS: {doc.get('verdict')!r}"
+                    )
+    non_quote_text = "\n".join(
+        line for line in review_text.splitlines() if not line.lstrip().startswith(">")
+    )
+    if filename not in non_quote_text:
+        errors.append(f"code-review.md must reference {filename}")
+
+
+def _stack_has_test_report(stack):
+    test_cfg = stack.get("test") if isinstance(stack, dict) else None
+    return isinstance(test_cfg, dict) and bool(str(test_cfg.get("report_format") or "").strip())
+
+
+def _stack_has_smoke(stack):
+    smoke_cfg = stack.get("smoke") if isinstance(stack, dict) else None
+    return isinstance(smoke_cfg, dict) and bool(str(smoke_cfg.get("command") or "").strip())
+
+
 text = path.read_text(encoding="utf-8")
 errors = []
 markers = ("TODO", "TBD", "PENDING", "待确认", "待补充")
@@ -118,10 +167,51 @@ for marker in markers:
     if marker.lower() in text.lower():
         errors.append(f"unresolved marker remains: {marker}")
 
+header_values = {}
 for field in ("Change ID", "Reviewer/tool", "Review date/commit"):
     m = re.search(rf"^-\s*{re.escape(field)}\s*[:：]\s*(.+?)\s*$", text, re.M)
-    if not m or not m.group(1).strip() or m.group(1).strip().upper() in {"TODO", "TBD", "PENDING", "N/A", "待确认", "待补充"}:
+    val = m.group(1).strip() if m else ""
+    if not val or val.upper() in HEADER_PLACEHOLDERS:
         errors.append(f"{field} must be filled with a real value")
+    else:
+        header_values[field] = val
+reviewer_identity = header_values.get("Reviewer/tool", "")
+
+static_evidence_path = base / "evidence/static-analysis.json"
+static_evidence_exists = static_evidence_path.is_file()
+static_evidence_preloaded = None
+if static_evidence_exists and static_evidence_path.stat().st_size:
+    try:
+        parsed_static = json.loads(static_evidence_path.read_text(encoding="utf-8"))
+        if isinstance(parsed_static, dict):
+            static_evidence_preloaded = parsed_static
+    except (OSError, ValueError):
+        static_evidence_preloaded = None
+
+builder_match = re.search(r"^-\s*Builder identity\s*[:：]\s*(.+?)\s*$", text, re.M | re.I)
+builder_raw = builder_match.group(1).strip() if builder_match else ""
+builder_is_real = bool(builder_raw) and builder_raw.upper() not in HEADER_PLACEHOLDERS
+builder_required = strict or static_evidence_exists
+if builder_required and not builder_is_real:
+    errors.append("Builder identity must be filled with a real value")
+elif not builder_required and not builder_match:
+    print(
+        "WARN: Builder identity is omitted; add '- Builder identity: <id>' "
+        "to prove independent review"
+    )
+if builder_is_real and reviewer_identity and reviewer_identity.casefold() == builder_raw.casefold():
+    errors.append(
+        f"Reviewer/tool ({reviewer_identity!r}) must not match Builder identity "
+        f"({builder_raw!r}): builder self-review is forbidden"
+    )
+if static_evidence_preloaded is not None:
+    raw_static_builder = static_evidence_preloaded.get("builder_identity")
+    static_builder = raw_static_builder.strip() if isinstance(raw_static_builder, str) else ""
+    if static_builder and reviewer_identity and reviewer_identity.casefold() == static_builder.casefold():
+        errors.append(
+            f"Reviewer/tool ({reviewer_identity!r}) matches static-analysis.json "
+            f"builder_identity ({static_builder!r}): builder self-review is forbidden"
+        )
 
 conclusion = re.search(r"^-\s*Review conclusion\s*[:：]\s*(.+?)\s*$", text, re.M)
 allowed_conclusions = {"pass", "passed", "approved", "no blocking findings", "no-blocking-findings", "no_blocking_findings"}
@@ -132,6 +222,25 @@ required_sections = ["## Findings by severity", "## Spec compliance, security, d
 for section in required_sections:
     if section not in text:
         errors.append(f"missing section: {section}")
+
+spec_heading_match = re.search(
+    r"(?m)^##\s+Spec compliance, security, data consistency, failure paths\s*$",
+    text,
+)
+if spec_heading_match:
+    spec_start = spec_heading_match.end()
+    next_h2 = re.search(r"(?m)^##\s+", text[spec_start:])
+    spec_raw = text[spec_start:spec_start + next_h2.start()] if next_h2 else text[spec_start:]
+    spec_lines = [
+        line.strip()
+        for line in spec_raw.splitlines()
+        if line.strip() and not line.lstrip().startswith(">")
+    ]
+    if not spec_lines or all(line.casefold() in SPEC_PLACEHOLDERS for line in spec_lines):
+        errors.append(
+            "## Spec compliance, security, data consistency, failure paths "
+            "must contain substantive review content (not empty or placeholder)"
+        )
 
 findings_section = ""
 start = text.find("## Findings by severity")
@@ -161,9 +270,12 @@ for row in rows:
 # UI Changes must carry machine-readable runtime geometry evidence and a human summary.
 if ui_change():
     expected_pages = page_ids()
-    if "## UI fidelity" not in text:
+    # In lite profile, pixel-geometry layout checks and hand-copied ## UI fidelity tables
+    # are opt-in (validated if figma-layout-check.json is present); UI wiring stays hard.
+    require_layout_fidelity = (profile != "lite") or layout_check_path.is_file()
+    if require_layout_fidelity and "## UI fidelity" not in text:
         errors.append("UI Change must include a ## UI fidelity section in code-review.md")
-    else:
+    elif require_layout_fidelity:
         start_ui = text.find("## UI fidelity")
         end_ui = text.find("\n## ", start_ui + len("## UI fidelity"))
         ui_section = text[start_ui:end_ui if end_ui >= 0 else len(text)]
@@ -216,11 +328,11 @@ if ui_change():
                 if pid not in covered:
                     errors.append(f"UI fidelity missing PAGE row: {pid}")
 
-    # Primary machine gate: runtime geometry evidence must exist and pass.
-    if not layout_check_path.is_file():
+    # Primary machine gate: runtime geometry evidence must exist and pass (opt-in in lite).
+    if require_layout_fidelity and not layout_check_path.is_file():
         errors.append("UI Change requires design/evidence/figma-layout-check.json "
                       "(run scripts/check-figma-layout.py)")
-    else:
+    elif layout_check_path.is_file():
         try:
             evidence = json.loads(layout_check_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
@@ -250,8 +362,21 @@ if ui_change():
                 if not page.get("element_count"):
                     errors.append(f"{pid}: figma-layout-check.json asserted zero elements")
 
+    if not (base / "ui-actions.csv").is_file():
+        errors.append(
+            f"UI Change requires design/ui-actions.csv: openspec/changes/{change}/design/ui-actions.csv"
+        )
+    validate_machine_evidence(
+        base / "evidence/ui-wiring-check.json",
+        "ui-wiring-check.json",
+        change,
+        text,
+        errors,
+    )
+
 # Static-analysis evidence is mandatory once the project adopts quality gates.
 gates_path = root / GATES_REL
+gates_doc = None
 if gates_path.is_file():
     evidence_path = base / "evidence/static-analysis.json"
     blocking = None
@@ -275,13 +400,15 @@ if gates_path.is_file():
                             and tool.get("mode") == "blocking"):
                         blocking.add((stack["id"], tool["id"]))
 
-    if "## Static analysis" not in text:
+    if profile != "lite" and "## Static analysis" not in text:
         errors.append(f"{GATES_REL} exists but code-review.md is missing the ## Static analysis section")
         section = ""
-    else:
+    elif "## Static analysis" in text:
         start_static = text.find("## Static analysis")
         end_static = text.find("\n## ", start_static + len("## Static analysis"))
         section = text[start_static:end_static if end_static >= 0 else len(text)]
+    else:
+        section = ""
 
     if not evidence_path.is_file() or not evidence_path.stat().st_size:
         errors.append("docs/architecture/quality-gates.json exists but "
@@ -323,7 +450,7 @@ if gates_path.is_file():
                                 f"blocking gate {stack_id}/{tool_id}: evidence exit_code is "
                                 f"{result.get('exit_code')!r}, expected 0"
                             )
-                    if not any(
+                    if profile != "lite" and not any(
                         static_line_reports(line, stack_id, tool_id)
                         for line in section_lines
                     ):
@@ -331,6 +458,30 @@ if gates_path.is_file():
                             f"## Static analysis must list a line with stack {stack_id!r}, "
                             f"tool {tool_id!r}, and exit 0"
                         )
+
+affected_stacks = []
+if isinstance(gates_doc, dict):
+    affected_stacks, _, _ = gate_common.resolve_affected_stacks(root, change, gates_doc)
+
+test_exec_path = base / "evidence/test-execution-check.json"
+if test_exec_path.is_file() or any(_stack_has_test_report(s) for s in affected_stacks):
+    validate_machine_evidence(
+        test_exec_path,
+        "test-execution-check.json",
+        change,
+        text,
+        errors,
+    )
+
+smoke_path = base / "evidence/smoke-check.json"
+if any(_stack_has_smoke(s) for s in affected_stacks):
+    validate_machine_evidence(
+        smoke_path,
+        "smoke-check.json",
+        change,
+        text,
+        errors,
+    )
 
 OSS_HEADING_RE = re.compile(
     r"(?m)^##\s+(?:开源实现参考|开源参考项目|Open-Source Implementation References|Open-Source Reference Projects)\s*$",
@@ -340,21 +491,22 @@ OSS_NONE_RE = re.compile(r"^(?:-\s*)?(?:N/A|NONE|无|不适用)\b", re.I)
 OSS_URL_RE = re.compile(r"https?://[^\s|\])>]+")
 
 oss_match = OSS_HEADING_RE.search(text)
-if not oss_match:
-    errors.append("missing section: ## Open-Source Implementation References / ## 开源实现参考")
-else:
-    oss_start = oss_match.end()
-    next_h2 = re.search(r"(?m)^##\s+", text[oss_start:])
-    oss_raw = text[oss_start:oss_start + next_h2.start()] if next_h2 else text[oss_start:]
-    oss_body = "\n".join(line for line in oss_raw.splitlines() if not line.lstrip().startswith(">")).strip()
-    if not oss_body:
-        errors.append("## Open-Source Implementation References is empty; record real https?:// repository URLs or NONE + reason")
-    elif OSS_NONE_RE.match(oss_body):
-        reason_tail = OSS_NONE_RE.sub("", oss_body, count=1).strip(" :：-—+＋()（）\n\t")
-        if not reason_tail:
-            errors.append("## Open-Source Implementation References uses NONE/N/A without a reason")
-    elif not OSS_URL_RE.search(oss_body):
-        errors.append("## Open-Source Implementation References must include at least one real https?:// repository URL or write NONE + reason")
+if profile != "lite":
+    if not oss_match:
+        errors.append("missing section: ## Open-Source Implementation References / ## 开源实现参考")
+    else:
+        oss_start = oss_match.end()
+        next_h2 = re.search(r"(?m)^##\s+", text[oss_start:])
+        oss_raw = text[oss_start:oss_start + next_h2.start()] if next_h2 else text[oss_start:]
+        oss_body = "\n".join(line for line in oss_raw.splitlines() if not line.lstrip().startswith(">")).strip()
+        if not oss_body:
+            errors.append("## Open-Source Implementation References is empty; record real https?:// repository URLs or NONE + reason")
+        elif OSS_NONE_RE.match(oss_body):
+            reason_tail = OSS_NONE_RE.sub("", oss_body, count=1).strip(" :：-—+＋()（）\n\t")
+            if not reason_tail:
+                errors.append("## Open-Source Implementation References uses NONE/N/A without a reason")
+        elif not OSS_URL_RE.search(oss_body):
+            errors.append("## Open-Source Implementation References must include at least one real https?:// repository URL or write NONE + reason")
 
 if errors:
     for e in errors:

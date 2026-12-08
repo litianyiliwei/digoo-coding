@@ -35,58 +35,134 @@
   "method_policy": {
     "02-requirements-analysis": {
       "required": [
-        {"skill": "brainstorming", "requires_artifact": true, "level": "advisory"},
-        {"skill": "internet-research", "requires_artifact": true, "level": "advisory"},
-        {"skill": "competitor-research", "requires_artifact": true, "level": "advisory"}
+        {
+          "skill": "brainstorming",
+          "requires_artifact": true,
+          "level": "advisory"
+        },
+        {
+          "skill": "internet-research",
+          "requires_artifact": true,
+          "level": "advisory"
+        },
+        {
+          "skill": "competitor-research",
+          "requires_artifact": true,
+          "level": "advisory"
+        }
       ]
     },
     "03-project-architecture-baseline": {
       "required": [
-        {"skill": "brainstorming", "requires_artifact": true, "level": "advisory"},
-        {"skill": "opensource-reference-research", "requires_artifact": true, "level": "advisory"}
+        {
+          "skill": "brainstorming",
+          "requires_artifact": true,
+          "level": "advisory"
+        },
+        {
+          "skill": "opensource-reference-research",
+          "requires_artifact": true,
+          "level": "advisory"
+        }
       ]
     },
     "04-proposal-planning": {
       "required": [
-        {"skill": "brainstorming", "requires_artifact": true, "level": "advisory"}
+        {
+          "skill": "brainstorming",
+          "requires_artifact": true,
+          "level": "advisory"
+        }
       ]
     },
     "05-feature-requirements": {
       "required": [
-        {"skill": "brainstorming", "requires_artifact": true, "level": "advisory"},
-        {"skill": "baseline-impact-classification", "requires_artifact": true, "level": "hard"}
+        {
+          "skill": "brainstorming",
+          "requires_artifact": true,
+          "level": "advisory"
+        },
+        {
+          "skill": "baseline-impact-classification",
+          "requires_artifact": true,
+          "level": "hard"
+        }
       ]
     },
     "06-figma-design-review": {
       "optional": true,
       "required": [
-        {"skill": "brainstorming", "requires_artifact": true, "level": "advisory"}
+        {
+          "skill": "brainstorming",
+          "requires_artifact": true,
+          "level": "advisory"
+        }
       ]
     },
     "07-detailed-design": {
       "required": [
-        {"skill": "brainstorming", "requires_artifact": true, "level": "advisory"},
-        {"skill": "writing-plans", "requires_artifact": true, "level": "advisory"},
-        {"skill": "opensource-reference-research", "requires_artifact": true, "level": "advisory"},
-        {"skill": "existing-code-impact-analysis", "requires_artifact": true, "level": "advisory"}
+        {
+          "skill": "brainstorming",
+          "requires_artifact": true,
+          "level": "advisory"
+        },
+        {
+          "skill": "writing-plans",
+          "requires_artifact": true,
+          "level": "advisory"
+        },
+        {
+          "skill": "opensource-reference-research",
+          "requires_artifact": true,
+          "level": "advisory"
+        },
+        {
+          "skill": "existing-code-impact-analysis",
+          "requires_artifact": true,
+          "level": "advisory"
+        }
       ]
     },
     "08-implementation-orchestrator": {
       "required": [
-        {"skill": "opensource-reference-research", "requires_artifact": true, "level": "advisory"},
-        {"skill": "test-driven-development", "requires_artifact": false, "level": "advisory"},
-        {"skill": "verification-before-completion", "requires_artifact": false, "level": "advisory"}
+        {
+          "skill": "opensource-reference-research",
+          "requires_artifact": true,
+          "level": "advisory"
+        },
+        {
+          "skill": "test-driven-development",
+          "requires_artifact": false,
+          "level": "advisory"
+        },
+        {
+          "skill": "verification-before-completion",
+          "requires_artifact": false,
+          "level": "advisory"
+        }
       ]
     },
     "09-independent-verification": {
       "required": [
-        {"skill": "verification-before-completion", "requires_artifact": false, "level": "hard"}
+        {
+          "skill": "verification-before-completion",
+          "requires_artifact": false,
+          "level": "hard"
+        }
       ]
     },
     "10-acceptance-audit": {
       "required": [
-        {"skill": "verification-before-completion", "requires_artifact": false, "level": "hard"},
-        {"skill": "baseline-impact-classification", "requires_artifact": true, "level": "hard"}
+        {
+          "skill": "verification-before-completion",
+          "requires_artifact": false,
+          "level": "hard"
+        },
+        {
+          "skill": "baseline-impact-classification",
+          "requires_artifact": true,
+          "level": "hard"
+        }
       ]
     }
   },
@@ -146,7 +222,21 @@
           "existing system code repository location/third-party interface list (provided by the user)",
           "matched FLOW/NODE/DO/RD/BR rows (read by ID on demand)"
         ],
-        "on_demand": ["docs/product/requirements-analysis.md", "docs/product/workflows.md", "docs/product/data-objects.csv", "docs/product/rd-matrix.csv", "docs/product/business-rules.md", "docs/product/glossary.md", "docs/product/acceptance-policy.md", "docs/product/role-permission-matrix.csv", "docs/product/change-sizing.md", "docs/product/decisions.md", "docs/product/assumptions.md", "docs/product/id-conventions.md", "docs/adr/*"],
+        "on_demand": [
+          "docs/product/requirements-analysis.md",
+          "docs/product/workflows.md",
+          "docs/product/data-objects.csv",
+          "docs/product/rd-matrix.csv",
+          "docs/product/business-rules.md",
+          "docs/product/glossary.md",
+          "docs/product/acceptance-policy.md",
+          "docs/product/role-permission-matrix.csv",
+          "docs/product/change-sizing.md",
+          "docs/product/decisions.md",
+          "docs/product/assumptions.md",
+          "docs/product/id-conventions.md",
+          "docs/adr/*"
+        ],
         "max_files": 8
       },
       "04": {
@@ -159,7 +249,15 @@
           "docs/product/open-questions.md (relevant items only)",
           "matched FLOW/NODE/DO/BR rows"
         ],
-        "on_demand": ["docs/product/reference-research.md", "docs/product/requirements-analysis.md", "docs/product/workflows.md", "docs/product/data-objects.csv", "docs/product/rd-matrix.csv", "docs/product/business-rules.md", "docs/adr/*"],
+        "on_demand": [
+          "docs/product/reference-research.md",
+          "docs/product/requirements-analysis.md",
+          "docs/product/workflows.md",
+          "docs/product/data-objects.csv",
+          "docs/product/rd-matrix.csv",
+          "docs/product/business-rules.md",
+          "docs/adr/*"
+        ],
         "max_files": 8
       },
       "05": {
@@ -173,7 +271,18 @@
           "docs/product/open-questions.md (relevant items only)",
           "docs/architecture/quality-gates.json (when present)"
         ],
-        "on_demand": ["docs/product/reference-research.md", "docs/product/requirements-analysis.md", "docs/product/workflows.md", "docs/product/data-objects.csv", "docs/product/rd-matrix.csv", "docs/product/business-rules.md", "docs/product/glossary.md", "docs/product/acceptance-policy.md", "docs/product/role-permission-matrix.csv", "docs/adr/*"],
+        "on_demand": [
+          "docs/product/reference-research.md",
+          "docs/product/requirements-analysis.md",
+          "docs/product/workflows.md",
+          "docs/product/data-objects.csv",
+          "docs/product/rd-matrix.csv",
+          "docs/product/business-rules.md",
+          "docs/product/glossary.md",
+          "docs/product/acceptance-policy.md",
+          "docs/product/role-permission-matrix.csv",
+          "docs/adr/*"
+        ],
         "max_files": 8
       },
       "06": {
@@ -187,7 +296,19 @@
           "docs/product/open-questions.md (page-related only)",
           "user-provided HTML files or HTML authoring/rendering capability (Figma MCP only when Figma-to-HTML or legacy Figma is explicitly chosen)"
         ],
-        "on_demand": ["docs/product/reference-research.md", "docs/product/workflows.md", "docs/product/data-objects.csv", "docs/product/rd-matrix.csv", "docs/product/business-rules.md", "docs/product/role-permission-matrix.csv", "docs/architecture/system-context.md", "docs/architecture/domain-boundaries.md", "docs/architecture/api-conventions.md", "docs/architecture/test-strategy.md", "docs/adr/*"],
+        "on_demand": [
+          "docs/product/reference-research.md",
+          "docs/product/workflows.md",
+          "docs/product/data-objects.csv",
+          "docs/product/rd-matrix.csv",
+          "docs/product/business-rules.md",
+          "docs/product/role-permission-matrix.csv",
+          "docs/architecture/system-context.md",
+          "docs/architecture/domain-boundaries.md",
+          "docs/architecture/api-conventions.md",
+          "docs/architecture/test-strategy.md",
+          "docs/adr/*"
+        ],
         "max_files": 8
       },
       "07": {
@@ -201,7 +322,23 @@
           "docs/product/BASELINE-BRIEF.md, id-conventions.md",
           "matched FLOW/NODE/DO/RD/BR/ROLE/CAP/PAGE rows (read by ID on demand)"
         ],
-        "on_demand": ["openspec/changes/<change-id>/design/ui-html/", "docs/product/workflows.md", "docs/product/data-objects.csv", "docs/product/rd-matrix.csv", "docs/product/business-rules.md", "docs/product/acceptance-policy.md", "docs/product/role-permission-matrix.csv", "docs/product/open-questions.md", "docs/architecture/system-context.md", "docs/architecture/domain-boundaries.md", "docs/architecture/containers-and-deployment.md", "docs/architecture/data-flows.md", "docs/architecture/logical-erd.md", "docs/adr/*", "docs/product/reference-research.md"],
+        "on_demand": [
+          "openspec/changes/<change-id>/design/ui-html/",
+          "docs/product/workflows.md",
+          "docs/product/data-objects.csv",
+          "docs/product/rd-matrix.csv",
+          "docs/product/business-rules.md",
+          "docs/product/acceptance-policy.md",
+          "docs/product/role-permission-matrix.csv",
+          "docs/product/open-questions.md",
+          "docs/architecture/system-context.md",
+          "docs/architecture/domain-boundaries.md",
+          "docs/architecture/containers-and-deployment.md",
+          "docs/architecture/data-flows.md",
+          "docs/architecture/logical-erd.md",
+          "docs/adr/*",
+          "docs/product/reference-research.md"
+        ],
         "max_files": 8
       },
       "08": {
@@ -213,7 +350,21 @@
           "current Change's design/baseline-impact.md, baseline-binding.json, baseline-status.md",
           "docs/product/capabilities.csv, docs/product/modules.csv, docs/architecture/code-layout.json (and quality-gates.json when present)"
         ],
-        "on_demand": ["openspec/changes/<change-id>/design/ui-html/", "docs/product/BASELINE-BRIEF.md", "docs/product/open-questions.md", "docs/product/acceptance-policy.md", "docs/architecture/system-context.md", "docs/architecture/domain-boundaries.md", "docs/architecture/logical-erd.md", "docs/architecture/data-flows.md", "docs/architecture/technology-decisions.md", "docs/architecture/api-conventions.md", "docs/architecture/frontend-conventions.md", "docs/architecture/test-strategy.md", "docs/adr/*"],
+        "on_demand": [
+          "openspec/changes/<change-id>/design/ui-html/",
+          "docs/product/BASELINE-BRIEF.md",
+          "docs/product/open-questions.md",
+          "docs/product/acceptance-policy.md",
+          "docs/architecture/system-context.md",
+          "docs/architecture/domain-boundaries.md",
+          "docs/architecture/logical-erd.md",
+          "docs/architecture/data-flows.md",
+          "docs/architecture/technology-decisions.md",
+          "docs/architecture/api-conventions.md",
+          "docs/architecture/frontend-conventions.md",
+          "docs/architecture/test-strategy.md",
+          "docs/adr/*"
+        ],
         "max_files": 8
       },
       "09": {
@@ -225,7 +376,21 @@
           "current Change's design/baseline-binding.json, baseline-status.md",
           "docs/product/acceptance-policy.md"
         ],
-        "on_demand": ["openspec/changes/<change-id>/proposal.md", "openspec/changes/<change-id>/tasks.md", "openspec/changes/<change-id>/design/evidence/code-review.md", "openspec/changes/<change-id>/design/evidence/static-analysis-logs/", "openspec/changes/<change-id>/design/ui-html/", "openspec/changes/<change-id>/design/figma-code/", "docs/product/BASELINE-BRIEF.md", "docs/product/capabilities.csv", "docs/product/modules.csv", "docs/architecture/code-layout.json", "docs/architecture/*", "docs/adr/*", "docs/product/open-questions.md"],
+        "on_demand": [
+          "openspec/changes/<change-id>/proposal.md",
+          "openspec/changes/<change-id>/tasks.md",
+          "openspec/changes/<change-id>/design/evidence/code-review.md",
+          "openspec/changes/<change-id>/design/evidence/static-analysis-logs/",
+          "openspec/changes/<change-id>/design/ui-html/",
+          "openspec/changes/<change-id>/design/figma-code/",
+          "docs/product/BASELINE-BRIEF.md",
+          "docs/product/capabilities.csv",
+          "docs/product/modules.csv",
+          "docs/architecture/code-layout.json",
+          "docs/architecture/*",
+          "docs/adr/*",
+          "docs/product/open-questions.md"
+        ],
         "max_files": 8
       },
       "10": {
@@ -237,7 +402,21 @@
           "mutable write-back registries: docs/product/capabilities.csv, modules.csv, lessons.md, decisions.md, assumptions.md",
           "running acceptance environment entry point (URL/route)"
         ],
-        "on_demand": ["openspec/changes/<change-id>/design.md", "openspec/changes/<change-id>/traceability.csv", "openspec/changes/<change-id>/design/evidence/code-review.md", "openspec/changes/<change-id>/design/figma-audit.md", "openspec/changes/<change-id>/design/figma-layout.csv", "openspec/changes/<change-id>/design/figma-code/", "openspec/changes/<change-id>/design/test-cases.csv", "openspec/changes/<change-id>/design/interface-catalog.csv", "docs/adr/*", "docs/product/requirements-analysis.md", "docs/product/workflows.md", "docs/product/data-objects.csv", "docs/product/business-rules.md"],
+        "on_demand": [
+          "openspec/changes/<change-id>/design.md",
+          "openspec/changes/<change-id>/traceability.csv",
+          "openspec/changes/<change-id>/design/evidence/code-review.md",
+          "openspec/changes/<change-id>/design/figma-audit.md",
+          "openspec/changes/<change-id>/design/figma-layout.csv",
+          "openspec/changes/<change-id>/design/figma-code/",
+          "openspec/changes/<change-id>/design/test-cases.csv",
+          "openspec/changes/<change-id>/design/interface-catalog.csv",
+          "docs/adr/*",
+          "docs/product/requirements-analysis.md",
+          "docs/product/workflows.md",
+          "docs/product/data-objects.csv",
+          "docs/product/business-rules.md"
+        ],
         "max_files": 8
       }
     }
@@ -251,14 +430,30 @@
       "Tables retain only decision items/contract items/evidence items; fixed template fields are not expanded repeatedly."
     ],
     "summary_budgets": {
-      "docs/product/BASELINE-BRIEF.md": {"max_lines": 60},
-      "docs/product/requirements-analysis.md": {"max_lines": 150},
-      "docs/product/reference-research.md": {"max_lines": 120},
-      "docs/project/baseline-audit-report.md": {"max_lines": 150},
-      "openspec/changes/<change-id>/design.md": {"max_lines": 400},
-      "openspec/changes/<change-id>/design/evidence/code-review.md": {"max_lines": 150},
-      "openspec/changes/<change-id>/design/evidence/independent-verification-report.md": {"max_lines": 150},
-      "openspec/changes/<change-id>/design/evidence/acceptance.md": {"max_lines": 120}
+      "docs/product/BASELINE-BRIEF.md": {
+        "max_lines": 60
+      },
+      "docs/product/requirements-analysis.md": {
+        "max_lines": 150
+      },
+      "docs/product/reference-research.md": {
+        "max_lines": 120
+      },
+      "docs/project/baseline-audit-report.md": {
+        "max_lines": 150
+      },
+      "openspec/changes/<change-id>/design.md": {
+        "max_lines": 400
+      },
+      "openspec/changes/<change-id>/design/evidence/code-review.md": {
+        "max_lines": 150
+      },
+      "openspec/changes/<change-id>/design/evidence/independent-verification-report.md": {
+        "max_lines": 150
+      },
+      "openspec/changes/<change-id>/design/evidence/acceptance.md": {
+        "max_lines": 120
+      }
     },
     "summary_budgets_note": "Advisory line/char budgets: scripts/check-output-context.py reports over-budget files as warnings by default; --strict opts into enforcement.",
     "stage_focus": {
@@ -294,7 +489,16 @@
         "all files in the Input Contract of the selected stage"
       ],
       "approval": "must not bypass pending_approvals, blocked_items, missing inputs, or failed gates",
-      "gate": "verify actual files/approvals/CLI; select exactly one stage"
+      "gate": "verify actual files/approvals/CLI; select exactly one stage",
+      "start_guidance": {
+        "must_do": [
+          "Run scripts/next-step.py first to inspect the active project/Change lane and required entry commands.",
+          "Follow each stage start_guidance and run scripts/agent-context.py --stage <NN> before authoring any artifact."
+        ],
+        "avoid": [
+          "Never edit workflow-state.json directly or advance a stage without explicit user approval (except approved risk-based fast-track)."
+        ]
+      }
     },
     {
       "step": "01",
@@ -317,7 +521,16 @@
         "workflow-state.json"
       ],
       "approval": "approval required before overwriting/modifying existing AGENTS.md or configuration",
-      "gate": "repository inventory, Skill/CLI availability check, Superpowers hard check (check-toolchain.py --strict), basic file check"
+      "gate": "repository inventory, Skill/CLI availability check, Superpowers hard check (check-toolchain.py --strict), basic file check",
+      "start_guidance": {
+        "must_do": [
+          "Inspect actual repository layout, existing codebases, and local toolchains (scripts/check-toolchain.py) before initializing baseline files.",
+          "Confirm whether this is a greenfield repo or secondary development on an existing codebase."
+        ],
+        "avoid": [
+          "Do not leave template TODO/PENDING placeholders in initialized project files or install unapproved dependencies."
+        ]
+      }
     },
     {
       "step": "02",
@@ -357,7 +570,16 @@
         "resident baseline brief, role-permission matrix, Change sizing rules, decision/assumption registers, ID conventions and baseline index"
       ],
       "approval": "business/product owner confirms process completeness, node data objects and roles, and RD matrix coverage",
-      "gate": "scripts/check-requirements.py --strict (FLOW/NODE/DO/RD/BR structure, reference closure, node coverage, and the Target Platforms inventory); scripts/gen-baseline-index.py --check (resident baseline index not stale); python scripts/check-reference-research.py --strict (reference products and internet research: ≥3 research questions, ≥3 sources, ≥2 comparisons, at least one same-category product when reference products exist, ≥2 similar-product deviation rows, impact mapping, and explicit user confirmation for any major deviation; missing confirmation fails and must be presented to the user)"
+      "gate": "scripts/check-requirements.py --strict (FLOW/NODE/DO/RD/BR structure, reference closure, node coverage, and the Target Platforms inventory); scripts/gen-baseline-index.py --check (resident baseline index not stale); python scripts/check-reference-research.py --strict (reference products and internet research: ≥3 research questions, ≥3 sources, ≥2 comparisons, at least one same-category product when reference products exist, ≥2 similar-product deviation rows, impact mapping, and explicit user confirmation for any major deviation; missing confirmation fails and must be presented to the user)",
+      "start_guidance": {
+        "must_do": [
+          "Freeze canonical FLOW/NODE/DO/RD/BR/ROLE/PAGE IDs and declare every target client platform (web/app/h5/mini-program/etc.) upfront.",
+          "Track every unresolved business or scope question in docs/product/open-questions.md using QUESTION-COVERAGE-CHECKLIST.md (02-*)."
+        ],
+        "avoid": [
+          "Do not silently assume undecided business rules, roles, or platforms on behalf of the product owner."
+        ]
+      }
     },
     {
       "step": "03",
@@ -400,7 +622,17 @@
         "frozen project architecture baseline, data flows, logical ERD, shared contracts/test strategy, ACTIVE constraint catalog, audit report, and approval records"
       ],
       "approval": "product/architecture/technical leads jointly confirm system boundaries, data flows, and shared contracts, and approve the baseline freeze",
-      "gate": "scripts/check-required-files.sh --strict; cross-document consistency audit (system boundaries/data flows/ERD/shared contracts/glossary); python scripts/check-quality-gates.py --root . --strict (when quality-gates.json exists: structure/selection, not materialized at 03; when the file is absent it reports QUALITY_GATES_NOT_ADOPTED and passes); python scripts/check-method-evidence.py --step 03-project-architecture-baseline --evidence <evidence> (required method skills, a real evidence path, and a landing section); python scripts/check-architecture-baseline.py --strict (existing system extension constraints/third-party interface dependency list/LEGACY-*/EXT-*); docs/architecture/technology-decisions.md must contain existing system extension constraints and third-party interface dependency list; scripts/baseline-governance.py audit --require-frozen (end-of-stage freeze audit, which is also the approval of the gates file when adopted); docs/architecture/code-layout.json structure, strategy enum and path legality are validated when first consumed at 04/05 by scripts/check-capabilities.py, scripts/check-modules.py and scripts/check-roadmap.py (gate_common.strategy fails closed on a malformed layout)"
+      "gate": "scripts/check-required-files.sh --strict; cross-document consistency audit (system boundaries/data flows/ERD/shared contracts/glossary); python scripts/check-quality-gates.py --root . --strict (when quality-gates.json exists: structure/selection, not materialized at 03; when the file is absent it reports QUALITY_GATES_NOT_ADOPTED and passes); python scripts/check-method-evidence.py --step 03-project-architecture-baseline --evidence <evidence> (required method skills, a real evidence path, and a landing section); python scripts/check-architecture-baseline.py --strict (existing system extension constraints/third-party interface dependency list/LEGACY-*/EXT-*); docs/architecture/technology-decisions.md must contain existing system extension constraints and third-party interface dependency list; scripts/baseline-governance.py audit --require-frozen (end-of-stage freeze audit, which is also the approval of the gates file when adopted); docs/architecture/code-layout.json structure, strategy enum and path legality are validated when first consumed at 04/05 by scripts/check-capabilities.py, scripts/check-modules.py and scripts/check-roadmap.py (gate_common.strategy fails closed on a malformed layout)",
+      "start_guidance": {
+        "must_do": [
+          "Configure docs/architecture/quality-gates.json for EVERY active stack (backend, web, app, etc.) with static tools PLUS test (command, report_format, report_glob), ui_wiring (project-root-relative source_roots & api_module_globs), and smoke (dev proxy/integration smoke) upfront.",
+          "Align docs/architecture/code-layout.json roots 1:1 with quality-gates.json stacks[].root so Stage 08/09 never hit uncovered roots.",
+          "Confirm tech stack, legacy constraints, and third-party interfaces via interview (03-*) before freezing the baseline."
+        ],
+        "avoid": [
+          "Do not configure quality-gates.json with only lint/tsc or omit the App/mobile stack; do not install dependencies during Stage 03."
+        ]
+      }
     },
     {
       "step": "04",
@@ -440,6 +672,15 @@
           "baseline applicability domains and candidate amendments for each Change in docs/product/proposal-roadmap.md"
         ],
         "mode": "identify preliminary baseline impact while breaking down candidate Changes; do not modify the frozen baseline"
+      },
+      "start_guidance": {
+        "must_do": [
+          "Slice work into vertical, independently verifiable Changes in proposal-roadmap.md with explicit dependencies and target platforms.",
+          "Keep capabilities.csv and modules.csv aligned with code-layout.json boundaries."
+        ],
+        "avoid": [
+          "Do not bundle unrelated domains into one oversized Change or hide cross-Change dependencies."
+        ]
       }
     },
     {
@@ -488,6 +729,15 @@
           "openspec/changes/<change-id>/design/baseline-impact.md"
         ],
         "gate": "if feature design depends on unapproved architecture/data/shared contract/quality baseline changes, block entry into detailed design/implementation"
+      },
+      "start_guidance": {
+        "must_do": [
+          "Write atomic, machine-verifiable AC-xxx acceptance criteria in design/user-stories.md covering happy paths, permissions, edge cases, and every declared platform.",
+          "Classify baseline impact explicitly in design/baseline-impact.md before moving to UI or detailed design."
+        ],
+        "avoid": [
+          "Do not write vague untestable ACs (e.g. works as expected) or silently expand scope beyond the approved proposal."
+        ]
       }
     },
     {
@@ -525,7 +775,16 @@
         "skip_command": "workflow.py skip-stage --step 06-figma-design-review --evidence workflow/evidence/06-figma-design-review-skip.json",
         "required_check": "check-figma-audit.py --change <change-id> --strict --no-ui --reason \"<reason>\" (exit 0 and log present)"
       },
-      "gate": "scripts/check-figma-audit.py --change <change-id> --strict --require-framework (design source and HTML provenance (user-provided HTML / AI-authored / Figma-to-HTML) + declared platform coverage + requirements coverage matrix (every AC/US per declared platform with FULL or N/A + reason, every PAGE back-mapped, block IDs present in figma-layout.csv, coverage review APPROVED) + 6-dimension Requirements-UI Consistency Check in 06-figma-ui-review.md (documented differences emit advisory warning and allow APPROVED) + target framework/transcription + actual token values + per-PAGE specs + per-PAGE code in figma-code/ + platform/viewport/geometry/text/selector completeness of the figma-layout.csv assertion table + state decisions + UI review APPROVED); workflow.py automatically rechecks baseline-binding.json (requirement phase)"
+      "gate": "scripts/check-figma-audit.py --change <change-id> --strict --require-framework (design source and HTML provenance (user-provided HTML / AI-authored / Figma-to-HTML) + declared platform coverage + requirements coverage matrix (every AC/US per declared platform with FULL or N/A + reason, every PAGE back-mapped, block IDs present in figma-layout.csv, coverage review APPROVED) + 6-dimension Requirements-UI Consistency Check in 06-figma-ui-review.md (documented differences emit advisory warning and allow APPROVED) + target framework/transcription + actual token values + per-PAGE specs + per-PAGE code in figma-code/ + platform/viewport/geometry/text/selector completeness of the figma-layout.csv assertion table + state decisions + UI review APPROVED); workflow.py automatically rechecks baseline-binding.json (requirement phase)",
+      "start_guidance": {
+        "must_do": [
+          "Produce per-platform UI design artifacts (HTML designs or Figma extracts) with frozen PAGE-xxx IDs, viewport-specific figma-layout.csv rows, and design/tokens.css.",
+          "Ensure every interactive control in figma-code/ has a stable selector and data-node-id ready for Stage 07 ui-actions.csv."
+        ],
+        "avoid": [
+          "Do not skip mobile/App viewports, invent unapproved pages, or leave PENDING geometry/tokens for Stage 08."
+        ]
+      }
     },
     {
       "step": "07",
@@ -577,6 +836,16 @@
           "update the review conclusion/affected domains/NO_IMPACT or REBASE_REQUIRED in baseline-impact.md"
         ],
         "gate": "conflicts must trigger a baseline amendment proposal; affected designs must not be frozen before approval"
+      },
+      "start_guidance": {
+        "must_do": [
+          "Inventory every functional UI control in design/ui-actions.csv using only valid action_type values (api/navigate/local-ui/local-only) with concrete operation_id/route/handler/test_id.",
+          "Design design/test-cases.csv covering every AC/PAGE/BLOCK/API/IO/Interface across all affected stacks, specifying TEST-xxx IDs to embed in automated test names (JUnit/Vitest/Playwright) and concrete manual_reason only for genuinely manual cases.",
+          "Plan design/layout-mock-routes.json fixtures for API-driven pages so Stage 08 verifies layout via network-layer mocks instead of hardcoded static HTML data."
+        ],
+        "avoid": [
+          "Do not leave placeholder handlers, unmapped controls, or backend-only test plans for full-stack UI Changes."
+        ]
       }
     },
     {
@@ -602,10 +871,14 @@
       "outputs": [
         "actual source code/migrations/configuration",
         "automated test code and run results",
-        "openspec/changes/<change-id>/design/evidence/code-review.md (when UI is involved, includes a ## UI fidelity per-PAGE numeric table: design source reference (HTML data-node-id or Figma node)/asserted element count/max deviation/layout evidence/deviations/conclusion/approver; numbers are taken directly from figma-layout-check.json; only deviation/UI-DERIVED PAGEs require manual explanation and approval; when quality gates are adopted, includes a ## Static analysis table copied verbatim from static-analysis.json: per stack/tool command, config path @ SHA-256, result, literal exit 0, and applied waivers with approver)",
+        "openspec/changes/<change-id>/design/evidence/code-review.md (written by an independent Reviewer with Reviewer/tool != Builder identity; when UI is involved, includes a ## UI fidelity per-PAGE numeric table from figma-layout-check.json and references ui-wiring-check.json; references test-execution-check.json and smoke-check.json when applicable; when quality gates are adopted, includes a ## Static analysis table copied verbatim from static-analysis.json)",
+        "openspec/changes/<change-id>/design/evidence/ui-wiring-check.json (when UI is involved; produced by scripts/check-ui-wiring.py: real state/API/action wiring check, no hardcoded static business arrays or stub handlers)",
+        "openspec/changes/<change-id>/design/evidence/test-execution-check.json (produced by scripts/check-test-execution.py: affected-stack test execution closure against design/test-cases.csv TEST-xxx IDs)",
+        "openspec/changes/<change-id>/design/evidence/smoke-check.json (when a smoke command is configured in quality-gates.json; produced by scripts/verify-before-completion.py)",
+        "openspec/changes/<change-id>/design/layout-mock-routes.json (when UI is involved and deterministic API fixtures are injected via check-figma-layout.py --mock-routes)",
         "openspec/changes/<change-id>/design/evidence/static-analysis.json (when quality gates are adopted; produced by scripts/run-quality-gates.py: per blocking stack/tool command, cwd, exit code, config SHA-256, gates SHA-256, source revision, applied waivers, verdict)",
         "openspec/changes/<change-id>/design/evidence/static-analysis-logs/ (when quality gates are adopted; one captured log per blocking stack/tool; the log filename derives from the sanitized stack root plus the tool id)",
-        "openspec/changes/<change-id>/design/evidence/figma-layout-check.json (per-element expected/actual/delta evidence from scripts/check-figma-layout.py)",
+        "openspec/changes/<change-id>/design/evidence/figma-layout-check.json (per-element expected/actual/delta evidence from scripts/check-figma-layout.py, supporting --mock-routes)",
         "openspec/changes/<change-id>/tasks.md (checkbox status updated by implementation; MUTABLE by 08)",
         "openspec/changes/<change-id>/design/evidence/implementation-base.json (script-generated entry snapshot: git HEAD, per-file SHA-256 and fingerprint; written by scripts/implementation-snapshot.py; implementation-snapshot always writes the entry base, including when code-layout strategy is none)",
         "openspec/changes/<change-id>/design/context-manifest.json (script-generated retrieval closure from scripts/code-context.py: read_set/not_needed/missing; not a gate; strategy none writes nothing)",
@@ -615,11 +888,11 @@
         "conditionally applicable: baseline change request/ADR draft (when conflicts are found; do not update the frozen baseline without approval)"
       ],
       "next_inputs": [
-        "code diff, the entry snapshot and footprint evidence (design/evidence/implementation-base.json and design/evidence/implementation-diff.json), module cards, test report, review conclusion, unresolved issues, figma-layout-check.json, and token check results",
+        "code diff, the entry snapshot and footprint evidence (design/evidence/implementation-base.json and design/evidence/implementation-diff.json), module cards, test report, test-execution-check.json, review conclusion, unresolved issues, figma-layout-check.json, ui-wiring-check.json, layout-mock-routes.json (when present), smoke-check.json (when configured), and token check results",
         "when quality gates are adopted: openspec/changes/<change-id>/design/evidence/static-analysis.json, openspec/changes/<change-id>/design/evidence/static-analysis-logs/, and the ## Static analysis section in design/evidence/code-review.md"
       ],
-      "approval": "code review blockers closed; merging is approved separately according to project permissions",
-      "gate": "TDD; scripts/test-all.sh; scripts/verify-before-completion.sh; python scripts/implementation-snapshot.py <change-id> (08 entry snapshot; --force --reason on rework) and python scripts/code-context.py <change-id> (retrieval manifest, read its read_set before starting); python scripts/check-change-footprint.py <change-id> (writes implementation-diff.json; the 08→09 hard gate runs --verify automatically at transition); when docs/architecture/quality-gates.json exists: python scripts/check-quality-gates.py --root . --strict --require-materialized; python scripts/run-quality-gates.py <change-id> --output openspec/changes/<change-id>/design/evidence/static-analysis.json --identity <builder>; python scripts/check-static-analysis.py --change <change-id> --strict (the authoritative 08 static-analysis transition command); scripts/check-figma-layout.py --change <change-id> --base-url <url> --viewport 1440x900; scripts/check-design-tokens.py --change <change-id> --tokens <token.css>; scripts/check-code-review.py --change <change-id> --strict (UI Change ## UI fidelity numbers are taken directly from figma-layout-check.json; only deviation/UI-DERIVED PAGEs require manual explanation; ## Static analysis rows are copied from static-analysis.json when gates are adopted); baseline-governance.py check-change --phase implementation",
+      "approval": "independent code review (Reviewer/tool != Builder identity) blockers closed; merging is approved separately according to project permissions",
+      "gate": "TDD; scripts/test-all.sh; python scripts/verify-before-completion.py <change-id> (auto-detects affected stacks, runs each stack's tests + scripts/check-test-execution.py + scripts/check-ui-wiring.py for UI Changes + smoke check when configured + static gates); python scripts/implementation-snapshot.py <change-id> (08 entry snapshot; --force --reason on rework) and python scripts/code-context.py <change-id> (retrieval manifest, read its read_set before starting); python scripts/check-change-footprint.py <change-id> (writes implementation-diff.json; the 08→09 hard gate runs --verify automatically at transition); when docs/architecture/quality-gates.json exists: python scripts/check-quality-gates.py --root . --strict --require-materialized; python scripts/run-quality-gates.py <change-id> --output openspec/changes/<change-id>/design/evidence/static-analysis.json --identity <builder>; python scripts/check-static-analysis.py --change <change-id> --strict (the authoritative 08 static-analysis transition command); scripts/check-figma-layout.py --change <change-id> --base-url <url> [--mock-routes openspec/changes/<change-id>/design/layout-mock-routes.json]; scripts/check-ui-wiring.py --change <change-id>; scripts/check-test-execution.py --change <change-id>; scripts/check-design-tokens.py --change <change-id> --tokens <token.css>; scripts/check-code-review.py --change <change-id> --strict (independent Reviewer != Builder identity; UI Change ## UI fidelity numbers from figma-layout-check.json and ui-wiring-check.json PASS; test-execution-check.json PASS; ## Static analysis from static-analysis.json when gates are adopted); baseline-governance.py check-change --phase implementation",
       "baseline_interaction": {
         "read": [
           "approved design/baseline-impact.md",
@@ -629,6 +902,16 @@
           "records of baseline conflicts found during implementation, and baseline change requests/ADRs when applicable"
         ],
         "gate": "do not modify the frozen baseline directly; pause affected tasks while unapproved; after approval, refresh the Change snapshot and re-verify"
+      },
+      "start_guidance": {
+        "must_do": [
+          "Treat design/figma-code/ as a visual/style reference ONLY (not an untouchable static skeleton): wire real reactive state, form bindings (v-model/controlled inputs), real API calls consuming return values, and feed layout fixtures via design/layout-mock-routes.json (--mock-routes) when layout checks are enabled.",
+          "Implement and run automated tests carrying explicit TEST-xxx IDs across EVERY affected stack (Java/Web/App); verify dev proxy/smoke when configured; run scripts/verify-before-completion.py before review.",
+          "Dispatch an independent Reviewer (subagent or human; Reviewer/tool != Builder identity) to author design/evidence/code-review.md referencing ui-wiring-check.json, test-execution-check.json, and smoke-check.json."
+        ],
+        "avoid": [
+          "Never hardcode static HTML business data to pass check-figma-layout.py, discard query API return values (bare await listX()), leave empty/toast-only stub handlers, cherry-pick a single --test-dir, or self-review code-review.md."
+        ]
       }
     },
     {
@@ -655,6 +938,10 @@
         "openspec/changes/<change-id>/design/evidence/static-analysis-logs/ (when quality gates are adopted; independent static rerun log verification)",
         "docs/architecture/baseline-status.md (current version)",
         "openspec/changes/<change-id>/design/evidence/figma-layout-check.json (measured in 08; 09 must independently rerun check-figma-layout.py)",
+        "openspec/changes/<change-id>/design/layout-mock-routes.json (when present; deterministic API fixtures used by check-figma-layout.py --mock-routes)",
+        "openspec/changes/<change-id>/design/evidence/ui-wiring-check.json (when UI is involved; 08 builder evidence; 09 independently re-runs check-ui-wiring.py --independent)",
+        "openspec/changes/<change-id>/design/evidence/test-execution-check.json (08 builder test execution closure; 09 independently re-runs check-test-execution.py --independent)",
+        "openspec/changes/<change-id>/design/evidence/smoke-check.json (when smoke command is configured in quality-gates.json)",
         "openspec/changes/<change-id>/design/evidence/implementation-base.json (entry snapshot used to recompute the diff independently)",
         "openspec/changes/<change-id>/design/evidence/implementation-diff.json (commit/diff SHA-256 and changed paths at the verified revision)",
         "docs/adr/README.md and docs/adr/* (read approved architecture decisions on demand)"
@@ -662,18 +949,30 @@
       "outputs": [
         "openspec/changes/<change-id>/design/evidence/independent-verification-report.md",
         "openspec/changes/<change-id>/design/evidence/independent-verification.json",
+        "openspec/changes/<change-id>/design/evidence/independent-test-execution-check.json (independent rerun evidence with distinct verifier and builder identities; produced by scripts/check-test-execution.py --independent)",
+        "openspec/changes/<change-id>/design/evidence/independent-ui-wiring-check.json (when UI is involved; independent rerun evidence with distinct verifier and builder identities; produced by scripts/check-ui-wiring.py --independent)",
         "openspec/changes/<change-id>/design/evidence/static-analysis-independent.json (when quality gates are adopted; independent rerun evidence with distinct verifier and builder identities; produced by scripts/run-quality-gates.py --independent)"
       ],
       "next_inputs": [
-        "independent verification report and JSON evidence (including static_checks when quality gates are adopted)",
+        "independent verification report and JSON evidence (including static_checks when quality gates are adopted, independent-test-execution-check.json, and independent-ui-wiring-check.json for UI Changes)",
         "static-analysis-independent.json when quality gates are adopted",
-        "per-AC verification results",
-        "test commands and exit codes",
+        "per-AC verification results bound to real passed test_ids (or manual rows)",
+        "affected-stack test commands and exit codes (recorded in test_runs with stack_id)",
         "layout_checks (per-PAGE asserted element count/max deviation/tolerance/missing elements/result/evidence)",
         "findings and items not executed"
       ],
       "approval": "independent verification PASS; the Verifier must not be the same execution context as the Builder for this change; failures/blockers return to the implementation stage",
-      "gate": "scripts/check-independent-verification.py; all applicable AC PASS, test exit codes 0, revision stable, read-only, no BLOCKER/CRITICAL; when docs/architecture/quality-gates.json exists: python scripts/run-quality-gates.py <change-id> --independent --identity <verifier> --builder-identity <08 builder> --output openspec/changes/<change-id>/design/evidence/static-analysis-independent.json; python scripts/check-static-analysis.py --change <change-id> --expect-independent (all static_checks PASS, no gates drift, no expired/invalid waivers); scripts/check-change-footprint.py <change-id> --verify (08→09 hard gate: recompute the workspace diff against implementation-base.json, compare the sorted changed-path set and diff_sha256 with implementation-diff.json, and re-run the slice classification; workflow.py transition runs this automatically); when UI is involved, all layout_checks PASS and test_runs include an independent rerun of check-figma-layout.py exit 0 and check-design-tokens.py exit 0; manual visual spot checks only on deviation/UI-DERIVED/unasserted PAGEs; baseline-governance.py check-change --phase implementation"
+      "gate": "scripts/check-independent-verification.py; all applicable AC PASS and bound to passed test_ids (or verification_mode manual matching test-cases.csv), affected-stack test_runs exit codes 0, python scripts/check-test-execution.py --change <change-id> --independent --identity <verifier> --builder-identity <builder>, revision stable, read-only, no BLOCKER/CRITICAL; when docs/architecture/quality-gates.json exists: python scripts/run-quality-gates.py <change-id> --independent --identity <verifier> --builder-identity <08 builder> --output openspec/changes/<change-id>/design/evidence/static-analysis-independent.json; python scripts/check-static-analysis.py --change <change-id> --expect-independent (all static_checks PASS, no gates drift, no expired/invalid waivers); scripts/check-change-footprint.py <change-id> --verify (08→09 hard gate: recompute the workspace diff against implementation-base.json, compare the sorted changed-path set and diff_sha256 with implementation-diff.json, and re-run the slice classification; workflow.py transition runs this automatically); when UI is involved, all layout_checks PASS, test_runs include an independent rerun of check-figma-layout.py (with --mock-routes when present) exit 0 and check-design-tokens.py exit 0, and python scripts/check-ui-wiring.py --change <change-id> --independent --identity <verifier> --builder-identity <builder> PASS; manual visual spot checks only on deviation/UI-DERIVED/unasserted PAGEs; baseline-governance.py check-change --phase implementation",
+      "start_guidance": {
+        "must_do": [
+          "Work strictly read-only from truth contracts and implementation-diff.json; never anchor on Builder prose or reuse Stage 08 report files.",
+          "Independently re-run EVERY affected stack test suite (recording stack_id in test_runs), check-test-execution.py --independent, check-ui-wiring.py --independent (for UI Changes), check-figma-layout.py --out independent-figma-layout-check.json, and run-quality-gates.py --independent.",
+          "Bind every AC-xxx in acceptance_checks to real Verifier-passed test_ids (or a verified manual row in test-cases.csv)."
+        ],
+        "avoid": [
+          "Never copy Stage 08 evidence JSONs, pass on stale test reports, or mark AC-xxx PASS with free-text claims unbacked by executed TEST-xxx IDs."
+        ]
+      }
     },
     {
       "step": "10",
@@ -729,6 +1028,15 @@
           "when the frozen baseline must be updated, submit a baseline amendment request and follow the open-amendment/close-amendment process; do not write baseline files directly"
         ],
         "gate": "write back only approved/implemented/verified cross-feature decisions; feature details stay in the Change"
+      },
+      "start_guidance": {
+        "must_do": [
+          "Walk through the running application against independent-verification-report.md and user-stories.md Acceptance Walkthrough with the user.",
+          "Write back capabilities.csv, modules.csv, lessons.md, decisions.md, and assumptions.md only after explicit user acceptance sign-off."
+        ],
+        "avoid": [
+          "Do not accept a Change with a non-PASS Stage 09 verdict or archive/commit on behalf of the user."
+        ]
       }
     }
   ],
@@ -1456,6 +1764,50 @@
         "10"
       ],
       "evidence_only": false
+    },
+    {
+      "step": "08",
+      "artifact": "openspec/changes/<change-id>/design/evidence/ui-wiring-check.json",
+      "consumed_by": [
+        "09"
+      ],
+      "evidence_only": false
+    },
+    {
+      "step": "08",
+      "artifact": "openspec/changes/<change-id>/design/evidence/test-execution-check.json",
+      "consumed_by": [
+        "09"
+      ],
+      "evidence_only": false
+    },
+    {
+      "step": "08",
+      "artifact": "openspec/changes/<change-id>/design/evidence/smoke-check.json",
+      "consumed_by": [
+        "09"
+      ],
+      "evidence_only": false
+    },
+    {
+      "step": "08",
+      "artifact": "openspec/changes/<change-id>/design/layout-mock-routes.json",
+      "consumed_by": [
+        "09"
+      ],
+      "evidence_only": false
+    },
+    {
+      "step": "09",
+      "artifact": "openspec/changes/<change-id>/design/evidence/independent-test-execution-check.json",
+      "consumed_by": [],
+      "evidence_only": true
+    },
+    {
+      "step": "09",
+      "artifact": "openspec/changes/<change-id>/design/evidence/independent-ui-wiring-check.json",
+      "consumed_by": [],
+      "evidence_only": true
     },
     {
       "step": "07",

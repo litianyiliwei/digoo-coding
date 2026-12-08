@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate_common as gm  # noqa: E402
 from method_evidence import validate_methods_detailed
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,9 @@ def main() -> int:
     ap.add_argument("--root", default=str(ROOT), help="Project root (defaults to this package)")
     args = ap.parse_args()
     root = Path(args.root).resolve()
+    if gm.get_governance_profile(root) == "lite":
+        print(f"METHOD_EVIDENCE_SKIPPED={args.step} (governance_profile=lite)")
+        return 0
     p = Path(args.evidence)
     p = (root / p).resolve() if not p.is_absolute() else p.resolve()
     try:

@@ -15,6 +15,11 @@ import re
 import sys
 from pathlib import Path
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common as gm  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 
 EXISTING_RE = re.compile(r"(?m)^(?:##|###)\s*(?:[0-9]+\.?\s*)?(?:现有系统二开约束|Existing System Secondary-Development Constraints).*$")
@@ -50,6 +55,7 @@ def main() -> int:
     ap.add_argument("--strict", action="store_true")
     args = ap.parse_args()
     root = Path(args.root).resolve()
+    profile = gm.get_governance_profile(root)
 
     tech = root / "docs" / "architecture" / "technology-decisions.md"
     api = root / "docs" / "architecture" / "api-conventions.md"
@@ -70,17 +76,19 @@ def main() -> int:
         errors.append("technology-decisions.md missing heading: 现有系统二开约束")
     if third is None:
         errors.append("technology-decisions.md missing heading: 第三方接口依赖清单")
-    if oss is None:
+    if profile != "lite" and oss is None:
         errors.append("technology-decisions.md missing heading: 开源参考项目 / Open-Source Reference Projects")
     if args.strict:
-        for name, body in (
+        strict_sections = [
             ("现有系统二开约束", existing),
             ("第三方接口依赖清单", third),
-            ("开源参考项目 / Open-Source Reference Projects", oss),
-        ):
+        ]
+        if profile != "lite":
+            strict_sections.append(("开源参考项目 / Open-Source Reference Projects", oss))
+        for name, body in strict_sections:
             if body and PLACEHOLDER_RE.search(body):
                 errors.append(f"technology-decisions.md section {name} still contains placeholders")
-    if oss is not None:
+    if profile != "lite" and oss is not None:
         oss_content = strip_quotes(oss)
         if not oss_content:
             errors.append(

@@ -60,6 +60,19 @@
           },
           "evidence": {
             "type": "string"
+          },
+          "test_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^TEST-\\d{3,}$"
+            }
+          },
+          "verification_mode": {
+            "enum": [
+              "automated",
+              "manual"
+            ]
           }
         }
       }
@@ -81,6 +94,10 @@
           },
           "log": {
             "type": "string"
+          },
+          "stack_id": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }
@@ -228,6 +245,66 @@
             "type": "string",
             "minLength": 1
           }
+        }
+      }
+    },
+    "ui_wiring_check": {
+      "type": "object",
+      "required": [
+        "evidence",
+        "result"
+      ],
+      "properties": {
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "result": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_RUN",
+            "PENDING",
+            "SKIPPED"
+          ]
+        },
+        "verifier_identity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "builder_identity": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "test_execution_check": {
+      "type": "object",
+      "required": [
+        "evidence",
+        "result"
+      ],
+      "properties": {
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "result": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_RUN",
+            "PENDING",
+            "SKIPPED"
+          ]
+        },
+        "verifier_identity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "builder_identity": {
+          "type": "string",
+          "minLength": 1
         }
       }
     }

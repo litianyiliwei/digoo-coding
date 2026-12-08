@@ -16,7 +16,7 @@
 
 ## Execution Rules
 
-Follow `.claude/skills/independent-verifier/SKILL.md` in an independent read-only context (distinct from the Builder). Never modify business code or `baseline-binding.json`. Independently re-run tests, static analysis (`--independent`), UI checks (`independent-figma-layout-check.json` + `check-design-tokens.py`), and `check-change-footprint.py <change-id> --verify`, and output `independent-verification-report.md` and `independent-verification.json`.
+Follow `.claude/skills/independent-verifier/SKILL.md` in an independent read-only context (distinct from the Builder). Never modify business code or `baseline-binding.json`. Independently re-run every affected stack's tests (recorded in `test_runs` with `stack_id`) and `check-test-execution.py --independent` (`independent-test-execution-check.json`, binding every `AC-xxx` in `acceptance_checks` to real passed `test_ids` or a `manual` row in `design/test-cases.csv`), static analysis (`--independent` → `static-analysis-independent.json`), UI checks (`check-figma-layout.py --mock-routes ... --out independent-figma-layout-check.json` + `check-ui-wiring.py --independent` → `independent-ui-wiring-check.json` + `check-design-tokens.py`), and `check-change-footprint.py <change-id> --verify`, and output `independent-verification-report.md` and `independent-verification.json`.
 
 ## Mandatory Deliverable Handoff
 

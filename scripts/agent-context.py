@@ -5,10 +5,16 @@ Usage:
   python scripts/agent-context.py --stage 02
   python scripts/agent-context.py --stage 05 --change <change-id>
 """
+import csv
 import json
 import re
 import sys
 from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common as gm  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / 'process/STEP-ARTIFACT-CONTRACTS.json'
@@ -84,6 +90,140 @@ def current_layout_strategy():
         return None
 
 
+def _load_json_quiet(path):
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _load_csv_rows_quiet(path):
+    if not path.is_file():
+        return []
+    try:
+        with path.open(newline='', encoding='utf-8-sig') as handle:
+            return list(csv.DictReader(handle))
+    except Exception:
+        return []
+
+
+def collect_preflight_hints(step, change_id):
+    """Return dynamic, project-aware preflight hints for key stages."""
+    hints = []
+    step_num = str(step).lstrip('0') or '0'
+    gates_doc = _load_json_quiet(ROOT / 'docs/architecture/quality-gates.json')
+    layout_doc = _load_json_quiet(ROOT / 'docs/architecture/code-layout.json')
+
+    if step_num == '3':
+        if layout_doc and isinstance(layout_doc.get('roots'), dict):
+            layout_roots = [
+                str(v).replace('\\', '/').strip('/')
+                for v in layout_doc['roots'].values()
+                if isinstance(v, str) and v.strip()
+            ]
+            if gates_doc and isinstance(gates_doc.get('stacks'), list):
+                stack_roots = {
+                    str(s.get('root', '')).replace('\\', '/').strip('/')
+                    for s in gates_doc['stacks']
+                    if isinstance(s, dict)
+                }
+                uncovered = [r for r in layout_roots if r not in stack_roots]
+                if uncovered:
+                    hints.append(
+                        f'code-layout.json root(s) missing from quality-gates.json: {", ".join(uncovered)}'
+                    )
+                for s in gates_doc['stacks']:
+                    if not isinstance(s, dict):
+                        continue
+                    sid = s.get('id', '?')
+                    missing_blocks = []
+                    if not s.get('test'):
+                        missing_blocks.append('test')
+                    if s.get('platform') in ('web', 'app', 'h5', 'mini-program') and not s.get('ui_wiring'):
+                        missing_blocks.append('ui_wiring')
+                    if missing_blocks:
+                        hints.append(
+                            f'quality-gates.json stack `{sid}` lacks optional behavioral block(s): {", ".join(missing_blocks)}'
+                        )
+            elif layout_roots:
+                hints.append(
+                    f'code-layout.json declares roots ({", ".join(layout_roots)}); when adopting quality-gates.json, configure every root with tools + test (+ ui_wiring/smoke for client stacks).'
+                )
+
+    elif step_num == '7' and change_id:
+        design_dir = ROOT / 'openspec/changes' / change_id / 'design'
+        audit = design_dir / 'figma-audit.md'
+        if audit.is_file():
+            text = audit.read_text(encoding='utf-8', errors='replace')
+            if not re.search(r'^- (?:设计来源状态|Design source status)[:：]\s*N/A\s*$', text, re.M):
+                pages = sorted(set(re.findall(r'PAGE-\d{3}', text)))
+                if pages:
+                    hints.append(
+                        f'Frozen UI pages ({len(pages)}): {", ".join(pages)} — map all controls in ui-actions.csv, cover every PAGE in test-cases.csv, and plan layout-mock-routes.json for API-driven pages.'
+                    )
+
+    elif step_num == '8' and change_id:
+        design_dir = ROOT / 'openspec/changes' / change_id / 'design'
+        actions = _load_csv_rows_quiet(design_dir / 'ui-actions.csv')
+        if actions:
+            api_cnt = sum(1 for r in actions if (r.get('action_type') or '').strip().lower() == 'api')
+            nav_cnt = sum(1 for r in actions if (r.get('action_type') or '').strip().lower() == 'navigate')
+            mock_exists = (design_dir / 'layout-mock-routes.json').is_file()
+            hints.append(
+                f'UI wiring target: {len(actions)} control(s) in ui-actions.csv ({api_cnt} api, {nav_cnt} navigate); '
+                f'layout-mock-routes.json: {"present" if mock_exists else "absent (create if API-driven pages need deterministic layout fixtures)"}.'
+            )
+        tcs = _load_csv_rows_quiet(design_dir / 'test-cases.csv')
+        if tcs:
+            auto_ids = []
+            manual_cnt = 0
+            for r in tcs:
+                status = (r.get('status') or '').strip().lower()
+                if status == 'n/a':
+                    continue
+                level = (r.get('level') or '').strip().lower()
+                auto = (r.get('automation') or '').strip().lower()
+                if level == 'manual' or auto.startswith('manual'):
+                    manual_cnt += 1
+                else:
+                    tid = (r.get('test_id') or '').strip()
+                    if tid:
+                        auto_ids.append(tid)
+            hints.append(
+                f'Test closure target: {len(auto_ids)} automated TEST-xxx case(s) to tag in test names/reports, {manual_cnt} manual case(s).'
+            )
+        if gates_doc and isinstance(gates_doc.get('stacks'), list):
+            stack_desc = []
+            for s in gates_doc['stacks']:
+                if not isinstance(s, dict):
+                    continue
+                caps = [k for k in ('test', 'ui_wiring', 'smoke') if s.get(k)]
+                stack_desc.append(f"{s.get('id', '?')}[{','.join(caps) or 'static-only'}]")
+            if stack_desc:
+                hints.append('Configured stacks in quality-gates.json: ' + ', '.join(stack_desc))
+
+    elif step_num == '9' and change_id:
+        design_dir = ROOT / 'openspec/changes' / change_id / 'design'
+        if gates_doc:
+            affected, uncovered, _ = gm.resolve_affected_stacks(ROOT, change_id, gates_doc)
+            if affected:
+                ids = [str(s.get('id', '?')) for s in affected]
+                hints.append(
+                    f'Affected stacks to independently re-test ({len(ids)}): {", ".join(ids)} (record stack_id in test_runs + run check-test-execution.py --independent).'
+                )
+            if uncovered:
+                hints.append(f'WARNING: uncovered code-layout roots detected: {", ".join(uncovered)}')
+        if (design_dir / 'ui-actions.csv').is_file():
+            hints.append(
+                'UI Change detected: run check-ui-wiring.py --independent and check-figma-layout.py --out .../independent-figma-layout-check.json.'
+            )
+
+    return hints
+
+
 def main():
     args = sys.argv[1:]
     stage = None
@@ -119,10 +259,31 @@ def main():
     full = '--full' in sys.argv
     missing = []
 
+    gov_profile = gm.get_governance_profile(ROOT)
     print(f'# Agent Context Bundle: {row["step"]} {row["title"]}')
     print(f'- Skill: `{row["skill"]}`')
     print(f'- Scope: {row.get("scope", "—")}')
+    print(f'- Governance profile: `{gov_profile}`' + (
+        ' (behavioral-first; ceremony artifacts marked [OPTIONAL in lite])'
+        if gov_profile == 'lite' else ' (full audit compliance)'
+    ))
     print('')
+
+    sg = row.get('start_guidance')
+    if isinstance(sg, dict) and (sg.get('must_do') or sg.get('avoid')):
+        print('## Start-of-Stage Guidance (read BEFORE acting)')
+        for item in sg.get('must_do') or []:
+            print(f'- [DO] {item}')
+        for item in sg.get('avoid') or []:
+            print(f'- [AVOID] {item}')
+        print('')
+
+    hints = collect_preflight_hints(row['step'], change_id)
+    if hints:
+        print('## Live Preflight Hints')
+        for h in hints:
+            print(f'- {h}')
+        print('')
 
     if profile:
         lean = profile.get('lean') or []
@@ -184,12 +345,18 @@ def main():
         rendered = item.replace("<change-id>", change_id or "<change-id>")
         if strategy in ('footprint', 'none') and ('capabilities.csv' in rendered or 'modules.csv' in rendered):
             rendered += f' [strategy={strategy}: registry gate skipped]'
+        if gov_profile == 'lite' and any(opt in rendered for opt in gm.LITE_OPTIONAL_ARTIFACTS):
+            rendered += ' [OPTIONAL in lite]'
         print(f'- {rendered}')
 
     print('')
     print('## 4. Gates')
     gate_text = row.get('gate', '—')
     print(gate_text)
+    if gov_profile == 'lite':
+        skipped_here = [g for g in gm.LITE_OPTIONAL_GATES if g in gate_text]
+        if skipped_here:
+            print(f'- Profile note: `governance_profile=lite` makes ceremony gate(s) optional ({", ".join(skipped_here)}); behavioral gates (tests, test-execution, ui-wiring, smoke, static, independent review) remain HARD.')
     if strategy in ('footprint', 'none') and ('check-capabilities.py' in gate_text or 'check-modules.py' in gate_text):
         print(f'- Strategy note: `code-layout.json` strategy is `{strategy}`; `check-capabilities.py` and `check-modules.py` emit SKIPPED and do not enforce module-package registries.')
     print('')

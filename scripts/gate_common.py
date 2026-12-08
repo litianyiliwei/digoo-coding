@@ -493,6 +493,207 @@ def fingerprint(files: dict[str, str]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+SNAPSHOT_WALK_SKIP_DIRS = {
+    ".git", "node_modules", "__pycache__", ".venv", "venv",
+    "dist", "build", "target", "workflow", "_trash", ".superpowers",
+}
+
+
+def _normalize_changed_path(raw: str) -> str:
+    """Normalize a workspace-relative path to POSIX without stripping leading dotfiles."""
+    val = str(raw).replace("\\", "/").strip()
+    while val.startswith("./"):
+        val = val[2:]
+    return val.lstrip("/")
+
+
+def _extract_path_entries(items) -> list[str]:
+    paths: list[str] = []
+    if not isinstance(items, list):
+        return paths
+    for item in items:
+        if isinstance(item, str):
+            norm = _normalize_changed_path(item)
+            if norm:
+                paths.append(norm)
+        elif isinstance(item, dict) and isinstance(item.get("path"), str):
+            norm = _normalize_changed_path(item["path"])
+            if norm:
+                paths.append(norm)
+    return paths
+
+
+def _scan_workspace_hashes(base: Path, change_id: str) -> dict[str, str]:
+    """Return {posix_relpath: sha256} for workspace files, using git when available."""
+    if (base / ".git").exists():
+        try:
+            return enumerate_files(base, change_id)
+        except RuntimeError:
+            pass
+
+    files: dict[str, str] = {}
+
+    def _walk(dir_path: Path) -> None:
+        try:
+            entries = sorted(dir_path.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if entry.is_symlink():
+                continue
+            if entry.is_dir():
+                if entry.name in SNAPSHOT_WALK_SKIP_DIRS:
+                    continue
+                _walk(entry)
+                continue
+            if not entry.is_file():
+                continue
+            rel = _normalize_changed_path(entry.relative_to(base).as_posix())
+            if not rel or excluded(rel, change_id):
+                continue
+            try:
+                files[rel] = hashlib.sha256(entry.read_bytes()).hexdigest()
+            except OSError:
+                continue
+
+    _walk(base)
+    return files
+
+
+def collect_changed_files(root: Path, change_id: str) -> list[str]:
+    """Return deduplicated sorted POSIX-relative paths changed for ``change_id``.
+
+    Priority:
+      1. ``openspec/changes/<change_id>/design/evidence/implementation-diff.json``
+      2. Diff workspace against ``implementation-base.json``
+      3. Fallback to ``git diff`` + ``git diff --cached`` + ``git ls-files --others``
+    """
+    base = _resolve(root)
+    evidence_dir = base / "openspec" / "changes" / change_id / "design" / "evidence"
+
+    # Priority 1: implementation-diff.json
+    diff_path = evidence_dir / "implementation-diff.json"
+    if diff_path.is_file():
+        try:
+            diff_data = json.loads(diff_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            diff_data = None
+        if isinstance(diff_data, dict):
+            diff_keys = ("changed_paths", "files", "added", "modified", "deleted")
+            if any(key in diff_data for key in diff_keys):
+                collected: set[str] = set()
+                for key in diff_keys:
+                    collected.update(_extract_path_entries(diff_data.get(key)))
+                return sorted(collected)
+
+    # Priority 2: diff against implementation-base.json
+    base_path = evidence_dir / "implementation-base.json"
+    if base_path.is_file():
+        try:
+            base_data = json.loads(base_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            base_data = None
+        if isinstance(base_data, dict) and isinstance(base_data.get("files"), dict):
+            norm_base = {
+                _normalize_changed_path(k): str(v)
+                for k, v in base_data["files"].items()
+                if isinstance(k, str) and _normalize_changed_path(k)
+            }
+            current_files = _scan_workspace_hashes(base, change_id)
+            changed: set[str] = set()
+            for rel, digest in current_files.items():
+                if norm_base.get(rel) != digest:
+                    changed.add(rel)
+            for rel in norm_base:
+                if rel not in current_files and not excluded(rel, change_id):
+                    changed.add(rel)
+            return sorted(changed)
+
+    # Priority 3: fallback to git diff / cached / untracked (root + nested subrepos)
+    found: set[str] = set()
+    repos = [(base, "")] + [(base / sub, sub) for sub in discover_subrepos(base)]
+    for repo_dir, prefix in repos:
+        for cmd in (
+            ["git", "-c", "core.quotepath=false", "diff", "--name-only"],
+            ["git", "-c", "core.quotepath=false", "diff", "--cached", "--name-only"],
+            ["git", "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"],
+        ):
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=str(repo_dir),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    check=False,
+                )
+            except OSError:
+                continue
+            if proc.returncode == 0:
+                for line in proc.stdout.splitlines():
+                    rel = _normalize_changed_path(line)
+                    if not rel:
+                        continue
+                    full = _normalize_changed_path(f"{prefix}/{rel}" if prefix else rel)
+                    if full and not excluded(full, change_id):
+                        found.add(full)
+    return sorted(found)
+
+
+def _path_under_root(relpath: str, target_root: str) -> bool:
+    norm_root = _normalize_changed_path(target_root).strip("/")
+    if norm_root in ("", "."):
+        return True
+    norm_path = _normalize_changed_path(relpath)
+    return norm_path == norm_root or norm_path.startswith(norm_root + "/")
+
+
+def resolve_affected_stacks(
+    root: Path, change_id: str, gates_doc: dict
+) -> tuple[list[dict], list[str], list[str]]:
+    """Determine which stacks in ``gates_doc`` are affected by ``change_id``.
+
+    Returns ``(affected_stacks, uncovered_layout_roots, changed_files)``.
+    """
+    base = _resolve(root)
+    changed_files = collect_changed_files(base, change_id)
+    stacks = gates_doc.get("stacks", []) if isinstance(gates_doc, dict) else []
+    if not isinstance(stacks, list):
+        stacks = []
+
+    affected_stacks: list[dict] = []
+    stack_roots: list[str] = []
+    for stack in stacks:
+        if not isinstance(stack, dict):
+            continue
+        stack_root = _normalize_changed_path(str(stack.get("root", ""))).strip("/")
+        stack_roots.append(stack_root)
+        if any(_path_under_root(path, stack_root) for path in changed_files):
+            affected_stacks.append(stack)
+
+    uncovered_layout_roots: set[str] = set()
+    try:
+        layout = load_code_layout(base)
+    except RuntimeError:
+        layout = None
+    if isinstance(layout, dict) and isinstance(layout.get("roots"), dict):
+        for raw_root in layout["roots"].values():
+            if not isinstance(raw_root, str):
+                continue
+            norm_layout_root = _normalize_changed_path(raw_root).strip("/")
+            if not norm_layout_root:
+                continue
+            for path in changed_files:
+                if _path_under_root(path, norm_layout_root) and not any(
+                    _path_under_root(path, sr) for sr in stack_roots
+                ):
+                    uncovered_layout_roots.add(norm_layout_root)
+                    break
+
+    return affected_stacks, sorted(uncovered_layout_roots), changed_files
+
+
 def _split_list(value: str) -> list[str]:
     return [item.strip() for item in value.split(";") if item.strip()]
 
@@ -623,3 +824,47 @@ def extract_warnings(text: str) -> list[str]:
             if item:
                 found.append(item)
     return found
+
+
+LITE_OPTIONAL_ARTIFACTS = (
+    "rd-matrix.csv",
+    "reference-research.md",
+    "api-io-mapping.csv",
+    "io-catalog.csv",
+    "interface-catalog.csv",
+    "traceability.csv",
+    "figma-layout.csv",
+    "figma-layout-check.json",
+    "independent-figma-layout-check.json",
+)
+
+LITE_OPTIONAL_GATES = (
+    "check-reference-research.py",
+    "check-api-io-mapping.py",
+    "check-interface-catalog.py",
+    "check-traceability.py",
+    "check-api-traceability.py",
+    "check-figma-layout.py",
+    "check-method-evidence.py",
+)
+
+
+def get_governance_profile(root: Path | None = None) -> str:
+    """Return ``'lite'`` or ``'standard'`` from docs/architecture/baseline-manifest.json.
+
+    Defaults to ``'standard'`` when no manifest exists or the field is omitted so
+    legacy/standard test fixtures remain unchanged, while new projects bootstrapped
+    from templates/project-baseline/baseline-manifest.json default to ``'lite'``.
+    """
+    base = Path(root).resolve() if root is not None else ROOT
+    manifest = base / "docs" / "architecture" / "baseline-manifest.json"
+    if not manifest.is_file():
+        return "standard"
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except Exception:
+        return "standard"
+    if not isinstance(data, dict):
+        return "standard"
+    val = str(data.get("governance_profile") or "standard").strip().lower()
+    return "lite" if val == "lite" else "standard"

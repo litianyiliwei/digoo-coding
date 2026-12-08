@@ -127,6 +127,89 @@ def main() -> int:
                 or "Strategy note: `code-layout.json` strategy is `footprint`" not in fp.stdout):
             failures.append("Stage 04 under footprint strategy should annotate skipped registry gates: " + fp.stdout + fp.stderr)
 
+    # Test start_guidance + live preflight hints for Stages 03, 08, and 09.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "process").mkdir(parents=True, exist_ok=True)
+        (root / "docs" / "architecture").mkdir(parents=True, exist_ok=True)
+        design_dir = root / "openspec" / "changes" / "demo" / "design"
+        (design_dir / "evidence").mkdir(parents=True, exist_ok=True)
+        (root / "docs" / "architecture" / "code-layout.json").write_text(
+            json.dumps({"version": 1, "strategy": "module-packages", "roots": {"frontend": "web/", "app": "app/"}}),
+            encoding="utf-8",
+        )
+        (root / "docs" / "architecture" / "quality-gates.json").write_text(
+            json.dumps({
+                "schema_version": "1.1", "project": "demo", "status": "APPROVED",
+                "policy": {"blocking_severities": ["error"], "require_clean_exit": True, "waiver_file": "w", "waiver": {"allowed": False, "requires_approver": True, "max_days": 30}, "allow_network_install": False},
+                "stacks": [{
+                    "id": "frontend-web", "platform": "web", "language": "typescript", "root": "web",
+                    "tools": [{"id": "eslint", "mode": "blocking", "command": "eslint .", "configs": []}],
+                    "test": {"command": "npm test", "report_format": "vitest-json", "report_glob": "web/report.json"},
+                }],
+            }),
+            encoding="utf-8",
+        )
+        (design_dir / "ui-actions.csv").write_text(
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,route,route_params,operation_id,handler,test_id,confirmation,approver,confirmed_at,notes\n"
+            "PAGE-001,E1,n1,button,Load,click,api,,,listRoles,loadRoles,TEST-001,N/A,,,\n",
+            encoding="utf-8",
+        )
+        (design_dir / "test-cases.csv").write_text(
+            "test_id,level,ac_ids,page_ids,block_ids,api_ids,io_ids,preconditions,data,steps,expected,failure_injection,fakes_env,manual_reason,automation,status,notes\n"
+            "TEST-001,integration,AC-001,PAGE-001,N/A,listRoles,N/A,p,d,s,e,f,env,N/A,auto,planned,\n",
+            encoding="utf-8",
+        )
+        (design_dir / "evidence" / "implementation-diff.json").write_text(
+            json.dumps({"changed_paths": ["web/src/views/Role.vue"]}),
+            encoding="utf-8",
+        )
+        contracts = {
+            "steps": [
+                {
+                    "step": "03", "skill": "project-architecture-baseline", "prompt": "prompts/03.md",
+                    "title": "Arch", "scope": "project", "inputs": ["x"], "outputs": ["y"], "next_inputs": [],
+                    "approval": "owner", "gate": "g",
+                    "start_guidance": {"must_do": ["Configure all stacks"], "avoid": ["Skip App stack"]},
+                },
+                {
+                    "step": "08", "skill": "implementation-orchestrator", "prompt": "prompts/08.md",
+                    "title": "Impl", "scope": "change", "inputs": ["x"], "outputs": ["y"], "next_inputs": [],
+                    "approval": "owner", "gate": "g",
+                    "start_guidance": {"must_do": ["Wire real APIs"], "avoid": ["Hardcode HTML"]},
+                },
+                {
+                    "step": "09", "skill": "independent-verifier", "prompt": "prompts/09.md",
+                    "title": "Verify", "scope": "change", "inputs": ["x"], "outputs": ["y"], "next_inputs": [],
+                    "approval": "owner", "gate": "g",
+                    "start_guidance": {"must_do": ["Re-run affected stacks"], "avoid": ["Copy 08 JSON"]},
+                },
+            ],
+            "input_policy": {"stage_profiles": {
+                "03": {"lean": ["a"], "on_demand": ["b"], "max_files": 8},
+                "08": {"lean": ["a"], "on_demand": ["b"], "max_files": 8},
+                "09": {"lean": ["a"], "on_demand": ["b"], "max_files": 8},
+            }},
+        }
+        (root / "process" / "STEP-ARTIFACT-CONTRACTS.json").write_text(
+            json.dumps(contracts, ensure_ascii=False), encoding="utf-8"
+        )
+        s03 = run(root, "03")
+        if (s03.returncode != 0 or "## Start-of-Stage Guidance" not in s03.stdout
+                or "[DO] Configure all stacks" not in s03.stdout
+                or "missing from quality-gates.json: app" not in s03.stdout
+                or "lacks optional behavioral block(s): ui_wiring" not in s03.stdout):
+            failures.append("Stage 03 guidance/preflight mismatch: " + s03.stdout + s03.stderr)
+        s08 = run(root, "08")
+        if (s08.returncode != 0 or "[AVOID] Hardcode HTML" not in s08.stdout
+                or "UI wiring target: 1 control(s)" not in s08.stdout
+                or "Test closure target: 1 automated TEST-xxx" not in s08.stdout):
+            failures.append("Stage 08 guidance/preflight mismatch: " + s08.stdout + s08.stderr)
+        s09 = run(root, "09")
+        if (s09.returncode != 0 or "Affected stacks to independently re-test (1): frontend-web" not in s09.stdout
+                or "UI Change detected" not in s09.stdout):
+            failures.append("Stage 09 guidance/preflight mismatch: " + s09.stdout + s09.stderr)
+
     if failures:
         for failure in failures:
             print("FAIL:", failure)

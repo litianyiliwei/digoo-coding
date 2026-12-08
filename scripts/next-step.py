@@ -12,6 +12,11 @@ workflow-state.json.
 import json, sys
 from pathlib import Path
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common as gm  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / "workflow-state.json"
 STAGES = json.loads((ROOT / "process/WORKFLOW-STAGES.json").read_text(encoding="utf-8"))["stages"]
@@ -36,6 +41,7 @@ def emit(stage, cid=None):
     print(f"TITLE={stage['title']}")
     print(f"PROMPT={stage['prompt']}")
     print(f"SKILL={s.relative_to(ROOT)}")
+    print(f"GOVERNANCE_PROFILE={gm.get_governance_profile(ROOT)}")
     contract = CONTRACT_BY_SKILL.get(stage["skill"])
     if contract:
         profile = (CONTRACTS.get("input_policy") or {}).get("stage_profiles", {}).get(contract["step"])
@@ -44,6 +50,12 @@ def emit(stage, cid=None):
         print("REQUIRED_INPUTS=" + " ; ".join(contract["inputs"]))
         print("EXPECTED_OUTPUTS=" + " ; ".join(contract["outputs"]))
         print("NEXT_STAGE_INPUTS=" + " ; ".join(contract["next_inputs"]))
+        sg = contract.get("start_guidance")
+        if isinstance(sg, dict):
+            if sg.get("must_do"):
+                print("START_GUIDANCE_MUST_DO=" + " ; ".join(sg["must_do"]))
+            if sg.get("avoid"):
+                print("START_GUIDANCE_AVOID=" + " ; ".join(sg["avoid"]))
         print("HANDOFF_REPORT=templates/workflow/step-handoff-report.md")
     print("NOTE=Verify actual files, approvals and OpenSpec status before executing; this script only reads state.")
     if cid:
