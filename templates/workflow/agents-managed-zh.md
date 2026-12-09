@@ -41,7 +41,7 @@
   - 目标平台：读取 `design/user-stories.md` 的 `- Target platforms:`（规范值 `web|h5|mini-program|app|android|ios|harmonyos|desktop|pda`）；每个声明平台至少有一个 PAGE；PAGE ID 全局唯一并在 06 冻结。
   - **框架对齐转码（强制）**：按 `docs/architecture/technology-decisions.md` 确定目标框架，并把每个 HTML 页面（或可选 Figma 来源在加载官方 `figma-design-to-code` Skill 后的 `get_design_context` 参考实现）转码为目标框架设计代码：Vue 栈 `.vue`，使用该端组件库（Web 为 Element Plus，移动端为 uni-app）与项目 token；React 栈 `.tsx`/`.jsx`。`design/figma-code/README.md` 记录目标框架、扩展名、替换与偏差；08 只补业务逻辑，不重写样式/布局/文案。
   - 契约：唯一单文件 `design/figma-audit.md`（设计来源/平台选择、token **实际值**、文字样式、每 PAGE 区块规格、设计代码说明、断言范围、状态覆盖与决策、需求覆盖矩阵（每个 AC/US 在每个声明平台 FULL 或 N/A + 理由，每个 PAGE 反向映射，覆盖评审 APPROVED）、资产清单、HTML 渲染量测记录或 MCP 读取记录、UI 评审 APPROVED）；`design/ui-html/`（默认 HTML 来源）；`design/figma-code/`；`design/figma-layout.csv`（每 PAGE 的 `platform`/`viewport` 与几何/文本/字体断言；HTML 模式下 `figma_node_id` 填 HTML `data-node-id`）。真实图片/SVG 资产放 `design/figma-assets/`。**截图不是契约、资产或门禁证据，且全程不保存。**
-  - 06 一次性生成；07/08 默认离线消费，仅在来源变化或页面有歧义时按页重读（串行）。07 建 token → CSS/主题映射，填 `route`/`dom_selector`，创建 `design/ui-actions.csv` 把每个功能控件映射到跳转地址+入参、OpenAPI operationId、`local-ui`（纯展示态，在 `notes` 写理由即可，无需审批人）或用户已确认的 `local-only` 动作，并定义响应式规则；`check-ui-actions.py --change <change-id> --strict` 必须通过。08 以目标框架设计代码为页面骨架，运行 `check-figma-layout.py`（各页视口取自 CSV）与 `check-design-tokens.py`，并从 JSON 抄录数值化 `## UI fidelity`（仅差异/`UI-DERIVED` PAGE 需人工说明）。09 独立重跑 `layout_checks`；10 逐 PAGE 签收，机器无差异的 PAGE 批量签收，差异/`UI-DERIVED` PAGE 并排核对。缺失 UI 数值证据不得推进阶段。
+  - 06 一次性生成；07/08 默认离线消费，仅在来源变化或页面有歧义时按页重读（串行）。07 建 token → CSS/主题映射，填 `route`/`dom_selector`，创建 `design/ui-actions.csv` 把每个功能控件（按钮、下拉按钮/下拉项与选择框并注明 `options_source` 数据来源、菜单项并注明跳转路径与入参、标签页、表格行内/分页/排序/批量、开关、搜索/重置/表单、弹窗/确认、上传/导出、图标、链接、页面初始化/重试）映射到跳转地址+入参、OpenAPI operationId、`local-ui`（纯展示态，在 `notes` 写理由即可，无需审批人）或用户已确认的 `local-only` 动作，并定义响应式规则；`check-ui-actions.py --change <change-id> --strict` 必须通过。08 以目标框架设计代码为视觉骨架，逐项开发 `design/ui-actions.csv` 与页面模板中每个前端按钮、下拉（含真实 `options_source` 数据源）、菜单/标签页、表格/分页/开关/表单/弹窗/上传/重试事件（由 `check-ui-wiring.py` 校验，不得留空或占位 stub），运行 `check-figma-layout.py`（各页视口取自 CSV）与 `check-design-tokens.py`，并从 JSON 抄录数值化 `## UI fidelity`（仅差异/`UI-DERIVED` PAGE 需人工说明）。09 独立重跑 `layout_checks`；10 逐 PAGE 签收，机器无差异的 PAGE 批量签收，差异/`UI-DERIVED` PAGE 并排核对。缺失 UI 数值证据不得推进阶段。
   - PAGE ID 与按平台页面集合在 06 冻结；常规状态（loading/empty/error/toast/骨架屏）允许 AI 按项目 token 补全并登记为 `UI-DERIVED (routine)`，无需审批人；其余未定义的弹窗/状态仍须新增设计页面，或以 `UI-DERIVED` 记录规格、审批人与理由。不使用截图或旧版原型/分散 token JSON 文件。
 - 测试用例矩阵放 `openspec/changes/<change-id>/design/test-cases.csv`，TEST ID 必须回链 AC/PAGE/BLOCK/API/IO，并写入唯一 `traceability.csv`；不得只把测试写在 design.md 叙述里。
 
@@ -69,7 +69,7 @@
 - 下一阶段建议（只读）：`python scripts/next-step.py`
 - 基线文件检查：`python scripts/check-required-files.py`
 - 各阶段校验命令见 `scripts/README-zh.md`；脚本 fail-closed，不可伪造通过结果。
-- 参考调研与 UI 控件检查：`python scripts/check-reference-research.py --strict`（同类产品 + 用户已确认的重大偏差）与 `python scripts/check-ui-actions.py --change <change-id> --strict`（按钮/图标跳转或 API 映射）。
+- 参考调研与 UI 控件检查：`python scripts/check-reference-research.py --strict`（同类产品 + 用户已确认的重大偏差）与 `python scripts/check-ui-actions.py --change <change-id> --strict`（按钮/下拉按钮/图标跳转或 API 映射）。
 - 本地方法 Skill：`competitor-research`（阶段 02）、`opensource-reference-research`（阶段 03/07/08）、`existing-code-impact-analysis`（阶段 07）、`baseline-impact-classification`（阶段 05/07/10）。在要求的阶段加载；其 `methods` 证据由 `python scripts/check-method-evidence.py --step <step-id> --evidence <evidence.json>` 校验。
 
 ## 语言与风格

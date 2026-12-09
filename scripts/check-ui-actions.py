@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Verify that every functional UI control has a navigation or API action mapping.
 
-Stage 07 inventories functional UI controls (buttons, icons, links, menu items,
-tabs) in `design/ui-actions.csv`. Every row must map the control to exactly one
+Stage 07 inventories functional UI controls (buttons, dropdown buttons / menu
+items, selects/pickers, menus, tabs, table/pagination/sort/batch controls,
+switches, forms/search/reset, modals/confirm dialogs, uploads/exports, icons,
+links) in `design/ui-actions.csv`. Every row must map the control to exactly one
 action:
 
   * navigate   -> `route` (address) plus `route_params` (input parameters)
@@ -14,6 +16,13 @@ action:
   * local-only -> no navigation/API but with business meaning; requires
                   explicit user confirmation (`confirmation` + `approver` +
                   `confirmed_at`)
+
+For `dropdown` and `select` controls, `options_source` is required and declares
+where the option list comes from:
+  * `api:<operationId>`    -> backend API (verified against `api/openapi.yaml`)
+  * `dict:<dictCode>`      -> baseline dictionary / enum
+  * `static:<items>`       -> fixed static options / action items
+  * `derived:<source>`     -> cascading parent field or loaded page state
 
 A control with no mapping must stop the stage: the agent has to present the
 unmapped control to the user and record the user's confirmation. Coverage is
@@ -40,7 +49,12 @@ REQUIRED_COLUMNS = [
     "action_type", "route", "route_params", "operation_id", "handler", "test_id",
     "confirmation", "approver", "confirmed_at", "notes",
 ]
-ELEMENT_TYPES = {"button", "icon", "link", "menu", "tab", "form", "other"}
+ELEMENT_TYPES = {
+    "button", "dropdown", "select", "menu", "tab", "icon", "link",
+    "form", "table", "pagination", "switch", "modal", "upload", "other",
+}
+OPTIONS_SOURCE_TYPES = {"dropdown", "select"}
+OPTIONS_SOURCE_RE = re.compile(r"^(api|dict|static|derived):(.+)$", re.I)
 ACTION_TYPES = {"navigate", "api", "local-ui", "local-only"}
 NONE_PARAMS = {"none", "无", "{}", "[]", "-"}
 PLACEHOLDER = re.compile(r"\bTODO\b|\bTBD\b|PENDING|待确认|待补充|\[填充\]")
@@ -48,8 +62,9 @@ PAGE_RE = re.compile(r"PAGE-\d{3}")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 ROUTE_RE = re.compile(r"(/[A-Za-z0-9_./:{}()\-\*]*|[A-Za-z][A-Za-z0-9_.:-]*)")
 INTERACTIVE_HINT = re.compile(
-    r"按钮|图标|链接|菜单|标签页|选项卡|开关|控件|操作入口|"
-    r"button|icon|link|menu|tab|control",
+    r"按钮|下拉按钮|下拉菜单|下拉框|下拉|选择框|选择器|级联选择|菜单项|菜单|标签页|选项卡|"
+    r"开关|分页器|分页|上传按钮|导出按钮|图标|链接|控件|操作入口|"
+    r"button|dropdown|select|picker|cascader|menu-item|menu|tab|switch|pagination|upload|icon|link|control",
     re.I,
 )
 NON_INTERACTIVE = re.compile(r"非交互|装饰|decorative|non-interactive", re.I)
@@ -115,9 +130,31 @@ def ui_is_declared(base: Path) -> bool:
     return False
 
 
-def is_control_tag(tag: str) -> bool:
+DROPDOWN_CONTAINER_RE = re.compile(
+    r"<(el-|van-|u-|uni-|a-)?dropdown(?=[\s/>])", re.I
+)
+DROPDOWN_ITEM_RE = re.compile(
+    r"<(el-|van-|u-|uni-|a-)?dropdown-item(?=[\s/>])", re.I
+)
+
+
+def is_control_tag(tag: str, *, has_dropdown_items: bool = False) -> bool:
     lower = tag.lower()
-    if re.search(r"<(el-|van-|u-|uni-)?button(?=[\s/>])", lower):
+    if re.search(r"<(el-|van-|u-|uni-|a-)?button(?=[\s/>])", lower):
+        return True
+    if re.search(
+        r"<(el-|van-|u-|uni-|a-)?(select|data-select|dropdown-item|picker|cascader|tree-select)(?=[\s/>])",
+        lower,
+    ):
+        return True
+    if DROPDOWN_CONTAINER_RE.search(lower):
+        # Avoid double-counting a wrapper <el-dropdown> when its child <el-dropdown-item>
+        # elements are already inventoried individually.
+        return not has_dropdown_items
+    if re.search(
+        r"<(el-|van-|u-|uni-|a-)?(menu-item|sidebar-item|tab-pane|switch|pagination|upload)(?=[\s/>])",
+        lower,
+    ):
         return True
     if re.search(r"<(router-link|nuxt-link|el-link|link|routerlink)(?=[\s/>])", lower):
         return True
@@ -125,7 +162,14 @@ def is_control_tag(tag: str) -> bool:
         return True
     if any(
         marker in lower
-        for marker in ("@click", "@tap", "v-on:click", "onclick=", "onclick={")
+        for marker in (
+            "@click", "@tap", "@change", "@command", "@select",
+            "@current-change", "@size-change", "@sort-change", "@selection-change",
+            "@tab-click", "@tab-change", "@confirm", "@submit",
+            "v-on:click", "v-on:change", "v-on:command", "v-on:select", "v-on:submit",
+            "onclick=", "onclick={", "onchange=", "onchange={",
+            "onselect=", "onselect={", "onsubmit=", "onsubmit={",
+        )
     ):
         return True
     return False
@@ -135,7 +179,12 @@ def design_code_controls(path: Path) -> int:
     text = path.read_text(encoding="utf-8", errors="replace")
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    return sum(1 for tag in TAG_RE.finditer(text) if is_control_tag(tag.group(0)))
+    has_dropdown_items = bool(DROPDOWN_ITEM_RE.search(text))
+    return sum(
+        1
+        for tag in TAG_RE.finditer(text)
+        if is_control_tag(tag.group(0), has_dropdown_items=has_dropdown_items)
+    )
 
 
 def openapi_operation_ids(path: Path) -> tuple[set[str], bool]:
@@ -231,6 +280,57 @@ def main() -> int:
         element_type = row.get("element_type", "").lower()
         if element_type not in ELEMENT_TYPES:
             errors.append(f"{where}: element_type must be one of {', '.join(sorted(ELEMENT_TYPES))}")
+
+        options_source = row.get("options_source", "")
+        if element_type in OPTIONS_SOURCE_TYPES:
+            if not options_source or options_source.upper() in ("N/A", "-") or has_placeholder(options_source):
+                errors.append(
+                    f"{where}: {element_type} control requires `options_source` "
+                    "(use api:<operationId>, dict:<dictCode>, static:<items>, or derived:<source>)"
+                )
+            else:
+                src_match = OPTIONS_SOURCE_RE.fullmatch(options_source)
+                if not src_match or not src_match.group(2).strip():
+                    errors.append(
+                        f"{where}: invalid options_source {options_source!r}; "
+                        "use api:<operationId>, dict:<dictCode>, static:<items>, or derived:<source>"
+                    )
+                elif src_match.group(1).lower() == "api":
+                    src_op_id = src_match.group(2).strip()
+                    if not openapi.is_file():
+                        errors.append(
+                            f"{where}: options_source {options_source!r} requires api/openapi.yaml "
+                            f"so operation_id {src_op_id!r} can be verified"
+                        )
+                    elif api_scope_none:
+                        errors.append(
+                            f"{where}: options_source calls API {src_op_id!r} "
+                            "but openapi.yaml declares x-api-scope: none"
+                        )
+                    elif src_op_id not in operation_ids:
+                        errors.append(
+                            f"{where}: options_source operation_id {src_op_id!r} "
+                            "is not defined in api/openapi.yaml"
+                        )
+        elif options_source and options_source.upper() not in ("N/A", "-"):
+            src_match = OPTIONS_SOURCE_RE.fullmatch(options_source)
+            if src_match and src_match.group(1).lower() == "api":
+                src_op_id = src_match.group(2).strip()
+                if not openapi.is_file():
+                    errors.append(
+                        f"{where}: options_source {options_source!r} requires api/openapi.yaml "
+                        f"so operation_id {src_op_id!r} can be verified"
+                    )
+                elif api_scope_none:
+                    errors.append(
+                        f"{where}: options_source calls API {src_op_id!r} "
+                        "but openapi.yaml declares x-api-scope: none"
+                    )
+                elif src_op_id not in operation_ids:
+                    errors.append(
+                        f"{where}: options_source operation_id {src_op_id!r} "
+                        "is not defined in api/openapi.yaml"
+                    )
 
         action_type = row.get("action_type", "").lower()
         if action_type not in ACTION_TYPES:
@@ -340,8 +440,8 @@ def main() -> int:
                 message = (
                     f"{page}: design code {path.name} has {detected} interactive control(s) "
                     f"but ui-actions.csv inventories {inventoried}; enumerate every functional "
-                    "button/icon/link/menu/tab and map route+params or operationId, or ask the "
-                    "user to confirm a local-only action"
+                    "button/dropdown/select/menu/tab/switch/pagination/upload/icon/link and map "
+                    "route+params, operationId, local-ui, or a user-confirmed local-only action"
                 )
                 (errors if args.strict else warnings).append(message)
 

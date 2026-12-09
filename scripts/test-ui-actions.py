@@ -247,6 +247,102 @@ class UiActionsTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("local-ui action requires a reason in `notes`", result.stdout)
 
+    def test_dropdown_and_select_element_types_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            header = (
+                "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+                "route,route_params,operation_id,options_source,handler,test_id,"
+                "confirmation,approver,confirmed_at,notes\n"
+            )
+            actions = header + (
+                "PAGE-001,PAGE-001-E06,3:17,dropdown,更多操作-导出,command,api,,,help.getContent,"
+                "static:导出|批量删除,handleMoreCommand,TEST-001,N/A,,,下拉按钮导出选项调用接口\n"
+                "PAGE-001,PAGE-001-E07,3:18,select,状态筛选,change,local-ui,,,,api:help.getContent,"
+                "handleStatusChange,TEST-002,N/A,,,切换当前列表状态筛选\n"
+            )
+            layout = (
+                "page_id,element_id,figma_node_id,dom_selector,notes\n"
+                "PAGE-001,PAGE-001-E06,3:17,.more-dropdown,更多操作下拉按钮\n"
+                "PAGE-001,PAGE-001-E07,3:18,.status-select,状态下拉框\n"
+            )
+            code = """<template>
+  <el-dropdown @command="handleMoreCommand">
+    <template #dropdown>
+      <el-dropdown-menu>
+        <el-dropdown-item command="export">导出</el-dropdown-item>
+      </el-dropdown-menu>
+    </template>
+  </el-dropdown>
+  <el-select v-model="status" @change="handleStatusChange"></el-select>
+</template>
+"""
+            write_change(
+                Path(tmp), actions=actions, layout=layout, page_one=code, page_two=None
+            )
+            result = run_checker(Path(tmp))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_dropdown_requires_valid_options_source(self):
+        header = (
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,options_source,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        # Missing options_source
+        with tempfile.TemporaryDirectory() as tmp:
+            actions = header + (
+                "PAGE-001,PAGE-001-E06,3:17,select,状态筛选,change,local-ui,,,,,"
+                "handleStatusChange,TEST-001,N/A,,,切换当前列表状态筛选\n"
+            )
+            write_change(Path(tmp), actions=actions, layout=None, page_one=None, page_two=None)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires `options_source`", result.stdout)
+
+        # Unknown api:<operationId> in options_source
+        with tempfile.TemporaryDirectory() as tmp:
+            actions = header + (
+                "PAGE-001,PAGE-001-E06,3:17,select,状态筛选,change,local-ui,,,,api:dict.missing,"
+                "handleStatusChange,TEST-001,N/A,,,切换当前列表状态筛选\n"
+            )
+            write_change(Path(tmp), actions=actions, layout=None, page_one=None, page_two=None)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("options_source operation_id 'dict.missing' is not defined", result.stdout)
+
+    def test_menu_switch_pagination_upload_controls_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code = """<template>
+  <el-menu-item index="/orders">订单管理</el-menu-item>
+  <el-switch v-model="enabled" @change="toggleStatus" />
+  <el-pagination @current-change="onPageChange" />
+  <el-upload :http-request="uploadFile" />
+</template>
+"""
+            write_change(Path(tmp), page_one=code)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("has 4 interactive control(s)", result.stdout)
+
+    def test_uninventoried_dropdown_in_layout_and_design_code_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = LAYOUT_VALID + "PAGE-003,PAGE-003-E04,7:10,.status-dropdown,状态下拉框\n"
+            write_change(Path(tmp), layout=layout)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("looks interactive but has no ui-actions.csv row", result.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code = """<template>
+  <el-button data-node-id="3:17" @click="handleLogin">登录</el-button>
+  <select data-node-id="3:19"><option value="all">全部</option></select>
+</template>
+"""
+            write_change(Path(tmp), page_one=code)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("interactive control(s)", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

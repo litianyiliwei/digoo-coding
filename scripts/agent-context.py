@@ -162,7 +162,7 @@ def collect_preflight_hints(step, change_id):
                 pages = sorted(set(re.findall(r'PAGE-\d{3}', text)))
                 if pages:
                     hints.append(
-                        f'Frozen UI pages ({len(pages)}): {", ".join(pages)} — map all controls in ui-actions.csv, cover every PAGE in test-cases.csv, and plan layout-mock-routes.json for API-driven pages.'
+                        f'Frozen UI pages ({len(pages)}): {", ".join(pages)} — map all controls (buttons, dropdowns/selects with options_source, menus with route+params, tabs, table/pagination/sort/batch, switches, search/reset/form, modals/confirm, upload/export, init/retry) in ui-actions.csv, cover every PAGE in test-cases.csv, and plan layout-mock-routes.json for API-driven pages.'
                     )
 
     elif step_num == '8' and change_id:
@@ -171,9 +171,14 @@ def collect_preflight_hints(step, change_id):
         if actions:
             api_cnt = sum(1 for r in actions if (r.get('action_type') or '').strip().lower() == 'api')
             nav_cnt = sum(1 for r in actions if (r.get('action_type') or '').strip().lower() == 'navigate')
+            local_cnt = sum(1 for r in actions if (r.get('action_type') or '').strip().lower() in ('local-ui', 'local-only'))
+            dropdown_cnt = sum(1 for r in actions if (r.get('element_type') or '').strip().lower() in ('dropdown', 'select'))
+            menu_cnt = sum(1 for r in actions if (r.get('element_type') or '').strip().lower() == 'menu')
             mock_exists = (design_dir / 'layout-mock-routes.json').is_file()
             hints.append(
-                f'UI wiring target: {len(actions)} control(s) in ui-actions.csv ({api_cnt} api, {nav_cnt} navigate); '
+                f'UI wiring target: {len(actions)} control(s) in ui-actions.csv '
+                f'({api_cnt} api, {nav_cnt} navigate, {local_cnt} local; {dropdown_cnt} dropdown/select, {menu_cnt} menu) — '
+                f'implement every button, dropdown/select (with real options_source), menu/tab, table/pagination/switch/form/modal/upload/retry handler with real logic; '
                 f'layout-mock-routes.json: {"present" if mock_exists else "absent (create if API-driven pages need deterministic layout fixtures)"}.'
             )
         tcs = _load_csv_rows_quiet(design_dir / 'test-cases.csv')

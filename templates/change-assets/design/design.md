@@ -76,7 +76,7 @@
 - Local/server state ownership and component responsibilities.
 
 ### Event Handling
-- Handler behavior notes referencing `design/ui-actions.csv` by `element_id`; verified by `python scripts/check-ui-actions.py --change <change-id> --strict`.
+- Handler behavior notes for every button, dropdown button / menu item & select/picker (including `options_source`: `api:<opId>`/`dict`/`static`/`derived`), menu (`route` + `route_params` + visibility), tab, table row/pagination/sort/batch control, switch, search/reset/form submit, modal/drawer/confirm dialog, upload/export, icon, link, and page init/retry referencing `design/ui-actions.csv` by `element_id`; verified by `python scripts/check-ui-actions.py --change <change-id> --strict`.
 
 ### State Coverage
 - Default, loading, empty, error, permission-denied, and platform-specific states (consistent with `design/figma-audit.md`).

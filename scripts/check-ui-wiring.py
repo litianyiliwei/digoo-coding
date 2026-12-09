@@ -72,7 +72,7 @@ NAV_CONSTRUCT_RE = re.compile(
 )
 
 INLINE_EMPTY_HANDLER_RE = re.compile(
-    r"""(?:@click|@tap|v-on:click|onClick)\s*=\s*(?:"""
+    r"""(?:@click|@tap|@change|@command|@select|@current-change|@size-change|@sort-change|@selection-change|@tab-click|@tab-change|@confirm|@submit|v-on:click|v-on:change|v-on:command|v-on:select|v-on:submit|onClick|onChange|onSelect|onSubmit)\s*=\s*(?:"""
     r""""\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*"|"""
     r"""'\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*'|"""
     r""""\s*(?:async\s+)?function\s*\([^)]*\)\s*\{\s*\}\s*"|"""
@@ -83,7 +83,7 @@ INLINE_EMPTY_HANDLER_RE = re.compile(
 )
 
 TEMPLATE_HANDLER_BIND_RE = re.compile(
-    r"""(?:@click|@tap|v-on:click|onClick)\s*=\s*(?:["']\s*([A-Za-z_$][\w$]*)(?:\s*\([^)]*\))?\s*["']|\{\s*([A-Za-z_$][\w$]*)\s*\})"""
+    r"""(?:@click|@tap|@change|@command|@select|@current-change|@size-change|@sort-change|@selection-change|@tab-click|@tab-change|@confirm|@submit|v-on:click|v-on:change|v-on:command|v-on:select|v-on:submit|onClick|onChange|onSelect|onSubmit)\s*=\s*(?:["']\s*([A-Za-z_$][\w$]*)(?:\s*\([^)]*\))?\s*["']|\{\s*([A-Za-z_$][\w$]*)\s*\})"""
 )
 
 TOAST_CALL_RE = re.compile(
@@ -1180,6 +1180,40 @@ def main() -> int:
 
         if element_type == "form" or event == "submit":
             has_form_or_submit = True
+
+        options_source = row.get("options_source", "").strip()
+        if len(discovered) > 0 and options_source.lower().startswith("api:"):
+            src_op_id = options_source.split(":", 1)[1].strip()
+            if src_op_id:
+                src_candidates = candidate_api_names(src_op_id, api_files, openapi_paths)
+                src_found, src_consumed, _src_locs = check_api_calls(src_candidates, caller_files)
+                if not src_found:
+                    failures.append({
+                        "page_id": page_id,
+                        "element_id": element_id,
+                        "action_type": action_type,
+                        "options_source": options_source,
+                        "operation_id": src_op_id,
+                        "kind": "missing_options_source_api",
+                        "message": (
+                            f"{page_id}/{element_id}: options_source {options_source!r} has no "
+                            f"non-comment call to {src_op_id!r} (candidates: {src_candidates}) "
+                            "in real source files"
+                        ),
+                    })
+                elif not src_consumed:
+                    failures.append({
+                        "page_id": page_id,
+                        "element_id": element_id,
+                        "action_type": action_type,
+                        "options_source": options_source,
+                        "operation_id": src_op_id,
+                        "kind": "discarded_options_source_return_value",
+                        "message": (
+                            f"{page_id}/{element_id}: return value of options_source API "
+                            f"{src_op_id!r} is discarded at every call site"
+                        ),
+                    })
 
         if action_type == "api":
             api_count += 1

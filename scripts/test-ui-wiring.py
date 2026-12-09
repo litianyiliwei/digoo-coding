@@ -871,6 +871,120 @@ bind('#btn-open', openForm, []);
             self.assertEqual(len(unpopulated), 1)
             self.assertEqual(unpopulated[0]["select_id"], "sel-empty")
 
+    def test_detects_empty_and_stub_dropdown_change_and_command_handlers(self):
+        actions = ACTIONS_HEADER + (
+            "PAGE-001,PAGE-001-E01,1:1,dropdown,更多操作,command,local-ui,,,,"
+            "openForm,TEST-001,N/A,,,展开菜单\n"
+        )
+        vue_page = """<template>
+  <el-dropdown @command="handleDropdownCommand">
+    <el-button @click="openForm">更多</el-button>
+  </el-dropdown>
+  <el-select @change="() => {}">
+    <el-option value="1" label="One" />
+  </el-select>
+</template>
+<script setup lang="ts">
+const visible = ref(false);
+function openForm() {
+  visible.value = true;
+}
+function handleDropdownCommand() {
+  ElMessage.info('功能开发中');
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={"web/src/views/DropdownPage.vue": vue_page},
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("empty_handler", kinds)
+            self.assertIn("placeholder_toast_stub", kinds)
+
+    def test_verifies_dropdown_options_source_api_and_pagination_handlers(self):
+        header = (
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,options_source,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        actions = header + (
+            "PAGE-001,PAGE-001-E01,1:1,select,状态筛选,change,local-ui,,,,api:listStatusOptions,"
+            "onStatusChange,TEST-001,N/A,,,按状态筛选\n"
+        )
+        # Missing options_source API call + empty @current-change handler
+        broken_vue = """<template>
+  <el-select @change="onStatusChange"><el-option value="1" label="One" /></el-select>
+  <el-pagination @current-change="() => {}" />
+</template>
+<script setup lang="ts">
+const status = ref('');
+function onStatusChange(val: string) {
+  status.value = val;
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={"web/src/views/ListPage.vue": broken_vue},
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            fail_kinds = {f.get("kind") for f in report["failures"]}
+            anti_kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("missing_options_source_api", fail_kinds)
+            self.assertIn("empty_handler", anti_kinds)
+
+        # Properly wired options_source API call with consumed return value
+        good_vue = """<template>
+  <el-select @change="onStatusChange">
+    <el-option v-for="o in options" :key="o.value" :value="o.value" :label="o.label" />
+  </el-select>
+</template>
+<script setup lang="ts">
+import { listStatusOptions } from '@/api/dict';
+const status = ref('');
+const options = ref([]);
+async function loadOptions() {
+  options.value = await listStatusOptions();
+}
+function onStatusChange(val: string) {
+  status.value = val;
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/dict.ts": "export async function listStatusOptions() { return fetch('/api/dict/status'); }\n",
+                    "web/src/views/ListPage.vue": good_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
