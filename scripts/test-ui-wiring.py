@@ -985,6 +985,121 @@ function onStatusChange(val: string) {
             result = run_checker(root)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_verifies_lifecycle_event_api_wiring_and_counts(self):
+        header = (
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,options_source,feedback,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        actions = header + (
+            "PAGE-001,PAGE-001-L01,page-root,lifecycle,页面初始化加载,onMounted,api,,,listOrders,,"
+            "loading:骨架屏; success:渲染列表; empty:空态; error:提示重试,"
+            "loadInitialData,TEST-001,N/A,,,初始化拉取订单列表\n"
+        )
+        good_vue = """<template>
+  <div v-if="loading">Loading...</div>
+  <div v-else>{{ orders.length }}</div>
+</template>
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+import { listOrders } from '@/api/orders';
+const loading = ref(false);
+const orders = ref([]);
+async function loadInitialData() {
+  loading.value = true;
+  orders.value = await listOrders();
+  loading.value = false;
+}
+onMounted(() => { loadInitialData(); });
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/orders.ts": "export async function listOrders() { return fetch('/api/orders'); }\n",
+                    "web/src/views/OrderList.vue": good_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            self.assertEqual(report["verdict"], "PASS")
+            self.assertEqual(report["summary"]["lifecycle_actions"], 1)
+
+        # Missing lifecycle API call must fail
+        broken_vue = """<template><div>Empty</div></template>
+<script setup lang="ts">
+async function loadInitialData() {
+  console.log('stub');
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/orders.ts": "export async function listOrders() { return fetch('/api/orders'); }\n",
+                    "web/src/views/OrderList.vue": broken_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            fail_kinds = {f.get("kind") for f in report["failures"]}
+            self.assertIn("missing_api_call", fail_kinds)
+
+    def test_detects_empty_and_stub_modal_open_close_cancel_ok_handlers(self):
+        actions = ACTIONS_HEADER + (
+            "PAGE-001,PAGE-001-M01,m1,modal,编辑弹窗-打开,open,local-ui,,,,"
+            "onModalOpen,TEST-001,N/A,,,打开弹窗\n"
+        )
+        broken_vue = """<template>
+  <el-dialog @open="onModalOpen" @close="() => {}">
+    <el-button @click="onModalCancel">取消</el-button>
+  </el-dialog>
+  <a-modal @ok="() => {}" @cancel="onModalCancel" />
+</template>
+<script setup lang="ts">
+const visible = ref(false);
+function onModalOpen() {
+  visible.value = true;
+}
+function onModalCancel() {
+  ElMessage.info('功能开发中');
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={"web/src/views/ModalPage.vue": broken_vue},
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("empty_handler", kinds)
+            self.assertIn("placeholder_toast_stub", kinds)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

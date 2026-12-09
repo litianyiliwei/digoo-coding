@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Verify that every functional UI control has a navigation or API action mapping.
+"""Verify that every functional UI control and page lifecycle event has an action and feedback mapping.
 
 Stage 07 inventories functional UI controls (buttons, dropdown buttons / menu
 items, selects/pickers, menus, tabs, table/pagination/sort/batch controls,
 switches, forms/search/reset, modals/confirm dialogs, uploads/exports, icons,
-links) in `design/ui-actions.csv`. Every row must map the control to exactly one
-action:
+links) and page lifecycle events (`element_type=lifecycle`: `onMounted`/`onLoad`,
+`onShow`/`onActivated`, `routeChange`, `onPullDownRefresh`/`onReachBottom`,
+`onBeforeRouteLeave`/`onBeforeUnmount`/`onUnload`) in `design/ui-actions.csv`.
+Every row must map to exactly one action:
 
   * navigate   -> `route` (address) plus `route_params` (input parameters)
   * api        -> `operation_id` that exists in `api/openapi.yaml`
-  * local-ui   -> pure presentation state with no business meaning (expand /
-                  collapse, tab switch, dialog open/close, local sort/filter of
-                  an already loaded view); the agent records it with a reason in
-                  `notes`, no user confirmation needed
+  * local-ui   -> pure presentation state or lifecycle guard/cleanup with no
+                  business API (expand/collapse, tab switch, dialog open/close,
+                  local sort/filter, unsaved-change leave guard, timer cleanup);
+                  the agent records it with a reason in `notes`, no user
+                  confirmation needed
   * local-only -> no navigation/API but with business meaning; requires
                   explicit user confirmation (`confirmation` + `approver` +
                   `confirmed_at`)
@@ -23,6 +26,13 @@ where the option list comes from:
   * `dict:<dictCode>`      -> baseline dictionary / enum
   * `static:<items>`       -> fixed static options / action items
   * `derived:<source>`     -> cascading parent field or loaded page state
+
+For `lifecycle` rows, both `event` (e.g. `onMounted`, `onLoad`, `onShow`,
+`routeChange`, `onPullDownRefresh`, `onReachBottom`, `onBeforeRouteLeave`,
+`onBeforeUnmount`) and `feedback` (observable UI feedback such as loading /
+skeleton, success render/toast/navigation, empty state/CTA, error toast/retry/
+rollback or leave-guard confirmation) are required. Non-lifecycle rows are also
+encouraged to record `feedback` and must not leave placeholders in it.
 
 A control with no mapping must stop the stage: the agent has to present the
 unmapped control to the user and record the user's confirmation. Coverage is
@@ -51,7 +61,7 @@ REQUIRED_COLUMNS = [
 ]
 ELEMENT_TYPES = {
     "button", "dropdown", "select", "menu", "tab", "icon", "link",
-    "form", "table", "pagination", "switch", "modal", "upload", "other",
+    "form", "table", "pagination", "switch", "modal", "upload", "lifecycle", "other",
 }
 OPTIONS_SOURCE_TYPES = {"dropdown", "select"}
 OPTIONS_SOURCE_RE = re.compile(r"^(api|dict|static|derived):(.+)$", re.I)
@@ -63,8 +73,8 @@ DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 ROUTE_RE = re.compile(r"(/[A-Za-z0-9_./:{}()\-\*]*|[A-Za-z][A-Za-z0-9_.:-]*)")
 INTERACTIVE_HINT = re.compile(
     r"按钮|下拉按钮|下拉菜单|下拉框|下拉|选择框|选择器|级联选择|菜单项|菜单|标签页|选项卡|"
-    r"开关|分页器|分页|上传按钮|导出按钮|图标|链接|控件|操作入口|"
-    r"button|dropdown|select|picker|cascader|menu-item|menu|tab|switch|pagination|upload|icon|link|control",
+    r"开关|分页器|分页|上传按钮|导出按钮|弹窗|对话框|抽屉|确认框|取消按钮|确定按钮|关闭按钮|图标|链接|控件|操作入口|"
+    r"button|dropdown|select|picker|cascader|menu-item|menu|tab|switch|pagination|upload|modal|dialog|drawer|popconfirm|icon|link|control",
     re.I,
 )
 NON_INTERACTIVE = re.compile(r"非交互|装饰|decorative|non-interactive", re.I)
@@ -152,7 +162,7 @@ def is_control_tag(tag: str, *, has_dropdown_items: bool = False) -> bool:
         # elements are already inventoried individually.
         return not has_dropdown_items
     if re.search(
-        r"<(el-|van-|u-|uni-|a-)?(menu-item|sidebar-item|tab-pane|switch|pagination|upload)(?=[\s/>])",
+        r"<(el-|van-|u-|uni-|a-)?(menu-item|sidebar-item|tab-pane|switch|pagination|upload|popconfirm)(?=[\s/>])",
         lower,
     ):
         return True
@@ -166,9 +176,12 @@ def is_control_tag(tag: str, *, has_dropdown_items: bool = False) -> bool:
             "@click", "@tap", "@change", "@command", "@select",
             "@current-change", "@size-change", "@sort-change", "@selection-change",
             "@tab-click", "@tab-change", "@confirm", "@submit",
+            "@open", "@opened", "@close", "@closed", "@cancel", "@ok",
             "v-on:click", "v-on:change", "v-on:command", "v-on:select", "v-on:submit",
+            "v-on:open", "v-on:opened", "v-on:close", "v-on:closed", "v-on:cancel", "v-on:confirm", "v-on:ok",
             "onclick=", "onclick={", "onchange=", "onchange={",
             "onselect=", "onselect={", "onsubmit=", "onsubmit={",
+            "onopen=", "onopen={", "onclose=", "onclose={", "oncancel=", "oncancel={", "onok=", "onok={",
         )
     ):
         return True
@@ -245,6 +258,8 @@ def main() -> int:
 
     seen: set[tuple[str, str]] = set()
     rows_by_page: dict[str, int] = {}
+    lifecycle_by_page: dict[str, int] = {}
+    pages_in_actions: set[str] = set()
     known_pages = {
         row.get("page_id", "") for row in layout if PAGE_RE.fullmatch(row.get("page_id", ""))
     }
@@ -272,7 +287,8 @@ def main() -> int:
         if key in seen:
             errors.append(f"{where}: duplicate row (each control is inventoried once)")
         seen.add(key)
-        rows_by_page[page] = rows_by_page.get(page, 0) + 1
+        if PAGE_RE.fullmatch(page):
+            pages_in_actions.add(page)
 
         label = row.get("label", "")
         if not label or has_placeholder(label):
@@ -280,6 +296,29 @@ def main() -> int:
         element_type = row.get("element_type", "").lower()
         if element_type not in ELEMENT_TYPES:
             errors.append(f"{where}: element_type must be one of {', '.join(sorted(ELEMENT_TYPES))}")
+
+        if element_type == "lifecycle":
+            lifecycle_by_page[page] = lifecycle_by_page.get(page, 0) + 1
+            event = row.get("event", "")
+            if not event or event.upper() in ("N/A", "-") or has_placeholder(event):
+                errors.append(
+                    f"{where}: lifecycle row requires a concrete `event` "
+                    "(e.g. onMounted, onLoad, onShow, onActivated, routeChange, "
+                    "onPullDownRefresh, onReachBottom, onBeforeRouteLeave, onBeforeUnmount)"
+                )
+            feedback = row.get("feedback", "")
+            if not feedback or feedback.upper() in ("N/A", "-") or has_placeholder(feedback):
+                errors.append(
+                    f"{where}: lifecycle row requires `feedback` "
+                    "(describe loading/success/empty/error/retry or guard feedback)"
+                )
+        else:
+            rows_by_page[page] = rows_by_page.get(page, 0) + 1
+            feedback = row.get("feedback", "")
+            if feedback and has_placeholder(feedback):
+                errors.append(
+                    f"{where}: feedback contains a placeholder; describe concrete UI feedback or leave empty"
+                )
 
         options_source = row.get("options_source", "")
         if element_type in OPTIONS_SOURCE_TYPES:
@@ -445,6 +484,16 @@ def main() -> int:
                 )
                 (errors if args.strict else warnings).append(message)
 
+    # Advisory coverage: remind authors to inventory page lifecycle events & feedback.
+    for page in sorted(pages_in_actions):
+        if lifecycle_by_page.get(page, 0) == 0:
+            warnings.append(
+                f"{page}: no page lifecycle event row (element_type=lifecycle) in ui-actions.csv; "
+                "inventory applicable lifecycle events (onMounted/onLoad/onShow/routeChange/"
+                "onPullDownRefresh/onReachBottom/onBeforeRouteLeave/onBeforeUnmount) with their "
+                "API/action and UI feedback"
+            )
+
     for warning in warnings:
         print("WARN:", warning)
     for error in errors:
@@ -453,9 +502,11 @@ def main() -> int:
         print(f"UI action check failed: {len(errors)} issue(s).")
         return 1
 
+    lifecycle_total = sum(lifecycle_by_page.values())
     print(
         "UI action check passed: "
-        f"{len(actions)} control(s) mapped to navigate/api/local-ui/local-only; "
+        f"{len(actions)} row(s) ({len(actions) - lifecycle_total} control(s), "
+        f"{lifecycle_total} lifecycle event(s)) mapped to navigate/api/local-ui/local-only; "
         f"{len(layout)} assertion row(s) cross-checked."
     )
     return 0

@@ -162,7 +162,7 @@ def collect_preflight_hints(step, change_id):
                 pages = sorted(set(re.findall(r'PAGE-\d{3}', text)))
                 if pages:
                     hints.append(
-                        f'Frozen UI pages ({len(pages)}): {", ".join(pages)} — map all controls (buttons, dropdowns/selects with options_source, menus with route+params, tabs, table/pagination/sort/batch, switches, search/reset/form, modals/confirm, upload/export, init/retry) in ui-actions.csv, cover every PAGE in test-cases.csv, and plan layout-mock-routes.json for API-driven pages.'
+                        f'Frozen UI pages ({len(pages)}): {", ".join(pages)} — map page lifecycle events (element_type=lifecycle: onMounted/onLoad/onShow/routeChange/onPullDownRefresh/onReachBottom/onBeforeRouteLeave/onBeforeUnmount with API/action + mandatory feedback), modal/drawer internal buttons & open/confirm/cancel/close events (with feedback), and all controls (buttons, dropdowns/selects with options_source, menus with route+params, tabs, table/pagination/sort/batch, switches, search/reset/form, upload/export, retry) in ui-actions.csv, cover every PAGE in test-cases.csv, and plan layout-mock-routes.json for API-driven pages.'
                     )
 
     elif step_num == '8' and change_id:
@@ -174,11 +174,13 @@ def collect_preflight_hints(step, change_id):
             local_cnt = sum(1 for r in actions if (r.get('action_type') or '').strip().lower() in ('local-ui', 'local-only'))
             dropdown_cnt = sum(1 for r in actions if (r.get('element_type') or '').strip().lower() in ('dropdown', 'select'))
             menu_cnt = sum(1 for r in actions if (r.get('element_type') or '').strip().lower() == 'menu')
+            lifecycle_cnt = sum(1 for r in actions if (r.get('element_type') or '').strip().lower() == 'lifecycle')
+            modal_cnt = sum(1 for r in actions if (r.get('element_type') or '').strip().lower() == 'modal')
             mock_exists = (design_dir / 'layout-mock-routes.json').is_file()
             hints.append(
                 f'UI wiring target: {len(actions)} control(s) in ui-actions.csv '
-                f'({api_cnt} api, {nav_cnt} navigate, {local_cnt} local; {dropdown_cnt} dropdown/select, {menu_cnt} menu) — '
-                f'implement every button, dropdown/select (with real options_source), menu/tab, table/pagination/switch/form/modal/upload/retry handler with real logic; '
+                f'({api_cnt} api, {nav_cnt} navigate, {local_cnt} local; {lifecycle_cnt} lifecycle, {modal_cnt} modal, {dropdown_cnt} dropdown/select, {menu_cnt} menu) — '
+                f'implement every lifecycle event (with API + feedback), modal/drawer internal button & open/confirm/cancel/close event, button, dropdown/select (with real options_source), menu/tab, table/pagination/switch/form/upload/retry handler with real logic; '
                 f'layout-mock-routes.json: {"present" if mock_exists else "absent (create if API-driven pages need deterministic layout fixtures)"}.'
             )
         tcs = _load_csv_rows_quiet(design_dir / 'test-cases.csv')

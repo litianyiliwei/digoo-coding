@@ -1,8 +1,13 @@
-page_id,platform,element_id,figma_node_id,element_type,label,event,action_type,route,route_params,operation_id,options_source,handler,test_id,confirmation,approver,confirmed_at,notes
-PAGE-001,web,PAGE-001-E06,login-submit,button,登录,click,navigate,/dashboard,NONE,,,handleLogin,TEST-001,N/A,,,登录成功后跳转首页；示例行，按实际 PAGE/元素替换
-PAGE-002,web,PAGE-002-E10,help.getContent.icon,icon,帮助,click,api,,,help.getContent,,showHelp,TEST-002,N/A,,,帮助图标调用内容接口；示例行，按实际 PAGE/元素替换
-PAGE-003,app,PAGE-003-E12,app-refresh,button,刷新,click,local-only,,,,,handleRefresh,TEST-003,CONFIRMED,产品负责人,2026-11-20,仅刷新当前列表，无跳转/API；必须由用户确认后填写确认人/日期
-PAGE-003,app,PAGE-003-E15,app-filter-toggle,button,展开筛选,click,local-ui,,,,,toggleFilterPanel,TEST-004,N/A,,,纯展示态（展开/收起、标签页切换、弹窗开关、本地排序/筛选视图），AI 自行登记理由即可，无需审批人
-PAGE-003,web,PAGE-003-E18,more-actions-dropdown,dropdown,更多操作-导出,command,api,,,report.export,static:导出|批量删除|重置密码,handleMoreCommand,TEST-005,N/A,,,下拉按钮/下拉菜单选项；dropdown/select 必须填 options_source（api:<opId>/dict:<code>/static:<项>/derived:<来源>）
-PAGE-003,web,PAGE-003-E19,status-filter-select,select,状态筛选,change,api,,,order.list,api:dict.listOrderStatus,handleStatusChange,TEST-006,N/A,,,筛选下拉框：选项来自字典接口 dict.listOrderStatus，变更后携带条件重新拉取列表并重置页码为 1
-PAGE-003,web,PAGE-003-E20,nav-menu-orders,menu,订单管理菜单,click,navigate,/orders,tab=pending,,,handleMenuSelect,TEST-007,N/A,,,侧边栏/顶部菜单项：写明跳转路径、入参及角色可见性/高亮规则；同理覆盖 tab/table/pagination/switch/form/modal/upload/重试等交互
+page_id,platform,element_id,figma_node_id,element_type,label,event,action_type,route,route_params,operation_id,options_source,feedback,handler,test_id,confirmation,approver,confirmed_at,notes
+PAGE-001,web,PAGE-001-L01,page-root,lifecycle,页面初始化加载,onMounted,api,,,order.list,,loading:表格骨架屏; success:渲染列表与总数; empty:展示空态与新建引导; error:错误提示条+重试按钮,loadInitialData,TEST-000,N/A,,,页面生命周期事件（如 onMounted/onLoad/onShow/routeChange/onPullDownRefresh/onReachBottom/onBeforeRouteLeave/onBeforeUnmount）；必须明确对应接口/动作与 feedback
+PAGE-001,web,PAGE-001-L02,page-root,lifecycle,离开未保存拦截,onBeforeRouteLeave,local-ui,,,,,,"dirty时弹出离开确认框；确认后释放草稿并跳转，取消则停留当前页",confirmLeavePage,TEST-000B,N/A,,,表单页离开前生命周期守卫；纯前端拦截态登记理由，无需审批人
+PAGE-001,web,PAGE-001-E06,login-submit,button,登录,click,navigate,/dashboard,NONE,,,loading:按钮禁用态; success:跳转首页并提示登录成功; error:表单顶部展示错误原因,handleLogin,TEST-001,N/A,,,登录成功后跳转首页；示例行，按实际 PAGE/元素替换
+PAGE-002,web,PAGE-002-E10,help.getContent.icon,icon,帮助,click,api,,,help.getContent,,loading:抽屉加载态; success:渲染帮助文档抽屉; error:Toast提示加载失败+重试,showHelp,TEST-002,N/A,,,帮助图标调用内容接口；示例行，按实际 PAGE/元素替换
+PAGE-003,app,PAGE-003-E12,app-refresh,button,刷新,click,local-only,,,,,success:重置本地视图并轻提示已刷新,handleRefresh,TEST-003,CONFIRMED,产品负责人,2026-11-20,仅刷新当前列表，无跳转/API；必须由用户确认后填写确认人/日期
+PAGE-003,app,PAGE-003-E15,app-filter-toggle,button,展开筛选,click,local-ui,,,,,success:展开/收起筛选面板并切换箭头方向,toggleFilterPanel,TEST-004,N/A,,,纯展示态（展开/收起、标签页切换、弹窗开关、本地排序/筛选视图），AI 自行登记理由即可，无需审批人
+PAGE-003,web,PAGE-003-E18,more-actions-dropdown,dropdown,更多操作-导出,command,api,,,report.export,static:导出|批量删除|重置密码,loading:导出中禁用按钮; success:触发文件下载并Toast提示; error:Toast提示导出失败原因,handleMoreCommand,TEST-005,N/A,,,下拉按钮/下拉菜单选项；dropdown/select 必须填 options_source（api:<opId>/dict:<code>/static:<项>/derived:<来源>）
+PAGE-003,web,PAGE-003-E19,status-filter-select,select,状态筛选,change,api,,,order.list,api:dict.listOrderStatus,loading:列表刷新加载态; success:按状态渲染列表并重置页码为1; empty:展示无匹配结果空态; error:保留原列表并Toast报错,handleStatusChange,TEST-006,N/A,,,筛选下拉框：选项来自字典接口 dict.listOrderStatus，变更后携带条件重新拉取列表并重置页码为 1
+PAGE-003,web,PAGE-003-E20,nav-menu-orders,menu,订单管理菜单,click,navigate,/orders,tab=pending,,,success:跳转订单页并高亮当前菜单项,handleMenuSelect,TEST-007,N/A,,,侧边栏/顶部菜单项：写明跳转路径、入参及角色可见性/高亮规则；同理覆盖 tab/table/pagination/switch/form/modal/upload/重试等交互
+PAGE-003,web,PAGE-003-M01,order-edit-dialog,modal,编辑订单弹窗-打开,open,api,,,order.getDetail,,loading:弹窗表单加载态; success:回填编辑表单; error:Toast提示加载失败并关闭弹窗,handleEditModalOpen,TEST-008,N/A,,,弹窗/抽屉打开事件：编辑态拉取最新详情并回填；弹窗内若有独立下拉/上传控件同样须逐项登记
+PAGE-003,web,PAGE-003-M02,order-edit-submit,button,编辑订单弹窗-保存,click,api,,,order.update,,loading:保存按钮禁用态; success:关闭弹窗+Toast保存成功+刷新父列表; error:保留弹窗并展示字段或顶部错误,handleEditModalSubmit,TEST-009,N/A,,,弹窗/抽屉内确定/保存按钮：校验表单、调接口、成功后关闭弹窗并刷新父页
+PAGE-003,web,PAGE-003-M03,order-edit-close,modal,编辑订单弹窗-取消/关闭,close,local-ui,,,,,未修改直接关闭并重置表单；已修改弹出放弃编辑确认框,handleEditModalClose,TEST-010,N/A,,,弹窗/抽屉取消按钮、右上角关闭与遮罩关闭事件：重置表单校验态或触发未保存确认

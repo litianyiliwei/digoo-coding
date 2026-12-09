@@ -72,7 +72,7 @@ NAV_CONSTRUCT_RE = re.compile(
 )
 
 INLINE_EMPTY_HANDLER_RE = re.compile(
-    r"""(?:@click|@tap|@change|@command|@select|@current-change|@size-change|@sort-change|@selection-change|@tab-click|@tab-change|@confirm|@submit|v-on:click|v-on:change|v-on:command|v-on:select|v-on:submit|onClick|onChange|onSelect|onSubmit)\s*=\s*(?:"""
+    r"""(?:@click|@tap|@change|@command|@select|@current-change|@size-change|@sort-change|@selection-change|@tab-click|@tab-change|@confirm|@submit|@open|@opened|@close|@closed|@cancel|@ok|v-on:click|v-on:change|v-on:command|v-on:select|v-on:submit|v-on:open|v-on:opened|v-on:close|v-on:closed|v-on:cancel|v-on:confirm|v-on:ok|onClick|onChange|onSelect|onSubmit|onOpen|onClose|onCancel|onOk)\s*=\s*(?:"""
     r""""\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*"|"""
     r"""'\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*'|"""
     r""""\s*(?:async\s+)?function\s*\([^)]*\)\s*\{\s*\}\s*"|"""
@@ -83,7 +83,7 @@ INLINE_EMPTY_HANDLER_RE = re.compile(
 )
 
 TEMPLATE_HANDLER_BIND_RE = re.compile(
-    r"""(?:@click|@tap|@change|@command|@select|@current-change|@size-change|@sort-change|@selection-change|@tab-click|@tab-change|@confirm|@submit|v-on:click|v-on:change|v-on:command|v-on:select|v-on:submit|onClick|onChange|onSelect|onSubmit)\s*=\s*(?:["']\s*([A-Za-z_$][\w$]*)(?:\s*\([^)]*\))?\s*["']|\{\s*([A-Za-z_$][\w$]*)\s*\})"""
+    r"""(?:@click|@tap|@change|@command|@select|@current-change|@size-change|@sort-change|@selection-change|@tab-click|@tab-change|@confirm|@submit|@open|@opened|@close|@closed|@cancel|@ok|v-on:click|v-on:change|v-on:command|v-on:select|v-on:submit|v-on:open|v-on:opened|v-on:close|v-on:closed|v-on:cancel|v-on:confirm|v-on:ok|onClick|onChange|onSelect|onSubmit|onOpen|onClose|onCancel|onOk)\s*=\s*(?:["']\s*([A-Za-z_$][\w$]*)(?:\s*\([^)]*\))?\s*["']|\{\s*([A-Za-z_$][\w$]*)\s*\})"""
 )
 
 TOAST_CALL_RE = re.compile(
@@ -1152,6 +1152,7 @@ def main() -> int:
     api_count = 0
     nav_count = 0
     local_count = 0
+    lifecycle_count = 0
     csv_handlers: set[str] = set()
     has_form_or_submit = False
 
@@ -1178,6 +1179,8 @@ def main() -> int:
         else:
             csv_handlers.add(handler)
 
+        if element_type == "lifecycle":
+            lifecycle_count += 1
         if element_type == "form" or event == "submit":
             has_form_or_submit = True
 
@@ -1454,6 +1457,7 @@ def main() -> int:
             "api_actions": api_count,
             "navigate_actions": nav_count,
             "local_actions": local_count,
+            "lifecycle_actions": lifecycle_count,
             "passed": passed_actions,
             "failed": len(remaining_failures),
             "anti_patterns": len(anti_patterns),

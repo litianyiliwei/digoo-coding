@@ -76,10 +76,10 @@
 - Local/server state ownership and component responsibilities.
 
 ### Event Handling
-- Handler behavior notes for every button, dropdown button / menu item & select/picker (including `options_source`: `api:<opId>`/`dict`/`static`/`derived`), menu (`route` + `route_params` + visibility), tab, table row/pagination/sort/batch control, switch, search/reset/form submit, modal/drawer/confirm dialog, upload/export, icon, link, and page init/retry referencing `design/ui-actions.csv` by `element_id`; verified by `python scripts/check-ui-actions.py --change <change-id> --strict`.
+- Handler behavior and UI feedback notes for **page lifecycle events** (`element_type=lifecycle`: `onMounted`/`onLoad` initial fetch, `onShow`/`onActivated` return refresh, `routeChange`/query-param watch, `onPullDownRefresh`/`onReachBottom`, `onBeforeRouteLeave`/`onBeforeUnmount`/`onUnload` guard/cleanup — each mapping its API/action and `feedback`: loading/skeleton, success render/toast/navigation, empty state/CTA, error toast/retry/rollback), **modals / drawers / confirm dialogs** (every internal button, form/select control, `open`/`opened` detail fetch, `ok`/`confirm`/`submit` save + close + parent refresh, and `cancel`/`close`/mask-close reset or dirty guard with `feedback`), and **every interactive control** (buttons, dropdown buttons / menu items & selects/pickers with `options_source`: `api:<opId>`/`dict`/`static`/`derived`, menus with `route` + `route_params` + visibility, tabs, table row/pagination/sort/batch controls, switches, search/reset/form submit, upload/export, icons, links) referencing `design/ui-actions.csv` by `element_id`; verified by `python scripts/check-ui-actions.py --change <change-id> --strict`.
 
 ### State Coverage
-- Default, loading, empty, error, permission-denied, and platform-specific states (consistent with `design/figma-audit.md`).
+- Default, loading, empty, error, permission-denied, and platform-specific states (consistent with `design/figma-audit.md` and `feedback` declarations in `design/ui-actions.csv`).
 
 ### Test Mapping
 - Reference `design/test-cases.csv` for frontend unit/component/e2e coverage.

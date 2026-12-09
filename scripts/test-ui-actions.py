@@ -343,6 +343,165 @@ class UiActionsTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("interactive control(s)", result.stdout)
 
+    def test_lifecycle_event_with_api_and_feedback_passes(self):
+        header = (
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,options_source,feedback,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        actions = header + (
+            "PAGE-001,PAGE-001-L01,page-root,lifecycle,页面初始化加载,onMounted,api,,,help.getContent,,"
+            "loading:骨架屏; success:渲染内容; empty:展示空态; error:提示失败并展示重试,"
+            "loadInitialData,TEST-001,N/A,,,页面挂载时拉取数据\n"
+            "PAGE-001,PAGE-001-L02,page-root,lifecycle,离开未保存拦截,onBeforeRouteLeave,local-ui,,,,,"
+            "dirty时弹出离开确认框,"
+            "confirmLeave,TEST-002,N/A,,,表单未保存离开确认守卫\n"
+            "PAGE-001,PAGE-001-E06,3:17,button,登录,click,navigate,/dashboard,NONE,,,"
+            "loading:按钮禁用; success:跳转首页,"
+            "handleLogin,TEST-001,N/A,,,登录成功后跳转首页\n"
+        )
+        layout = (
+            "page_id,element_id,figma_node_id,dom_selector,notes\n"
+            "PAGE-001,PAGE-001-E06,3:17,.login-button,登录按钮\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            write_change(Path(tmp), actions=actions, layout=layout, page_two=None)
+            result = run_checker(Path(tmp))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("2 lifecycle event(s)", result.stdout)
+            self.assertNotIn("no page lifecycle event row", result.stdout)
+
+    def test_lifecycle_requires_event_and_feedback(self):
+        header = (
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,options_source,feedback,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        # Missing feedback on lifecycle row
+        with tempfile.TemporaryDirectory() as tmp:
+            actions = header + (
+                "PAGE-001,PAGE-001-L01,page-root,lifecycle,页面初始化加载,onMounted,api,,,help.getContent,,,"
+                "loadInitialData,TEST-001,N/A,,,页面挂载时拉取数据\n"
+            )
+            write_change(Path(tmp), actions=actions, layout=None, page_one=None, page_two=None)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("lifecycle row requires `feedback`", result.stdout)
+
+        # Missing event on lifecycle row
+        with tempfile.TemporaryDirectory() as tmp:
+            actions = header + (
+                "PAGE-001,PAGE-001-L01,page-root,lifecycle,页面初始化加载,,api,,,help.getContent,,"
+                "loading:骨架屏; success:渲染内容,"
+                "loadInitialData,TEST-001,N/A,,,页面挂载时拉取数据\n"
+            )
+            write_change(Path(tmp), actions=actions, layout=None, page_one=None, page_two=None)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("lifecycle row requires a concrete `event`", result.stdout)
+
+        # Placeholder feedback on non-lifecycle row fails
+        with tempfile.TemporaryDirectory() as tmp:
+            actions = header + (
+                "PAGE-001,PAGE-001-E06,3:17,button,登录,click,navigate,/dashboard,NONE,,,待补充,"
+                "handleLogin,TEST-001,N/A,,,登录成功后跳转首页\n"
+            )
+            write_change(Path(tmp), actions=actions, layout=None, page_one=None, page_two=None)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("feedback contains a placeholder", result.stdout)
+
+    def test_lifecycle_row_does_not_mask_missing_interactive_controls(self):
+        header = (
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,options_source,feedback,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        # PAGE-001 has 2 buttons in figma-code, but only 1 button + 1 lifecycle row in CSV -> must FAIL
+        actions = header + (
+            "PAGE-001,PAGE-001-L01,page-root,lifecycle,页面初始化,onMounted,api,,,help.getContent,,"
+            "loading:骨架屏; success:渲染内容,"
+            "loadInit,TEST-001,N/A,,,初始化\n"
+            "PAGE-001,PAGE-001-E06,3:17,button,登录,click,navigate,/dashboard,NONE,,,"
+            "success:跳转首页,"
+            "handleLogin,TEST-001,N/A,,,登录\n"
+        )
+        code = """<template>
+  <el-button data-node-id="3:17" @click="handleLogin">登录</el-button>
+  <el-button data-node-id="3:18" @click="openDialog">忘记密码</el-button>
+</template>
+"""
+        layout = (
+            "page_id,element_id,figma_node_id,dom_selector,notes\n"
+            "PAGE-001,PAGE-001-E06,3:17,.login-button,登录按钮\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            write_change(Path(tmp), actions=actions, layout=layout, page_one=code, page_two=None)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("has 2 interactive control(s) but ui-actions.csv inventories 1", result.stdout)
+
+    def test_modal_drawer_and_popconfirm_controls_and_events_detected(self):
+        # Modal/drawer/popconfirm events in figma-code must be inventoried
+        with tempfile.TemporaryDirectory() as tmp:
+            code = """<template>
+  <el-dialog @open="onModalOpen" @close="onModalClose">
+    <el-button @click="onModalSave">保存</el-button>
+    <el-button @click="onModalCancel">取消</el-button>
+  </el-dialog>
+  <el-popconfirm @confirm="onDeleteConfirm" />
+</template>
+"""
+            write_change(Path(tmp), page_one=code)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("has 4 interactive control(s)", result.stdout)
+
+        # Uninventoried modal/drawer hint in figma-layout.csv fails
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = LAYOUT_VALID + "PAGE-003,PAGE-003-M01,8:1,.edit-drawer,编辑抽屉\n"
+            write_change(Path(tmp), layout=layout)
+            result = run_checker(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("looks interactive but has no ui-actions.csv row", result.stdout)
+
+        # Properly inventoried modal open/save/cancel/popconfirm passes
+        header = (
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,options_source,feedback,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        actions = header + (
+            "PAGE-001,PAGE-001-M01,m1,modal,编辑弹窗-打开,open,api,,,help.getContent,,"
+            "loading:表单加载态; success:回填表单; error:Toast报错并关闭,"
+            "onModalOpen,TEST-001,N/A,,,弹窗打开拉取详情\n"
+            "PAGE-001,PAGE-001-M02,m2,button,编辑弹窗-保存,click,api,,,help.getContent,,"
+            "loading:按钮禁用; success:关闭弹窗并刷新父列表; error:保留弹窗提示错误,"
+            "onModalSave,TEST-001,N/A,,,弹窗内保存按钮\n"
+            "PAGE-001,PAGE-001-M03,m3,button,编辑弹窗-取消,click,local-ui,,,,,"
+            "重置表单并关闭弹窗,"
+            "onModalCancel,TEST-002,N/A,,,弹窗内取消按钮\n"
+            "PAGE-001,PAGE-001-M04,m4,modal,删除二次确认,confirm,api,,,help.getContent,,"
+            "loading:确认中; success:Toast删除成功并刷新列表; error:Toast报错,"
+            "onDeleteConfirm,TEST-002,N/A,,,删除确认框\n"
+        )
+        code = """<template>
+  <el-dialog @open="onModalOpen">
+    <el-button @click="onModalSave">保存</el-button>
+    <el-button @click="onModalCancel">取消</el-button>
+  </el-dialog>
+  <el-popconfirm @confirm="onDeleteConfirm" />
+</template>
+"""
+        layout = (
+            "page_id,element_id,figma_node_id,dom_selector,notes\n"
+            "PAGE-001,PAGE-001-M01,m1,.edit-dialog,编辑弹窗\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            write_change(Path(tmp), actions=actions, layout=layout, page_one=code, page_two=None)
+            result = run_checker(Path(tmp))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
