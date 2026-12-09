@@ -751,6 +751,126 @@ const handleSubmit = () => (submitted.value = true);
                 f"Expected invalid_action_type failure, got: {report['failures']}",
             )
 
+    def test_orphan_api_export_reported_and_can_fail_strictly(self):
+        actions = ACTIONS_HEADER + (
+            "PAGE-001,PAGE-001-E01,1:1,button,登录,click,api,,,loginByPassword,"
+            "submitLogin,TEST-001,N/A,,,登录\n"
+        )
+        api_file = """export const loginByPassword = (m: string, p: string) => fetch('/api/login');
+export const switchIdentity = (id: number) => fetch(`/api/identities/${id}/activate`);
+"""
+        vue_page = """<template><el-button @click="submitLogin">登录</el-button></template>
+<script setup lang="ts">
+import { loginByPassword } from '@/api/account';
+async function submitLogin() {
+  const res = await loginByPassword('13800000000', 'Admin@12345');
+  token.value = res.token;
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/account.ts": api_file,
+                    "web/src/views/Login.vue": vue_page,
+                },
+            )
+            res_warn = run_checker(root)
+            self.assertEqual(res_warn.returncode, 0, res_warn.stdout + res_warn.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            self.assertEqual(report["summary"]["orphan_apis"], 1)
+            self.assertEqual(report["orphan_apis"][0]["symbol"], "switchIdentity")
+
+            res_fail = run_checker(root, "--fail-on-orphan-apis")
+            self.assertEqual(res_fail.returncode, 1, res_fail.stdout + res_fail.stderr)
+            report_fail = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            self.assertEqual(report_fail["verdict"], "FAIL")
+            self.assertTrue(
+                any(a.get("kind") == "orphan_api_export" for a in report_fail["anti_patterns"])
+            )
+
+    def test_detects_missing_dom_target_and_dead_javascript_link(self):
+        actions = ACTIONS_HEADER + (
+            "PAGE-001,PAGE-001-E01,1:1,button,新增,click,local-ui,,,,"
+            "openForm,TEST-001,N/A,,,打开弹窗\n"
+        )
+        broken_vue = """<template>
+  <a class="home-link" href="javascript:;">首页</a>
+  <button id="btn-add">新增</button>
+  <div class="mask" id="mask-real"></div>
+</template>
+<script setup lang="ts">
+function openForm() {
+  showMask('mask-missing', true);
+}
+bind('#btn-missing', openForm, []);
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={"web/src/views/Broken.vue": broken_vue},
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("missing_dom_target", kinds)
+            self.assertIn("dead_javascript_link", kinds)
+            missing_ids = {a.get("dom_id") for a in report["anti_patterns"] if a.get("kind") == "missing_dom_target"}
+            self.assertEqual(missing_ids, {"mask-missing", "btn-missing"})
+
+    def test_detects_unpopulated_empty_select_without_script_binding(self):
+        actions = ACTIONS_HEADER + (
+            "PAGE-001,PAGE-001-E01,1:1,button,打开,click,local-ui,,,,"
+            "openForm,TEST-001,N/A,,,打开弹窗\n"
+        )
+        vue_page = """<template>
+  <button id="btn-open">打开</button>
+  <select id="sel-populated"></select>
+  <select id="sel-empty"></select>
+</template>
+<script setup lang="ts">
+function openForm() {
+  setSelectOptions('sel-populated', [{ value: '1', label: 'One' }]);
+}
+bind('#btn-open', openForm, []);
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={"web/src/views/FormPage.vue": vue_page},
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            unpopulated = [a for a in report["anti_patterns"] if a.get("kind") == "unpopulated_select"]
+            self.assertEqual(len(unpopulated), 1)
+            self.assertEqual(unpopulated[0]["select_id"], "sel-empty")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
