@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -498,7 +499,12 @@ def run_tool(
             if os.name != "nt":
                 spawn_kwargs["start_new_session"] = True
             try:
-                process = subprocess.Popen(tokens, **spawn_kwargs)
+                exec_tokens = list(tokens)
+                if os.name == "nt" and exec_tokens:
+                    resolved_exe = shutil.which(exec_tokens[0])
+                    if resolved_exe:
+                        exec_tokens[0] = resolved_exe
+                process = subprocess.Popen(exec_tokens, **spawn_kwargs)
             except (OSError, ValueError) as exc:
                 blocked_reason = f"failed to execute {tokens[0]!r}: {exc}"
                 append_log(log_handle, "(execution failed)")

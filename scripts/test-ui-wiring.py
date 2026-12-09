@@ -145,9 +145,11 @@ export async function deleteRole(id: string) {
   <el-form :model="query">
     <el-input v-model="query.keyword" />
     <el-button @click="loadRoles">查询</el-button>
-    <el-button @click="handleDelete(row.id)">删除</el-button>
-    <el-button @click="goDetail(row.id)">详情</el-button>
     <el-button @click="toggleFilter">展开</el-button>
+    <div v-for="row in roles" :key="row.id">
+      <el-button @click="handleDelete(row.id)">删除</el-button>
+      <el-button @click="goDetail(row.id)">详情</el-button>
+    </div>
   </el-form>
 </template>
 <script setup lang="ts">
@@ -980,6 +982,147 @@ function onStatusChange(val: string) {
                 files={
                     "web/src/api/dict.ts": "export async function listStatusOptions() { return fetch('/api/dict/status'); }\n",
                     "web/src/views/ListPage.vue": good_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_detects_unbound_template_menu_table_modal_and_button(self):
+        actions = ACTIONS_HEADER + (
+            "PAGE-001,PAGE-001-E01,1:1,button,打开,click,local-ui,,,,"
+            "openForm,TEST-001,N/A,,,打开弹窗\n"
+        )
+        bad_vue = """<template>
+  <aside class="sidebar">
+    <div class="tree" id="tree">
+      <div class="leaf" data-sub="人员管理">人员管理</div>
+    </div>
+  </aside>
+  <button class="icon-btn" title="收起菜单"></button>
+  <button id="btn-unbound">未绑定按钮</button>
+  <table>
+    <tbody id="tbody">
+      <tr><td><a data-act="edit">编辑</a></td></tr>
+    </tbody>
+  </table>
+  <div class="mask" id="mask-form">
+    <button id="fm-ok" @click="openForm">保存</button>
+  </div>
+</template>
+<script setup lang="ts">
+const open = ref(false);
+function openForm() {
+  open.value = true;
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={"web/src/views/UnboundPage.vue": bad_vue},
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("unbound_menu_tree", kinds)
+            self.assertIn("unbound_table_actions", kinds)
+            self.assertIn("unbound_modal", kinds)
+            self.assertIn("unbound_button", kinds)
+
+    def test_detects_static_table_rows_and_unrendered_api_state(self):
+        actions = ACTIONS_HEADER + (
+            "PAGE-001,PAGE-001-E01,1:1,button,查询,click,api,,,org.listOrgs,"
+            "loadOrgs,TEST-001,N/A,,,加载组织列表\n"
+        )
+        bad_vue = """<template>
+  <button id="btn-q" @click="loadOrgs">查询</button>
+  <table>
+    <tbody id="tbody" @click="onRowClick">
+      <tr data-i="0"><td>静态组织A</td><td><a data-act="edit">编辑</a></td></tr>
+      <tr data-i="1"><td>静态组织B</td><td><a data-act="edit">编辑</a></td></tr>
+    </tbody>
+  </table>
+</template>
+<script setup lang="ts">
+import { ref } from 'vue';
+import { listOrgs } from '../api/org';
+
+const orgList = ref<Record<string, unknown>[]>([]);
+
+async function loadOrgs() {
+  orgList.value = await listOrgs();
+}
+
+function onRowClick() {
+  return orgList.value.length;
+}
+</script>
+"""
+        good_vue = """<template>
+  <button id="btn-q" @click="loadOrgs">查询</button>
+  <table>
+    <tbody id="tbody" @click="onRowClick">
+      <tr v-for="(item, idx) in filteredOrgs" :key="idx" :data-i="idx">
+        <td>{{ item.name }}</td>
+        <td><a data-act="edit">编辑</a></td>
+      </tr>
+    </tbody>
+  </table>
+</template>
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { listOrgs } from '../api/org';
+
+const orgList = ref<Record<string, unknown>[]>([]);
+const filteredOrgs = computed(() => orgList.value);
+
+async function loadOrgs() {
+  orgList.value = await listOrgs();
+}
+
+function onRowClick() {
+  return filteredOrgs.value.length;
+}
+</script>
+"""
+        api_ts = "export async function listOrgs() { return []; }\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/org.ts": api_ts,
+                    "web/src/views/OrgPage.vue": bad_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("static_table_rows", kinds)
+            self.assertIn("unrendered_api_state", kinds)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/org.ts": api_ts,
+                    "web/src/views/OrgPage.vue": good_vue,
                 },
             )
             result = run_checker(root)

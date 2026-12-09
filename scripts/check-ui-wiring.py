@@ -1006,6 +1006,252 @@ def find_dead_javascript_links(stripped_files: dict[str, str]) -> list[dict]:
     return findings
 
 
+TREE_CONTAINER_RE = re.compile(r"<div([^>]*\bid\s*=\s*['\"]tree['\"][^>]*)>", re.I)
+TBODY_BLOCK_RE = re.compile(r"<tbody([^>]*)>([\s\S]*?)</tbody>", re.I)
+ROW_ACTION_ANCHOR_RE = re.compile(
+    r"<a([^>]*\bdata-(?:act|edit|perm|pick|toggle|del)\b[^>]*)>", re.I
+)
+MODAL_MASK_RE = re.compile(
+    r"<div([^>]*\bclass\s*=\s*['\"][^'\"]*\bmask\b[^'\"]*['\"][^>]*)>", re.I
+)
+MODAL_VISIBILITY_ATTR_RE = re.compile(r"(?::class|v-bind:class|v-show|v-if)\s*=", re.I)
+BUTTON_OPEN_TAG_RE = re.compile(r"<button([^>]*)>", re.I)
+
+
+def find_unbound_template_controls(stripped_files: dict[str, str]) -> list[dict]:
+    """Detect unbound Vue <template> menus, table row actions, modal masks, and id-bearing buttons."""
+    findings: list[dict] = []
+    for rel, text in sorted(stripped_files.items()):
+        if Path(rel).suffix.lower() != ".vue":
+            continue
+        tpl_m = SFC_TEMPLATE_RE.search(text)
+        if not tpl_m:
+            continue
+        tpl = tpl_m.group(1)
+        tpl_offset = tpl_m.start(1)
+        scr_m = SFC_SCRIPT_RE.search(text)
+        scr = scr_m.group(1) if scr_m else ""
+
+        # 1. Sidebar menu tree (#tree) containing .leaf items must have @click or script binding
+        for m in TREE_CONTAINER_RE.finditer(tpl):
+            attrs = m.group(1)
+            if INLINE_CLICK_ATTR_RE.search(attrs):
+                continue
+            has_leaf_click = bool(
+                re.search(r"<[^>]*class\s*=\s*['\"][^'\"]*\bleaf\b[^'\"]*['\"][^>]*(?:@click|v-on:click)", tpl, re.I)
+            )
+            has_script_bind = bool(
+                re.search(r"(?:bindSidebar|#tree|\.leaf)", scr)
+                and re.search(r"addEventListener|bindSidebar", scr)
+            )
+            if not has_leaf_click and not has_script_bind:
+                line_no = text.count("\n", 0, tpl_offset + m.start()) + 1
+                findings.append({
+                    "kind": "unbound_menu_tree",
+                    "file": rel,
+                    "line": line_no,
+                    "message": (
+                        f"{rel}:{line_no}: sidebar menu tree '#tree' has no @click navigation "
+                        "binding in <template> or <script>"
+                    ),
+                })
+
+        # 2. Table row action links (<a data-act/edit/perm/toggle>) inside <tbody>
+        for tb_m in TBODY_BLOCK_RE.finditer(tpl):
+            tb_attrs, tb_body = tb_m.group(1), tb_m.group(2)
+            if INLINE_CLICK_ATTR_RE.search(tb_attrs):
+                continue
+            action_anchors = list(ROW_ACTION_ANCHOR_RE.finditer(tb_body))
+            if not action_anchors:
+                continue
+            if all(INLINE_CLICK_ATTR_RE.search(a.group(1)) for a in action_anchors):
+                continue
+            has_script_delegate = bool(
+                re.search(r"addEventListener", scr)
+                and re.search(r"data-act|data-edit|data-perm|data-toggle|#tbody", scr)
+            )
+            if not has_script_delegate:
+                line_no = text.count("\n", 0, tpl_offset + tb_m.start()) + 1
+                findings.append({
+                    "kind": "unbound_table_actions",
+                    "file": rel,
+                    "line": line_no,
+                    "message": (
+                        f"{rel}:{line_no}: table row action links inside <tbody> have no "
+                        "@click binding (direct or delegated)"
+                    ),
+                })
+
+        # 3. Modal mask overlays (<div class="mask" id="...">) must have reactive visibility
+        for m in MODAL_MASK_RE.finditer(tpl):
+            attrs = m.group(1)
+            if MODAL_VISIBILITY_ATTR_RE.search(attrs):
+                continue
+            id_m = ID_ATTR_RE.search(attrs)
+            mask_id = id_m.group(1).strip() if id_m else ""
+            bound_in_script = bool(
+                mask_id and re.search(rf"""['"]#?{re.escape(mask_id)}['"]""", scr)
+            )
+            if not bound_in_script:
+                line_no = text.count("\n", 0, tpl_offset + m.start()) + 1
+                label = f"#{mask_id}" if mask_id else ".mask"
+                findings.append({
+                    "kind": "unbound_modal",
+                    "file": rel,
+                    "line": line_no,
+                    "message": (
+                        f"{rel}:{line_no}: modal container {label} has no reactive visibility "
+                        "binding (:class / v-show / v-if) and is never toggled in <script>"
+                    ),
+                })
+
+        # 4. Buttons with explicit id (non-disabled) or sidebar collapse icon-btn must have @click
+        for m in BUTTON_OPEN_TAG_RE.finditer(tpl):
+            attrs = m.group(1)
+            if INLINE_CLICK_ATTR_RE.search(attrs):
+                continue
+            if re.search(r"\bdisabled\b", attrs, re.I):
+                continue
+            id_m = ID_ATTR_RE.search(attrs)
+            btn_id = id_m.group(1).strip() if id_m else ""
+            is_collapse_btn = bool(
+                re.search(r"\bclass\s*=\s*['\"][^'\"]*\bicon-btn\b", attrs, re.I)
+            )
+            if not btn_id and not is_collapse_btn:
+                continue
+            if btn_id and re.search(rf"""['"]#?{re.escape(btn_id)}['"]""", scr):
+                continue
+            line_no = text.count("\n", 0, tpl_offset + m.start()) + 1
+            label = f"#{btn_id}" if btn_id else ".icon-btn"
+            findings.append({
+                "kind": "unbound_button",
+                "file": rel,
+                "line": line_no,
+                "message": (
+                    f"{rel}:{line_no}: button {label} has no click event binding in "
+                    "<template> or <script>"
+                ),
+            })
+
+    return findings
+
+
+REACTIVE_ARRAY_REF_RE = re.compile(
+    r"\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*ref(?:<[^()]*>)?\(\s*\[\s*\]\s*\)"
+)
+COMPUTED_DECL_RE = re.compile(
+    r"\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*computed\s*\("
+)
+FUNC_DECL_START_RE = re.compile(
+    r"\b(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("
+)
+IDENT_TOKEN_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
+IGNORED_ARRAY_STATE_RE = re.compile(
+    r"^(?:selected|checked|expanded|pending|active|error|warning|toast)|Ids$",
+    re.I,
+)
+
+
+def _extract_balanced_span(text: str, open_pos: int, open_ch: str, close_ch: str) -> str:
+    depth = 0
+    for idx in range(open_pos, len(text)):
+        ch = text[idx]
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return text[open_pos : idx + 1]
+    return text[open_pos:]
+
+
+def find_static_template_data_antipatterns(stripped_files: dict[str, str]) -> list[dict]:
+    """Detect Vue SFCs that fetch API data in <script> but still render static prototype rows/unrendered list state."""
+    findings: list[dict] = []
+    for rel, text in sorted(stripped_files.items()):
+        if not rel.lower().endswith(".vue"):
+            continue
+        tpl_m = SFC_TEMPLATE_RE.search(text)
+        if not tpl_m:
+            continue
+        tpl = tpl_m.group(1)
+        tpl_offset = tpl_m.start(1)
+        scr_m = SFC_SCRIPT_RE.search(text)
+        scr = scr_m.group(1) if scr_m else ""
+        scr_offset = scr_m.start(1) if scr_m else 0
+        if not scr:
+            continue
+
+        # 1. Static hardcoded <tr> rows inside <tbody> without v-for when <script> calls async APIs
+        if re.search(r"\bawait\b", scr):
+            for m in TBODY_BLOCK_RE.finditer(tpl):
+                attrs, body = m.group(1), m.group(2)
+                if re.search(r"\bv-for\s*=", body, re.I):
+                    continue
+                tr_count = len(re.findall(r"<tr(?=[\s>])", body, re.I))
+                looks_like_data_table = bool(
+                    re.search(
+                        r"""\b(?:id\s*=\s*['"]tbody['"]|data-i\s*=|data-act\s*=|data-edit\s*=)""",
+                        attrs + " " + body,
+                        re.I,
+                    )
+                )
+                if tr_count >= 3 or (tr_count >= 2 and looks_like_data_table):
+                    line_no = text.count("\n", 0, tpl_offset + m.start()) + 1
+                    findings.append({
+                        "kind": "static_table_rows",
+                        "file": rel,
+                        "line": line_no,
+                        "message": (
+                            f"{rel}:{line_no}: <tbody> contains {tr_count} hardcoded static <tr> rows "
+                            "without v-for while <script> fetches async API data; replace static "
+                            "prototype rows with reactive v-for rendering"
+                        ),
+                    })
+
+        # 2. Array ref([]) populated in <script setup> but never rendered in <template> (directly or via computed/helper)
+        if re.search(r"<script\b[^>]*\bsetup\b", text, re.I):
+            rendered_symbols = set(IDENT_TOKEN_RE.findall(tpl))
+            symbol_deps: dict[str, set[str]] = {}
+            for cm in COMPUTED_DECL_RE.finditer(scr):
+                cname = cm.group(1)
+                span = _extract_balanced_span(scr, cm.end() - 1, "(", ")")
+                symbol_deps.setdefault(cname, set()).update(IDENT_TOKEN_RE.findall(span))
+            # Propagate template-referenced symbols backwards through computed definitions only
+            # (event handlers like @click="loadOrgs" populate state but do NOT render it)
+            for _ in range(4):
+                added = False
+                for sym, deps in symbol_deps.items():
+                    if sym in rendered_symbols:
+                        before = len(rendered_symbols)
+                        rendered_symbols.update(deps)
+                        if len(rendered_symbols) > before:
+                            added = True
+                if not added:
+                    break
+
+            for rm in REACTIVE_ARRAY_REF_RE.finditer(scr):
+                var_name = rm.group(1)
+                if IGNORED_ARRAY_STATE_RE.search(var_name):
+                    continue
+                if not re.search(rf"\b{re.escape(var_name)}\.value\s*=", scr):
+                    continue
+                if var_name not in rendered_symbols:
+                    line_no = text.count("\n", 0, scr_offset + rm.start()) + 1
+                    findings.append({
+                        "kind": "unrendered_api_state",
+                        "file": rel,
+                        "line": line_no,
+                        "message": (
+                            f"{rel}:{line_no}: reactive list state {var_name!r} is populated in "
+                            "<script> but never rendered in <template> (directly or via computed); "
+                            "API responses will not refresh the UI"
+                        ),
+                    })
+
+    return findings
+
+
 def find_orphan_api_exports(
     api_files: dict[str, str],
     caller_files: dict[str, str],
@@ -1390,6 +1636,8 @@ def main() -> int:
     anti_patterns.extend(find_missing_dom_targets(stripped_files))
     anti_patterns.extend(find_unpopulated_selects(stripped_files))
     anti_patterns.extend(find_dead_javascript_links(stripped_files))
+    anti_patterns.extend(find_unbound_template_controls(stripped_files))
+    anti_patterns.extend(find_static_template_data_antipatterns(stripped_files))
 
     orphan_apis = find_orphan_api_exports(api_files, caller_files)
     if args.fail_on_orphan_apis:

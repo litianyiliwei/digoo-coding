@@ -404,7 +404,7 @@ def verify(args: argparse.Namespace) -> int:
                 )
                 return 1
         elif _is_cross_stack_change(affected_stacks, _ui_is_declared(base, change_id)):
-            policy = gates.get("policy") if isinstance(gates, dict) and isinstance(gates.get("policy"), dict) else {}
+            policy = gates_doc.get("policy") if isinstance(gates_doc, dict) and isinstance(gates_doc.get("policy"), dict) else {}
             require_cross_smoke = bool(getattr(args, "require_smoke", False) or policy.get("require_cross_stack_smoke"))
             msg = (
                 "cross-stack Change (backend + frontend) has no smoke.command configured in "
