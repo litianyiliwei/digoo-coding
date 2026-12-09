@@ -525,6 +525,40 @@ class FigmaLayoutMockTests(unittest.TestCase):
             self.assertEqual(cm3.exception.code, 2)
             self.assertIn("BLOCKED:", err_buf.getvalue())
 
+    def test_check_route_redirect_detects_silent_redirects(self) -> None:
+        self.assertIsNone(
+            MOD.check_route_redirect("/system/organization", "http://localhost:5173/system/organization")
+        )
+        self.assertIsNone(
+            MOD.check_route_redirect("/system/organization", "http://localhost:5173/system/organization?tab=1")
+        )
+        self.assertIsNone(
+            MOD.check_route_redirect("#/pages/system/login", "http://localhost:5174/#/pages/system/login")
+        )
+        msg = MOD.check_route_redirect("/system/organization", "http://localhost:5173/dashboard")
+        self.assertIsNotNone(msg)
+        self.assertIn("/dashboard", msg)
+        hash_msg = MOD.check_route_redirect("#/pages/system/staff", "http://localhost:5174/#/pages/system/login")
+        self.assertIsNotNone(hash_msg)
+        self.assertIn("pages/system/login", hash_msg)
+
+    def test_parse_auth_payload_supports_generic_storage_and_headers(self) -> None:
+        parsed = MOD.parse_auth_payload(
+            json.dumps({
+                "localStorage": {"auth_token": "tok-1"},
+                "sessionStorage": {"tenant": "t1"},
+                "extraHTTPHeaders": {"X-Custom": "v1"},
+            })
+        )
+        self.assertEqual(parsed["localStorage"], {"auth_token": "tok-1"})
+        self.assertEqual(parsed["sessionStorage"], {"tenant": "t1"})
+        self.assertEqual(parsed["extraHTTPHeaders"], {"X-Custom": "v1"})
+
+        with self.assertRaises(MOD.Blocked):
+            MOD.parse_auth_payload("not-json")
+        with self.assertRaises(MOD.Blocked):
+            MOD.parse_auth_payload(json.dumps({"localStorage": ["bad"]}))
+
 
 if __name__ == "__main__":
     unittest.main()

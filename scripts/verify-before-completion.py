@@ -403,6 +403,18 @@ def verify(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 1
+        elif _is_cross_stack_change(affected_stacks, _ui_is_declared(base, change_id)):
+            policy = gates.get("policy") if isinstance(gates, dict) and isinstance(gates.get("policy"), dict) else {}
+            require_cross_smoke = bool(getattr(args, "require_smoke", False) or policy.get("require_cross_stack_smoke"))
+            msg = (
+                "cross-stack Change (backend + frontend) has no smoke.command configured in "
+                "docs/architecture/quality-gates.json; real end-to-end auth/routing integration "
+                "was NOT verified."
+            )
+            if require_cross_smoke:
+                print(f"ERROR: {msg}", file=sys.stderr)
+                return 1
+            print(f"WARNING: {msg}")
 
     # 7. UI wiring gate (when UI is declared for this Change)
     if _ui_is_declared(base, change_id):
@@ -497,6 +509,22 @@ def verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def _is_cross_stack_change(affected_stacks: list[dict], ui_declared: bool) -> bool:
+    """Return True when the Change spans both a backend stack and a frontend/UI stack."""
+    frontend_langs = {"typescript", "javascript"}
+    has_backend = any(
+        str(s.get("language") or "").strip().lower() not in frontend_langs
+        and not isinstance(s.get("ui_wiring"), dict)
+        for s in affected_stacks
+    )
+    has_frontend = ui_declared or any(
+        isinstance(s.get("ui_wiring"), dict)
+        or str(s.get("language") or "").strip().lower() in frontend_langs
+        for s in affected_stacks
+    )
+    return has_backend and has_frontend
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="verify-before-completion.py",
@@ -512,6 +540,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--skip-tests", action="store_true", help="explicitly skip tests")
     parser.add_argument("--skip-smoke", action="store_true", help="explicitly skip smoke checks")
+    parser.add_argument(
+        "--require-smoke",
+        action="store_true",
+        help="fail when a cross-stack (backend + frontend) Change has no smoke.command configured",
+    )
     parser.add_argument("--skip-static", action="store_true", help="explicitly skip static analysis")
     parser.add_argument("--static-output", default="", help="custom static-analysis evidence output path")
     parser.add_argument("--static-identity", default="", help="recorded static-analysis identity (default: AGENT)")

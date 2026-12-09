@@ -19,9 +19,11 @@ import argparse
 import csv
 import json
 import re
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYOUT_REQUIRED = [
@@ -222,6 +224,54 @@ def evaluate_mock_usage(
     return passed, warnings, summary
 
 
+def check_route_redirect(expected_route: str, actual_url: str) -> str | None:
+    """Return an error message if actual_url navigated away from expected_route."""
+    if not actual_url:
+        return None
+    parsed = urlparse(actual_url)
+    expected = expected_route.strip()
+    if expected.startswith("#") or expected.startswith("/#"):
+        exp_hash = expected.lstrip("/").lstrip("#").split("?", 1)[0].rstrip("/") or "/"
+        act_hash = parsed.fragment.lstrip("#").split("?", 1)[0].rstrip("/") or "/"
+        if exp_hash != act_hash:
+            return (
+                f"unexpected redirect: expected hash route {exp_hash!r}, "
+                f"landed on {act_hash!r} ({actual_url})"
+            )
+        return None
+    exp_path = ("/" + expected.lstrip("/")).split("?", 1)[0].rstrip("/") or "/"
+    act_path = (parsed.path or "/").rstrip("/") or "/"
+    if exp_path != act_path:
+        return (
+            f"unexpected redirect: expected route {exp_path!r}, "
+            f"landed on {act_path!r} ({actual_url})"
+        )
+    return None
+
+
+def parse_auth_payload(raw_json: str) -> dict:
+    """Parse generic auth-command JSON output ({localStorage, sessionStorage, extraHTTPHeaders})."""
+    try:
+        data = json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise Blocked(f"BLOCKED: --auth-command did not return valid JSON ({exc})") from exc
+    if not isinstance(data, dict):
+        raise Blocked("BLOCKED: --auth-command JSON output must be an object")
+    parsed: dict[str, dict[str, str]] = {
+        "localStorage": {},
+        "sessionStorage": {},
+        "extraHTTPHeaders": {},
+    }
+    for key in parsed:
+        val = data.get(key)
+        if val is None:
+            continue
+        if not isinstance(val, dict):
+            raise Blocked(f"BLOCKED: --auth-command field {key!r} must be an object")
+        parsed[key] = {str(k): str(v) for k, v in val.items()}
+    return parsed
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--change", required=True)
@@ -232,7 +282,22 @@ def main():
     parser.add_argument("--login-account", default="")
     parser.add_argument("--login-password", default="")
     parser.add_argument("--login-path", default="/api/v1/platform/auth/login")
+    parser.add_argument("--login-body", default="")
     parser.add_argument("--token-key", default="platform.token")
+    parser.add_argument(
+        "--token-storage",
+        choices=("sessionStorage", "localStorage"),
+        default="sessionStorage",
+    )
+    parser.add_argument(
+        "--auth-command",
+        default="",
+        help=(
+            "Project-defined command returning JSON with optional localStorage, "
+            "sessionStorage, and extraHTTPHeaders maps to inject into the browser context"
+        ),
+    )
+    parser.add_argument("--allow-redirect", action="store_true", default=False)
     parser.add_argument("--frame-selector", default="#app")
     parser.add_argument("--page", action="append", default=[])
     parser.add_argument("--mock-routes", default="")
@@ -322,6 +387,36 @@ def main():
         "result": "PASS",
     }
 
+    auth_payload = None
+    if args.auth_command:
+        proc = subprocess.run(
+            args.auth_command,
+            shell=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=str(ROOT),
+        )
+        if proc.returncode != 0:
+            fail(
+                f"BLOCKED: --auth-command failed (exit {proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}",
+                2,
+            )
+        try:
+            auth_payload = parse_auth_payload(proc.stdout)
+        except Blocked as exc:
+            fail(str(exc), 2)
+
+    login_body_data = None
+    if args.login_body:
+        try:
+            login_body_data = json.loads(args.login_body)
+        except json.JSONDecodeError as exc:
+            fail(f"BLOCKED: --login-body is not valid JSON ({exc})", 2)
+        if not isinstance(login_body_data, dict):
+            fail("BLOCKED: --login-body must be a JSON object", 2)
+
     matched_counts: dict[int, int] = {}
 
     try:
@@ -351,24 +446,34 @@ def main():
                 context_args = {"viewport": {"width": page_width, "height": page_height}}
                 if args.storage_state:
                     context_args["storage_state"] = args.storage_state
+                if auth_payload and auth_payload["extraHTTPHeaders"]:
+                    context_args["extra_http_headers"] = auth_payload["extraHTTPHeaders"]
                 context = browser.new_context(**context_args)
-                if args.login_account and route != "/login":
+                if auth_payload:
+                    for storage_name in ("localStorage", "sessionStorage"):
+                        for k, v in auth_payload[storage_name].items():
+                            context.add_init_script(f"{storage_name}.setItem({k!r}, {v!r});")
+                if (login_body_data is not None or args.login_account) and route != "/login":
                     login_url = args.base_url.rstrip("/") + args.login_path
-                    response = context.request.post(login_url, data={
-                        "account": args.login_account,
-                        "password": args.login_password,
-                    })
+                    req_body = (
+                        login_body_data
+                        if login_body_data is not None
+                        else {"account": args.login_account, "password": args.login_password}
+                    )
+                    response = context.request.post(login_url, data=req_body)
                     if not response.ok:
                         fail(f"BLOCKED: login failed for {pid} (HTTP {response.status})", 2)
-                    token = response.json().get("token") or response.json().get("data", {}).get("token")
+                    login_json = response.json()
+                    login_data = login_json.get("data") if isinstance(login_json.get("data"), dict) else login_json
+                    token = login_json.get("token") or (login_data.get("token") if isinstance(login_data, dict) else None)
                     if not token:
                         fail(f"BLOCKED: login response has no token for {pid}", 2)
                     context.add_init_script(
-                        f"sessionStorage.setItem({args.token_key!r}, {token!r});"
+                        f"{args.token_storage}.setItem({args.token_key!r}, {token!r});"
                     )
                 page = context.new_page()
                 if mock_routes:
-                    def _handle_route(pw_route, _pid=pid):
+                    def _handle_route(pw_route, _request=None, _pid=pid):
                         matched = match_mock_route(
                             mock_routes,
                             pw_route.request.url,
@@ -394,6 +499,8 @@ def main():
 
                     page.route("**/*", _handle_route)
                 page.goto(url, wait_until="networkidle")
+                actual_url = getattr(page, "url", "") or ""
+                redirect_issue = None if args.allow_redirect else check_route_redirect(route, actual_url)
 
                 frame_rect = None
                 if args.frame_selector:
@@ -408,8 +515,9 @@ def main():
                     "platform": rows[0].get("platform", ""),
                     "route": route,
                     "url": url,
+                    "actual_url": actual_url,
                     "viewport": {"width": page_width, "height": page_height},
-                    "result": "PASS",
+                    "result": "FAIL" if redirect_issue else "PASS",
                     "element_count": len(rows),
                     "max_delta_px": 0.0,
                     "tolerance_px": max(num(row["tolerance_px"], "tolerance_px", pid) for row in rows),
@@ -417,6 +525,9 @@ def main():
                     "mismatches": [],
                     "elements": [],
                 }
+                if redirect_issue:
+                    page_result["redirect_issue"] = redirect_issue
+                    result["result"] = "FAIL"
                 for row in rows:
                     element_id = row["element_id"]
                     tol = num(row["tolerance_px"], "tolerance_px", pid)

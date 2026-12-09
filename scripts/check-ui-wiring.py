@@ -864,6 +864,184 @@ def write_report(out_path: Path, report: dict) -> None:
     )
 
 
+API_TRANSPORT_STEMS = {"request", "http", "axios", "client", "index"}
+API_EXPORT_DECL_RE = re.compile(
+    r"^\s*export\s+(?:(?:async\s+)?function\s+([A-Za-z_$][\w$]*)|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=)",
+    re.M,
+)
+
+SFC_TEMPLATE_RE = re.compile(r"<template\b[^>]*>([\s\S]*)</template>", re.I)
+SFC_SCRIPT_RE = re.compile(r"<script\b[^>]*>([\s\S]*?)</script>", re.I)
+DOM_ID_LOOKUP_RE = re.compile(
+    r"""(?:\bdocument\.getElementById\(\s*['"]([A-Za-z_][\w-]*)['"]\s*\)"""
+    r"""|\bdocument\.querySelector(?:All)?\(\s*['"]#([A-Za-z_][\w-]*)(?:[\s\[.:>~+,]|['"])"""
+    r"""|\bbind\(\s*['"]#([A-Za-z_][\w-]*)(?:[\s\[.:>~+,]|['"])"""
+    r"""|\b(?:showMask|renderForm)\(\s*['"]([A-Za-z_][\w-]*)['"])"""
+)
+GLOBAL_ROOT_IDS = {"app", "root", "__nuxt", "__next"}
+JS_HREF_ANCHOR_RE = re.compile(r"""<a\b([^>]*\bhref\s*=\s*['"]\s*javascript:[^'"]*['"][^>]*)>""", re.I)
+INLINE_CLICK_ATTR_RE = re.compile(r"""(?:@click|v-on:click|onClick)\s*=""", re.I)
+CLASS_ATTR_RE = re.compile(r"""(?<![A-Za-z0-9_-])class\s*=\s*['"]([^'"]+)['"]""", re.I)
+ID_ATTR_RE = re.compile(r"""(?<![A-Za-z0-9_-])id\s*=\s*['"]([^'"]+)['"]""", re.I)
+
+
+def find_missing_dom_targets(stripped_files: dict[str, str]) -> list[dict]:
+    """Detect imperative DOM ID lookups in SFC <script> that do not exist in <template> or dynamic script HTML."""
+    findings: list[dict] = []
+    for rel, text in sorted(stripped_files.items()):
+        if Path(rel).suffix.lower() != ".vue":
+            continue
+        tpl_m = SFC_TEMPLATE_RE.search(text)
+        scr_m = SFC_SCRIPT_RE.search(text)
+        if not tpl_m or not scr_m:
+            continue
+        tpl = tpl_m.group(1)
+        scr = scr_m.group(1)
+        scr_offset = scr_m.start(1)
+        seen: set[str] = set()
+        for m in DOM_ID_LOOKUP_RE.finditer(scr):
+            dom_id = m.group(1) or m.group(2) or m.group(3) or m.group(4)
+            if not dom_id or dom_id in GLOBAL_ROOT_IDS or dom_id in seen:
+                continue
+            seen.add(dom_id)
+            esc = re.escape(dom_id)
+            in_tpl = bool(re.search(rf"""\bid\s*=\s*['"]{esc}['"]""", tpl))
+            in_dyn = bool(
+                re.search(rf"""\bid\s*=\s*['"]{esc}['"]""", scr)
+                or re.search(rf"""\bid\s*:\s*['"]{esc}['"]""", scr)
+                or re.search(rf"""setAttribute\(\s*['"]id['"]\s*,\s*['"]{esc}['"]""", scr)
+            )
+            if not in_tpl and not in_dyn:
+                line_no = text.count("\n", 0, scr_offset + m.start()) + 1
+                findings.append({
+                    "kind": "missing_dom_target",
+                    "file": rel,
+                    "line": line_no,
+                    "dom_id": dom_id,
+                    "message": (
+                        f"{rel}:{line_no}: script references DOM id #{dom_id} "
+                        "which does not exist in <template> or dynamic script markup"
+                    ),
+                })
+    return findings
+
+
+EMPTY_SELECT_RE = re.compile(r"<select\b([^>]*)>\s*</select>", re.I)
+
+
+def find_unpopulated_selects(stripped_files: dict[str, str]) -> list[dict]:
+    """Detect empty <select></select> elements with no static <option>, v-for, or script population."""
+    findings: list[dict] = []
+    for rel, text in sorted(stripped_files.items()):
+        if Path(rel).suffix.lower() not in UI_COMPONENT_EXTENSIONS:
+            continue
+        tpl_m = SFC_TEMPLATE_RE.search(text)
+        scr_m = SFC_SCRIPT_RE.search(text)
+        tpl = tpl_m.group(1) if tpl_m else text
+        tpl_offset = tpl_m.start(1) if tpl_m else 0
+        scr = scr_m.group(1) if scr_m else ""
+        for m in EMPTY_SELECT_RE.finditer(tpl):
+            attrs = m.group(1)
+            if re.search(r"\b(?:v-html|v-bind:options|:options)\b", attrs, re.I):
+                continue
+            id_m = ID_ATTR_RE.search(attrs)
+            ref_m = re.search(r"""\bref\s*=\s*['"]([^'"]+)['"]""", attrs, re.I)
+            sel_id = id_m.group(1).strip() if id_m else ""
+            sel_ref = ref_m.group(1).strip() if ref_m else ""
+            populated = False
+            if sel_id and re.search(rf"""['"]#?{re.escape(sel_id)}['"]""", scr):
+                populated = True
+            if sel_ref and re.search(rf"\b{re.escape(sel_ref)}\b", scr):
+                populated = True
+            if not populated:
+                line_no = text.count("\n", 0, tpl_offset + m.start()) + 1
+                label = f"#{sel_id}" if sel_id else "<select>"
+                findings.append({
+                    "kind": "unpopulated_select",
+                    "file": rel,
+                    "line": line_no,
+                    "select_id": sel_id,
+                    "message": (
+                        f"{rel}:{line_no}: empty <select> {label} has no <option> children "
+                        "and is never populated in <script>"
+                    ),
+                })
+    return findings
+
+
+def find_dead_javascript_links(stripped_files: dict[str, str]) -> list[dict]:
+    """Detect <a href='javascript:...'> elements without inline click handlers or delegated script bindings."""
+    findings: list[dict] = []
+    for rel, text in sorted(stripped_files.items()):
+        if Path(rel).suffix.lower() not in UI_COMPONENT_EXTENSIONS:
+            continue
+        scr_m = SFC_SCRIPT_RE.search(text)
+        scr = scr_m.group(1) if scr_m else text
+        has_delegated_nav = bool(re.search(r"\b(?:bindSidebar|addEventListener)\s*\(", scr))
+        for m in JS_HREF_ANCHOR_RE.finditer(text):
+            attrs = m.group(1)
+            if INLINE_CLICK_ATTR_RE.search(attrs):
+                continue
+            id_m = ID_ATTR_RE.search(attrs)
+            cls_m = CLASS_ATTR_RE.search(attrs)
+            tokens: list[str] = []
+            if id_m:
+                tokens.append(f"#{id_m.group(1).strip()}")
+                tokens.append(id_m.group(1).strip())
+            if cls_m:
+                for cls in cls_m.group(1).split():
+                    tokens.append(f".{cls}")
+            bound_in_script = has_delegated_nav or any(tok in scr for tok in tokens)
+            if not bound_in_script:
+                line_no = text.count("\n", 0, m.start()) + 1
+                findings.append({
+                    "kind": "dead_javascript_link",
+                    "file": rel,
+                    "line": line_no,
+                    "message": (
+                        f"{rel}:{line_no}: <a href='javascript:...'> has no click handler "
+                        "or delegated event binding in <script>"
+                    ),
+                })
+    return findings
+
+
+def find_orphan_api_exports(
+    api_files: dict[str, str],
+    caller_files: dict[str, str],
+) -> list[dict]:
+    """Find exported API helpers in api_files that are never referenced in non-test source files."""
+    orphans: list[dict] = []
+    if not api_files or not caller_files:
+        return orphans
+    caller_corpus = "\n".join(caller_files.values())
+    for rel, text in sorted(api_files.items()):
+        if Path(rel).stem.lower() in API_TRANSPORT_STEMS:
+            continue
+        other_api_corpus = "\n".join(
+            other_text for other_rel, other_text in api_files.items() if other_rel != rel
+        )
+        for m in API_EXPORT_DECL_RE.finditer(text):
+            symbol = m.group(1) or m.group(2)
+            if not symbol:
+                continue
+            sym_re = re.compile(rf"\b{re.escape(symbol)}\b")
+            if sym_re.search(caller_corpus) or sym_re.search(other_api_corpus):
+                continue
+            line_no = text.count("\n", 0, m.start()) + 1
+            orphans.append({
+                "kind": "orphan_api_export",
+                "file": rel,
+                "line": line_no,
+                "symbol": symbol,
+                "message": (
+                    f"{rel}:{line_no}: exported API function {symbol!r} is never referenced "
+                    "in non-test frontend source files"
+                ),
+            })
+    return orphans
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--change", required=True, help="Change ID (lowercase kebab-case)")
@@ -888,6 +1066,11 @@ def main() -> int:
         help="Builder identity (required with --independent; must differ from --identity)",
     )
     parser.add_argument("--strict", action="store_true", help="Strict mode")
+    parser.add_argument(
+        "--fail-on-orphan-apis",
+        action="store_true",
+        help="Treat unreferenced exported API functions in api_module_globs as blocking anti-patterns",
+    )
     args = parser.parse_args()
 
     if not SLUG_RE.fullmatch(args.change):
@@ -1170,6 +1353,14 @@ def main() -> int:
                     ),
                 })
 
+    anti_patterns.extend(find_missing_dom_targets(stripped_files))
+    anti_patterns.extend(find_unpopulated_selects(stripped_files))
+    anti_patterns.extend(find_dead_javascript_links(stripped_files))
+
+    orphan_apis = find_orphan_api_exports(api_files, caller_files)
+    if args.fail_on_orphan_apis:
+        anti_patterns.extend(orphan_apis)
+
     # Apply waivers
     today = date.today().isoformat()
     valid_waivers, waiver_errors = load_and_validate_waivers(
@@ -1232,10 +1423,12 @@ def main() -> int:
             "passed": passed_actions,
             "failed": len(remaining_failures),
             "anti_patterns": len(anti_patterns),
+            "orphan_apis": len(orphan_apis),
             "waived": len(waivers_applied),
         },
         "failures": remaining_failures,
         "anti_patterns": anti_patterns,
+        "orphan_apis": orphan_apis,
         "waivers_applied": waivers_applied,
         "verdict": verdict,
     }
@@ -1246,6 +1439,9 @@ def main() -> int:
         print("ERROR:", item.get("message", item))
     for item in anti_patterns:
         print("ANTI-PATTERN:", item.get("message", item))
+    if not args.fail_on_orphan_apis:
+        for item in orphan_apis:
+            print("WARNING:", item.get("message", item))
 
     if verdict == "FAIL":
         print(
