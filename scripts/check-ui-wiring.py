@@ -72,7 +72,7 @@ NAV_CONSTRUCT_RE = re.compile(
 )
 
 INLINE_EMPTY_HANDLER_RE = re.compile(
-    r"""(?:@click|@tap|@change|@command|@select|@current-change|@size-change|@sort-change|@selection-change|@tab-click|@tab-change|@confirm|@submit|v-on:click|v-on:change|v-on:command|v-on:select|v-on:submit|onClick|onChange|onSelect|onSubmit)\s*=\s*(?:"""
+    r"""(?:@click|@tap|@change|@command|@select|@current-change|@size-change|@sort-change|@selection-change|@tab-click|@tab-change|@confirm|@submit|@open|@opened|@close|@closed|@cancel|@ok|v-on:click|v-on:change|v-on:command|v-on:select|v-on:submit|v-on:open|v-on:opened|v-on:close|v-on:closed|v-on:cancel|v-on:confirm|v-on:ok|onClick|onChange|onSelect|onSubmit|onOpen|onClose|onCancel|onOk)\s*=\s*(?:"""
     r""""\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*"|"""
     r"""'\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*'|"""
     r""""\s*(?:async\s+)?function\s*\([^)]*\)\s*\{\s*\}\s*"|"""
@@ -83,7 +83,7 @@ INLINE_EMPTY_HANDLER_RE = re.compile(
 )
 
 TEMPLATE_HANDLER_BIND_RE = re.compile(
-    r"""(?:@click|@tap|@change|@command|@select|@current-change|@size-change|@sort-change|@selection-change|@tab-click|@tab-change|@confirm|@submit|v-on:click|v-on:change|v-on:command|v-on:select|v-on:submit|onClick|onChange|onSelect|onSubmit)\s*=\s*(?:["']\s*([A-Za-z_$][\w$]*)(?:\s*\([^)]*\))?\s*["']|\{\s*([A-Za-z_$][\w$]*)\s*\})"""
+    r"""(?:@click|@tap|@change|@command|@select|@current-change|@size-change|@sort-change|@selection-change|@tab-click|@tab-change|@confirm|@submit|@open|@opened|@close|@closed|@cancel|@ok|v-on:click|v-on:change|v-on:command|v-on:select|v-on:submit|v-on:open|v-on:opened|v-on:close|v-on:closed|v-on:cancel|v-on:confirm|v-on:ok|onClick|onChange|onSelect|onSubmit|onOpen|onClose|onCancel|onOk)\s*=\s*(?:["']\s*([A-Za-z_$][\w$]*)(?:\s*\([^)]*\))?\s*["']|\{\s*([A-Za-z_$][\w$]*)\s*\})"""
 )
 
 TOAST_CALL_RE = re.compile(
@@ -1252,6 +1252,321 @@ def find_static_template_data_antipatterns(stripped_files: dict[str, str]) -> li
     return findings
 
 
+def find_fake_static_inputs(stripped_files: dict[str, str]) -> list[dict]:
+    """Flag static non-input tags (e.g. <span>请输入手机号</span>) used as fake inputs in templates."""
+    findings: list[dict] = []
+    fake_input_re = re.compile(
+        r"<(?P<tag>span|div|p|text|view)\b(?P<attrs>[^>]*)>\s*"
+        r"(?P<text>(?:请输入|请设置|请填写|搜索)[^<{]{1,24})\s*</(?P=tag)>",
+        re.I,
+    )
+    placeholder_class_re = re.compile(r"""\bclass\s*=\s*['"][^'"]*\b(?:ph|fin|placeholder|input)\b""", re.I)
+
+    for rel, text in sorted(stripped_files.items()):
+        if Path(rel).suffix.lower() not in UI_COMPONENT_EXTENSIONS:
+            continue
+        tpl_m = SFC_TEMPLATE_RE.search(text)
+        if not tpl_m:
+            continue
+        tpl = tpl_m.group(1)
+        tpl_offset = tpl_m.start(1)
+        for m in fake_input_re.finditer(tpl):
+            attrs = m.group("attrs") or ""
+            label = m.group("text").strip()
+            # Match either explicit placeholder/input class or <span>/<text> containing "请输入..."/"请设置..."
+            if m.group("tag").lower() in ("span", "text") or placeholder_class_re.search(attrs):
+                if re.search(r"(?:@click|@tap|v-model)", attrs, re.I):
+                    continue
+                line_no = text.count("\n", 0, tpl_offset + m.start()) + 1
+                findings.append({
+                    "kind": "fake_static_input",
+                    "file": rel,
+                    "line": line_no,
+                    "message": (
+                        f"{rel}:{line_no}: static <{m.group('tag')}> renders input placeholder "
+                        f"{label!r} without a real <input>/<textarea>/form-field binding"
+                    ),
+                })
+    return findings
+
+
+def find_unbound_csv_handlers(
+    actions: list[dict[str, str]],
+    stripped_files: dict[str, str],
+    all_func_defs: dict[str, list[dict]],
+) -> list[dict]:
+    """Flag CSV-declared UI handlers that are defined in <script> but never bound in any <template>."""
+    findings: list[dict] = []
+    has_ui_templates = False
+    directly_bound: set[str] = set()
+    func_bodies: dict[str, list[str]] = {}
+
+    for rel, text in stripped_files.items():
+        for d in all_func_defs.get(rel, []):
+            func_bodies.setdefault(d["name"], []).append(d.get("body", ""))
+        if Path(rel).suffix.lower() not in UI_COMPONENT_EXTENSIONS:
+            continue
+        tpl_m = SFC_TEMPLATE_RE.search(text)
+        if not tpl_m:
+            continue
+        has_ui_templates = True
+        tpl = tpl_m.group(1)
+        for m in TEMPLATE_HANDLER_BIND_RE.finditer(tpl):
+            name = m.group(1) or m.group(2)
+            if name:
+                directly_bound.add(name)
+        # Also catch template expressions like @click="foo()" or @keyup.enter="foo"
+        for m in re.finditer(
+            r"""(?:@[\w.-]+|v-on:[\w.-]+|on[A-Z]\w*)\s*=\s*(?:["']([^"']+)["']|\{([^}]+)\})""",
+            tpl,
+        ):
+            expr = m.group(1) or m.group(2) or ""
+            for ident in IDENT_TOKEN_RE.findall(expr):
+                if ident not in JS_KEYWORDS:
+                    directly_bound.add(ident)
+
+    if not has_ui_templates:
+        return findings
+
+    # Propagate reachability: if a template-bound handler calls another handler, mark it reachable.
+    reachable = set(directly_bound)
+    for _ in range(4):
+        added = False
+        for caller in list(reachable):
+            for body in func_bodies.get(caller, []):
+                for ident in IDENT_TOKEN_RE.findall(body):
+                    if ident in func_bodies and ident not in reachable:
+                        reachable.add(ident)
+                        added = True
+        if not added:
+            break
+
+    seen_handlers: set[str] = set()
+    for row in actions:
+        element_type = row.get("element_type", "").strip().lower()
+        if element_type == "lifecycle":
+            continue
+        handler = row.get("handler", "").strip()
+        if not handler or handler in seen_handlers:
+            continue
+        if handler not in func_bodies:
+            # Missing handler is already reported by the primary CSV check.
+            continue
+        if handler not in reachable:
+            seen_handlers.add(handler)
+            findings.append({
+                "kind": "unbound_csv_handler",
+                "page_id": row.get("page_id", "").strip(),
+                "element_id": row.get("element_id", "").strip(),
+                "handler": handler,
+                "message": (
+                    f"{row.get('page_id', '').strip()}/{row.get('element_id', '').strip()}: "
+                    f"handler {handler!r} is defined in script but never bound in any UI <template>"
+                ),
+            })
+    return findings
+
+
+def find_empty_modal_containers(stripped_files: dict[str, str]) -> list[dict]:
+    """Flag empty list/tree/table placeholder containers inside modals/drawers (e.g. <div id='pk-rows'></div>)."""
+    findings: list[dict] = []
+    empty_container_re = re.compile(
+        r"<(?P<tag>div|ul|tbody)\b(?P<attrs>[^>]*\b(?:id|class)\s*=\s*['\"][^'\"]*"
+        r"(?:pk-tree|pk-rows|modal-list|picker-list|picker-tree|member-list|tree-body|rows-body)"
+        r"[^'\"]*['\"][^>]*)>\s*</(?P=tag)>",
+        re.I,
+    )
+    id_attr_re = re.compile(r"""\bid\s*=\s*['"]([^'"]+)['"]""", re.I)
+
+    for rel, text in sorted(stripped_files.items()):
+        if Path(rel).suffix.lower() not in UI_COMPONENT_EXTENSIONS:
+            continue
+        tpl_m = SFC_TEMPLATE_RE.search(text)
+        if not tpl_m:
+            continue
+        tpl = tpl_m.group(1)
+        tpl_offset = tpl_m.start(1)
+        scr_m = SFC_SCRIPT_RE.search(text)
+        scr = scr_m.group(1) if scr_m else ""
+        for m in empty_container_re.finditer(tpl):
+            attrs = m.group("attrs") or ""
+            id_m = id_attr_re.search(attrs)
+            dom_id = id_m.group(1) if id_m else ""
+            # If script imperatively writes to this element by ID, skip here
+            if dom_id and re.search(rf"""['"]#?{re.escape(dom_id)}['"]""", scr):
+                continue
+            line_no = text.count("\n", 0, tpl_offset + m.start()) + 1
+            findings.append({
+                "kind": "empty_modal_container",
+                "file": rel,
+                "line": line_no,
+                "message": (
+                    f"{rel}:{line_no}: empty modal/picker container <{m.group('tag')}> "
+                    f"({dom_id or 'unnamed'}) has no reactive v-for or child content"
+                ),
+            })
+    return findings
+
+
+def find_inline_fake_success_toasts(stripped_files: dict[str, str]) -> list[dict]:
+    """Flag inline template handlers that emit a success toast without calling any API/action function."""
+    findings: list[dict] = []
+    inline_evt_re = re.compile(
+        r"""(?:@click|@tap|@confirm|@submit|v-on:click)\s*=\s*(?:"([^"]+)"|'([^']+)')"""
+    )
+    success_toast_re = re.compile(
+        r"\b(?:ElMessage\.success|message\.success|Toast\.success|uni\.showToast)\s*\("
+    )
+    func_call_re = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\(")
+    ignored_calls = {
+        "ElMessage", "message", "Toast", "uni", "success", "info", "warning",
+        "error", "showToast", "Boolean", "String", "Number", "Array",
+    }
+
+    for rel, text in sorted(stripped_files.items()):
+        if Path(rel).suffix.lower() not in UI_COMPONENT_EXTENSIONS:
+            continue
+        tpl_m = SFC_TEMPLATE_RE.search(text)
+        if not tpl_m:
+            continue
+        tpl = tpl_m.group(1)
+        tpl_offset = tpl_m.start(1)
+        for m in inline_evt_re.finditer(tpl):
+            expr = (m.group(1) or m.group(2) or "").strip()
+            if not success_toast_re.search(expr):
+                continue
+            calls = [
+                c for c in func_call_re.findall(expr)
+                if c not in ignored_calls and c not in JS_KEYWORDS
+            ]
+            if not calls:
+                line_no = text.count("\n", 0, tpl_offset + m.start()) + 1
+                findings.append({
+                    "kind": "inline_fake_success_toast",
+                    "file": rel,
+                    "line": line_no,
+                    "message": (
+                        f"{rel}:{line_no}: inline event handler shows a success toast "
+                        "without calling any real action/API function"
+                    ),
+                })
+    return findings
+
+
+def find_handler_api_mismatches(
+    actions: list[dict[str, str]],
+    all_func_defs: dict[str, list[dict]],
+    api_files: dict[str, str],
+    openapi_paths: dict[str, str],
+) -> list[dict]:
+    """Verify each CSV api-action handler (or its transitive callees) actually calls its declared operation_id."""
+    findings: list[dict] = []
+    func_bodies: dict[str, list[str]] = {}
+    for _rel, defs in all_func_defs.items():
+        for d in defs:
+            func_bodies.setdefault(d["name"], []).append(d.get("body", ""))
+
+    def _collect_reachable_body(start_name: str) -> str:
+        visited: set[str] = set()
+        queue = [start_name]
+        chunks: list[str] = []
+        depth = 0
+        while queue and depth < 5:
+            next_queue: list[str] = []
+            for fname in queue:
+                if fname in visited:
+                    continue
+                visited.add(fname)
+                for body in func_bodies.get(fname, []):
+                    chunks.append(body)
+                    for ident in IDENT_TOKEN_RE.findall(body):
+                        if ident in func_bodies and ident not in visited:
+                            next_queue.append(ident)
+            queue = next_queue
+            depth += 1
+        return "\n".join(chunks)
+
+    seen_pairs: set[tuple[str, str]] = set()
+    for row in actions:
+        if row.get("action_type", "").strip() != "api":
+            continue
+        handler = row.get("handler", "").strip()
+        op_id = row.get("operation_id", "").strip()
+        if not handler or not op_id or handler not in func_bodies:
+            continue
+        pair = (handler, op_id)
+        if pair in seen_pairs:
+            continue
+        seen_pairs.add(pair)
+        candidates = candidate_api_names(op_id, api_files, openapi_paths)
+        combined_body = _collect_reachable_body(handler)
+        if not combined_body:
+            continue
+        matched = any(
+            re.search(rf"\b{re.escape(cand)}\s*\(", combined_body)
+            for cand in candidates
+        )
+        if not matched:
+            findings.append({
+                "kind": "handler_api_mismatch",
+                "page_id": row.get("page_id", "").strip(),
+                "element_id": row.get("element_id", "").strip(),
+                "handler": handler,
+                "operation_id": op_id,
+                "message": (
+                    f"{row.get('page_id', '').strip()}/{row.get('element_id', '').strip()}: "
+                    f"handler {handler!r} never calls declared API {op_id!r} "
+                    f"(candidates: {candidates}) directly or via helper functions"
+                ),
+            })
+    return findings
+
+
+def find_noop_harness_shims(root: Path, source_roots: list[str]) -> list[dict]:
+    """Flag empty no-op navigation or toast implementations inside sibling harness/ preview shells."""
+    findings: list[dict] = []
+    noop_shim_re = re.compile(
+        r"\b(navigateTo|redirectTo|reLaunch|navigateBack|showToast)\s*(?::\s*(?:async\s+)?function)?\s*\([^)]*\)\s*\{\s*\}"
+    )
+    checked_dirs: set[Path] = set()
+    root_resolved = root.resolve()
+
+    for sr in source_roots:
+        sr_path = (root_resolved / sr).resolve()
+        # Look for sibling harness/ next to src/ (e.g. platform/agriculture-app/harness)
+        candidates = [sr_path.parent / "harness", sr_path / "harness"]
+        for cand in candidates:
+            if not cand.is_dir() or cand in checked_dirs:
+                continue
+            checked_dirs.add(cand)
+            for p in sorted(cand.rglob("*")):
+                if not p.is_file() or p.suffix.lower() not in {".ts", ".js", ".mjs"}:
+                    continue
+                if any(part in ALWAYS_EXCLUDED_DIRS for part in p.parts):
+                    continue
+                if matches_any_glob(p.name, list(ALWAYS_EXCLUDED_FILE_GLOBS)):
+                    continue
+                try:
+                    raw = p.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                stripped = strip_comments(raw)
+                rel = p.relative_to(root_resolved).as_posix()
+                for m in noop_shim_re.finditer(stripped):
+                    line_no = stripped.count("\n", 0, m.start()) + 1
+                    findings.append({
+                        "kind": "noop_harness_shim",
+                        "file": rel,
+                        "line": line_no,
+                        "handler": m.group(1),
+                        "message": (
+                            f"{rel}:{line_no}: preview harness shim {m.group(1)!r} has an empty "
+                            "no-op body; browser preview clicks will produce no navigation or toast"
+                        ),
+                    })
+    return findings
+
+
 def find_orphan_api_exports(
     api_files: dict[str, str],
     caller_files: dict[str, str],
@@ -1398,6 +1713,7 @@ def main() -> int:
     api_count = 0
     nav_count = 0
     local_count = 0
+    lifecycle_count = 0
     csv_handlers: set[str] = set()
     has_form_or_submit = False
 
@@ -1424,6 +1740,8 @@ def main() -> int:
         else:
             csv_handlers.add(handler)
 
+        if element_type == "lifecycle":
+            lifecycle_count += 1
         if element_type == "form" or event == "submit":
             has_form_or_submit = True
 
@@ -1638,6 +1956,12 @@ def main() -> int:
     anti_patterns.extend(find_dead_javascript_links(stripped_files))
     anti_patterns.extend(find_unbound_template_controls(stripped_files))
     anti_patterns.extend(find_static_template_data_antipatterns(stripped_files))
+    anti_patterns.extend(find_fake_static_inputs(stripped_files))
+    anti_patterns.extend(find_unbound_csv_handlers(actions, stripped_files, all_func_defs))
+    anti_patterns.extend(find_empty_modal_containers(stripped_files))
+    anti_patterns.extend(find_inline_fake_success_toasts(stripped_files))
+    anti_patterns.extend(find_handler_api_mismatches(actions, all_func_defs, api_files, openapi_paths))
+    anti_patterns.extend(find_noop_harness_shims(root, source_roots))
 
     orphan_apis = find_orphan_api_exports(api_files, caller_files)
     if args.fail_on_orphan_apis:
@@ -1702,6 +2026,7 @@ def main() -> int:
             "api_actions": api_count,
             "navigate_actions": nav_count,
             "local_actions": local_count,
+            "lifecycle_actions": lifecycle_count,
             "passed": passed_actions,
             "failed": len(remaining_failures),
             "anti_patterns": len(anti_patterns),
