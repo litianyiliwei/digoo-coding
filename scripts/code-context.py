@@ -368,7 +368,10 @@ def build_document(
                 )
 
         # Existing change-scoped contracts and tests.
+        gov_profile = gm.get_governance_profile(base)
         for relpath, reason in CONTRACT_ASSETS:
+            if gov_profile == "lite" and any(opt in relpath for opt in gm.LITE_OPTIONAL_ARTIFACTS):
+                continue
             asset = _change_asset(change_id, relpath)
             if _existing_asset(base, asset):
                 read_set.append(_read_set_entry(asset, "contract", reason))
@@ -383,10 +386,11 @@ def build_document(
                 _read_set_entry(entry["path"], "integration", entry["reason"])
             )
 
-        # Registries.
-        for relpath, reason in REGISTRY_ASSETS:
-            if _existing_asset(base, relpath):
-                read_set.append(_read_set_entry(relpath, "registry", reason))
+        # Registries (skipped in footprint strategy where module-package registries are not enforced).
+        if strategy == "module-packages":
+            for relpath, reason in REGISTRY_ASSETS:
+                if _existing_asset(base, relpath):
+                    read_set.append(_read_set_entry(relpath, "registry", reason))
 
         # Other registered modules are deliberately out of context.
         claimed = {
@@ -496,6 +500,22 @@ def write_manifest(
     return target, document, []
 
 
+def filter_read_set_by_stack(document: dict, stack_prefix: str) -> list[dict]:
+    """Return read_set entries relevant to a stack path prefix (plus contracts/tests)."""
+    prefix = _norm_path(stack_prefix)
+    if not prefix:
+        return list(document.get("read_set") or [])
+    result: list[dict] = []
+    for item in document.get("read_set") or []:
+        cat = item.get("category", "")
+        path = item.get("path", "")
+        if cat in ("contract", "test"):
+            result.append(item)
+        elif _under(path, prefix):
+            result.append(item)
+    return result
+
+
 # -- CLI ----------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -503,11 +523,23 @@ def main(argv: list[str] | None = None) -> int:
         description="Generate the stage-08 implementation context manifest.",
     )
     parser.add_argument("change_id", metavar="change-id")
+    parser.add_argument(
+        "--stack",
+        default="",
+        help="Optional stack path prefix (e.g., web, server) to print a scoped read_set slice without overwriting the manifest.",
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=None,
+        help="Project root directory (defaults to repository root).",
+    )
     args = parser.parse_args(argv)
+    base = args.root.resolve() if args.root is not None else ROOT
 
     try:
         change_id = _validate_change_id(args.change_id)
-        strategy = gm.strategy(root=ROOT)
+        strategy = gm.strategy(root=base)
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -516,8 +548,25 @@ def main(argv: list[str] | None = None) -> int:
         print("CODE_CONTEXT=SKIPPED (strategy none)")
         return 0
 
+    if args.stack:
+        try:
+            parsed = gm.parse_slice(load_design(change_id, base))
+            document, errors = build_document(change_id, strategy, parsed, base)
+        except RuntimeError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        for error in errors:
+            print(f"ERROR: {error}")
+        if errors or document is None:
+            return 1
+        scoped = filter_read_set_by_stack(document, args.stack)
+        print(f"Scoped read_set for stack `{args.stack}` ({len(scoped)} item(s)):")
+        for item in scoped:
+            print(f"- [{item['category']}] {item['path']}")
+        return 0
+
     try:
-        target, document, errors = write_manifest(change_id, ROOT)
+        target, document, errors = write_manifest(change_id, base)
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -529,7 +578,7 @@ def main(argv: list[str] | None = None) -> int:
 
     assert target is not None and document is not None
     print(
-        f"Wrote {_rel(target, ROOT)} "
+        f"Wrote {_rel(target, base)} "
         f"({len(document['read_set'])} read, "
         f"{len(document['not_needed'])} not needed, "
         f"{len(document['missing'])} missing)"

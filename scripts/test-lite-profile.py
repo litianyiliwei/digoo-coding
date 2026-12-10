@@ -205,6 +205,34 @@ class LiteProfileTests(unittest.TestCase):
             self.assertIn("[OPTIONAL in lite]", r.stdout)
             self.assertIn("Profile note: `governance_profile=lite`", r.stdout)
 
+    def test_agent_context_stage08_lite_does_not_mark_code_review_optional(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_lite_manifest(base)
+            (base / "process").mkdir(parents=True, exist_ok=True)
+            (base / "process" / "STEP-ARTIFACT-CONTRACTS.json").write_text(
+                (ROOT / "process" / "STEP-ARTIFACT-CONTRACTS.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (base / "scripts").mkdir(parents=True, exist_ok=True)
+            (base / "scripts" / "code-context.py").write_text("# stub\n", encoding="utf-8")
+            change_dir = base / "openspec" / "changes" / CHANGE
+            change_dir.mkdir(parents=True, exist_ok=True)
+            (change_dir / "tasks.md").write_text("- [ ] T1\n", encoding="utf-8")
+            (change_dir / "design.md").write_text("# Design\n", encoding="utf-8")
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS / "agent-context.py"), "--root", str(base), "--stage", "08", "--change", CHANGE],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            out_lines = r.stdout.splitlines()
+            review_lines = [ln for ln in out_lines if "code-review.md" in ln]
+            self.assertTrue(review_lines, r.stdout)
+            for ln in review_lines:
+                self.assertNotIn("[OPTIONAL in lite]", ln, f"code-review.md must remain HARD in lite: {ln}")
+            layout_lines = [ln for ln in out_lines if "figma-layout-check.json" in ln]
+            self.assertTrue(any("[OPTIONAL in lite]" in ln for ln in layout_lines), r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

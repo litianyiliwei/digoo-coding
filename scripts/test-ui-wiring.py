@@ -145,9 +145,11 @@ export async function deleteRole(id: string) {
   <el-form :model="query">
     <el-input v-model="query.keyword" />
     <el-button @click="loadRoles">查询</el-button>
-    <el-button @click="handleDelete(row.id)">删除</el-button>
-    <el-button @click="goDetail(row.id)">详情</el-button>
     <el-button @click="toggleFilter">展开</el-button>
+    <div v-for="row in roles" :key="row.id">
+      <el-button @click="handleDelete(row.id)">删除</el-button>
+      <el-button @click="goDetail(row.id)">详情</el-button>
+    </div>
   </el-form>
 </template>
 <script setup lang="ts">
@@ -980,6 +982,443 @@ function onStatusChange(val: string) {
                 files={
                     "web/src/api/dict.ts": "export async function listStatusOptions() { return fetch('/api/dict/status'); }\n",
                     "web/src/views/ListPage.vue": good_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    def test_verifies_lifecycle_event_api_wiring_and_counts(self):
+        header = (
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,options_source,feedback,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        actions = header + (
+            "PAGE-001,PAGE-001-L01,page-root,lifecycle,页面初始化加载,onMounted,api,,,listOrders,,"
+            "loading:骨架屏; success:渲染列表; empty:空态; error:提示重试,"
+            "loadInitialData,TEST-001,N/A,,,初始化拉取订单列表\n"
+        )
+        good_vue = """<template>
+  <div v-if="loading">Loading...</div>
+  <div v-else>{{ orders.length }}</div>
+</template>
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+import { listOrders } from '@/api/orders';
+const loading = ref(false);
+const orders = ref([]);
+async function loadInitialData() {
+  loading.value = true;
+  orders.value = await listOrders();
+  loading.value = false;
+}
+onMounted(() => { loadInitialData(); });
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/orders.ts": "export async function listOrders() { return fetch('/api/orders'); }\n",
+                    "web/src/views/OrderList.vue": good_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            self.assertEqual(report["verdict"], "PASS")
+            self.assertEqual(report["summary"]["lifecycle_actions"], 1)
+
+        # Missing lifecycle API call must fail
+        broken_vue = """<template><div>Empty</div></template>
+<script setup lang="ts">
+async function loadInitialData() {
+  console.log('stub');
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/orders.ts": "export async function listOrders() { return fetch('/api/orders'); }\n",
+                    "web/src/views/OrderList.vue": broken_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            fail_kinds = {f.get("kind") for f in report["failures"]}
+            self.assertIn("missing_api_call", fail_kinds)
+
+    def test_detects_empty_and_stub_modal_open_close_cancel_ok_handlers(self):
+        actions = ACTIONS_HEADER + (
+            "PAGE-001,PAGE-001-M01,m1,modal,编辑弹窗-打开,open,local-ui,,,,"
+            "onModalOpen,TEST-001,N/A,,,打开弹窗\n"
+        )
+        broken_vue = """<template>
+  <el-dialog @open="onModalOpen" @close="() => {}">
+    <el-button @click="onModalCancel">取消</el-button>
+  </el-dialog>
+  <a-modal @ok="() => {}" @cancel="onModalCancel" />
+</template>
+<script setup lang="ts">
+const visible = ref(false);
+function onModalOpen() {
+  visible.value = true;
+}
+function onModalCancel() {
+  ElMessage.info('功能开发中');
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={"web/src/views/ModalPage.vue": broken_vue},
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("empty_handler", kinds)
+            self.assertIn("placeholder_toast_stub", kinds)
+
+    def test_detects_unbound_template_menu_table_modal_and_button(self):
+        actions = ACTIONS_HEADER + (
+            "PAGE-001,PAGE-001-E01,1:1,button,打开,click,local-ui,,,,"
+            "openForm,TEST-001,N/A,,,打开弹窗\n"
+        )
+        bad_vue = """<template>
+  <aside class="sidebar">
+    <div class="tree" id="tree">
+      <div class="leaf" data-sub="人员管理">人员管理</div>
+    </div>
+  </aside>
+  <button class="icon-btn" title="收起菜单"></button>
+  <button id="btn-unbound">未绑定按钮</button>
+  <table>
+    <tbody id="tbody">
+      <tr><td><a data-act="edit">编辑</a></td></tr>
+    </tbody>
+  </table>
+  <div class="mask" id="mask-form">
+    <button id="fm-ok" @click="openForm">保存</button>
+  </div>
+</template>
+<script setup lang="ts">
+const open = ref(false);
+function openForm() {
+  open.value = true;
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={"web/src/views/UnboundPage.vue": bad_vue},
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("unbound_menu_tree", kinds)
+            self.assertIn("unbound_table_actions", kinds)
+            self.assertIn("unbound_modal", kinds)
+            self.assertIn("unbound_button", kinds)
+
+    def test_detects_static_table_rows_and_unrendered_api_state(self):
+        actions = ACTIONS_HEADER + (
+            "PAGE-001,PAGE-001-E01,1:1,button,查询,click,api,,,org.listOrgs,"
+            "loadOrgs,TEST-001,N/A,,,加载组织列表\n"
+        )
+        bad_vue = """<template>
+  <button id="btn-q" @click="loadOrgs">查询</button>
+  <table>
+    <tbody id="tbody" @click="onRowClick">
+      <tr data-i="0"><td>静态组织A</td><td><a data-act="edit">编辑</a></td></tr>
+      <tr data-i="1"><td>静态组织B</td><td><a data-act="edit">编辑</a></td></tr>
+    </tbody>
+  </table>
+</template>
+<script setup lang="ts">
+import { ref } from 'vue';
+import { listOrgs } from '../api/org';
+
+const orgList = ref<Record<string, unknown>[]>([]);
+
+async function loadOrgs() {
+  orgList.value = await listOrgs();
+}
+
+function onRowClick() {
+  return orgList.value.length;
+}
+</script>
+"""
+        good_vue = """<template>
+  <button id="btn-q" @click="loadOrgs">查询</button>
+  <table>
+    <tbody id="tbody" @click="onRowClick">
+      <tr v-for="(item, idx) in filteredOrgs" :key="idx" :data-i="idx">
+        <td>{{ item.name }}</td>
+        <td><a data-act="edit">编辑</a></td>
+      </tr>
+    </tbody>
+  </table>
+</template>
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { listOrgs } from '../api/org';
+
+const orgList = ref<Record<string, unknown>[]>([]);
+const filteredOrgs = computed(() => orgList.value);
+
+async function loadOrgs() {
+  orgList.value = await listOrgs();
+}
+
+function onRowClick() {
+  return filteredOrgs.value.length;
+}
+</script>
+"""
+        api_ts = "export async function listOrgs() { return []; }\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/org.ts": api_ts,
+                    "web/src/views/OrgPage.vue": bad_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("static_table_rows", kinds)
+            self.assertIn("unrendered_api_state", kinds)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/org.ts": api_ts,
+                    "web/src/views/OrgPage.vue": good_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_detects_fake_static_input_unbound_csv_handler_and_noop_harness_shim(self):
+        actions = (
+            "page_id,platform,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,handler,test_id,confirmation,approver,confirmed_at,notes\n"
+            "PAGE-001,app,login-submit,login-submit,button,登录,click,api,,,loginBySms,submitLogin,TEST-001,,,,\n"
+            "PAGE-001,app,login-back,login-back,icon,返回首页,click,navigate,/pages/system/home/index,NONE,,goHome,TEST-001,,,,\n"
+        )
+        bad_vue = """<template>
+  <div class="frow">
+    <span class="fin ph">请输入手机号</span>
+  </div>
+  <div class="btn" @click="submitLogin">登录</div>
+</template>
+<script setup lang="ts">
+import { loginBySms } from '../api/auth';
+async function submitLogin() {
+  const res = await loginBySms('13800000001', '123456');
+  return res.token;
+}
+function goHome() {
+  uni.reLaunch({ url: '/pages/system/home/index' });
+}
+</script>
+"""
+        bad_shim = """export const uniShim = {
+  navigateTo() {},
+  showToast() {},
+};
+"""
+        good_vue = """<template>
+  <div class="frow">
+    <input v-model="mobile" class="fin" placeholder="请输入手机号" />
+  </div>
+  <div class="back" @click="goHome">返回</div>
+  <div class="btn" @click="submitLogin">登录</div>
+</template>
+<script setup lang="ts">
+import { ref } from 'vue';
+import { loginBySms } from '../api/auth';
+const mobile = ref('');
+async function submitLogin() {
+  const res = await loginBySms(mobile.value, '123456');
+  return res.token;
+}
+function goHome() {
+  uni.reLaunch({ url: '/pages/system/home/index' });
+}
+</script>
+"""
+        good_shim = """export const uniShim = {
+  navigateTo(opts: { url: string }) { return opts.url; },
+  showToast(opts: { title: string }) { return opts.title; },
+};
+"""
+        api_ts = "export async function loginBySms(m: string, c: string) { return { token: m + c }; }\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/auth.ts": api_ts,
+                    "web/src/views/LoginPage.vue": bad_vue,
+                    "web/harness/uni-shim.ts": bad_shim,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("fake_static_input", kinds)
+            self.assertIn("unbound_csv_handler", kinds)
+            self.assertIn("noop_harness_shim", kinds)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/auth.ts": api_ts,
+                    "web/src/views/LoginPage.vue": good_vue,
+                    "web/harness/uni-shim.ts": good_shim,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_detects_empty_modal_container_inline_fake_toast_and_handler_api_mismatch(self):
+        actions = (
+            "page_id,platform,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,handler,test_id,confirmation,approver,confirmed_at,notes\n"
+            "PAGE-014,web,mask-add-open,mask-add,modal,添加成员弹窗,open,api,,,listEnterpriseStaff,openGroupMemberPicker,TEST-012,,,,\n"
+        )
+        bad_vue = """<template>
+  <button @click="openGroupMemberPicker">添加成员</button>
+  <div class="mask" id="mask-add">
+    <div id="pk-tree"></div>
+    <div class="pk-rows" id="pk-rows"></div>
+    <button @click="visible = false; ElMessage.success('已添加小组成员')">确定添加</button>
+  </div>
+</template>
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+import { listEnterpriseStaff } from '../api/staff';
+const visible = ref(false);
+const staffList = ref<Record<string, unknown>[]>([]);
+async function loadPage() {
+  staffList.value = await listEnterpriseStaff();
+}
+function openGroupMemberPicker() {
+  visible.value = true;
+}
+onMounted(() => { loadPage(); });
+</script>
+"""
+        good_vue = """<template>
+  <button @click="openGroupMemberPicker">添加成员</button>
+  <div class="mask" :class="{ show: visible }" id="mask-add">
+    <div id="pk-tree"><div class="pk-node">全部部门</div></div>
+    <div class="pk-rows" id="pk-rows">
+      <div v-for="s in staffList" :key="String(s.id)">{{ s.name }}</div>
+    </div>
+    <button @click="confirmAdd">确定添加</button>
+  </div>
+</template>
+<script setup lang="ts">
+import { ref } from 'vue';
+import { listEnterpriseStaff } from '../api/staff';
+const visible = ref(false);
+const staffList = ref<Record<string, unknown>[]>([]);
+async function openGroupMemberPicker() {
+  visible.value = true;
+  staffList.value = await listEnterpriseStaff();
+}
+function confirmAdd() {
+  visible.value = false;
+}
+</script>
+"""
+        api_ts = "export async function listEnterpriseStaff() { return []; }\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/staff.ts": api_ts,
+                    "web/src/views/GroupView.vue": bad_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("empty_modal_container", kinds)
+            self.assertIn("inline_fake_success_toast", kinds)
+            self.assertIn("handler_api_mismatch", kinds)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=actions,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/staff.ts": api_ts,
+                    "web/src/views/GroupView.vue": good_vue,
                 },
             )
             result = run_checker(root)
