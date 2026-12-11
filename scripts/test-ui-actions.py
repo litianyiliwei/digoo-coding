@@ -502,6 +502,71 @@ class UiActionsTests(unittest.TestCase):
             result = run_checker(Path(tmp))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_response_fields_cross_checked_against_openapi(self):
+        header = (
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,response_fields,options_source,feedback,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        openapi_with_schema = """openapi: 3.1.0
+info:
+  title: Demo
+  version: 1.0.0
+paths:
+  /help:
+    get:
+      operationId: help.getContent
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      title:
+                        type: string
+                      content:
+                        type: string
+"""
+        # Valid response_fields passes
+        actions_ok = header + (
+            "PAGE-001,PAGE-001-E06,3:17,button,登录,click,navigate,/dashboard,NONE,,,,"
+            "success:跳转首页,handleLogin,TEST-001,N/A,,,登录跳转\n"
+            "PAGE-002,PAGE-002-E10,5:10,icon,帮助,click,api,,,help.getContent,data.title; data.content,,"
+            "success:展示帮助,showHelp,TEST-002,N/A,,,帮助内容\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            write_change(Path(tmp), actions=actions_ok, openapi=openapi_with_schema)
+            result = run_checker(Path(tmp), strict=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        # Unknown response_fields fails
+        actions_bad_field = actions_ok.replace("data.title; data.content", "data.title; data.nonexistent_field")
+        with tempfile.TemporaryDirectory() as tmp:
+            write_change(Path(tmp), actions=actions_bad_field, openapi=openapi_with_schema)
+            result = run_checker(Path(tmp), strict=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("nonexistent_field", result.stdout)
+
+        # Missing response_fields on api action fails in strict mode when column exists
+        actions_blank_field = actions_ok.replace("data.title; data.content", "")
+        with tempfile.TemporaryDirectory() as tmp:
+            write_change(Path(tmp), actions=actions_blank_field, openapi=openapi_with_schema)
+            result = run_checker(Path(tmp), strict=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires `response_fields` binding", result.stdout)
+
+        # NONE is allowed for void mutations
+        actions_none = actions_ok.replace("data.title; data.content", "NONE")
+        with tempfile.TemporaryDirectory() as tmp:
+            write_change(Path(tmp), actions=actions_none, openapi=openapi_with_schema)
+            result = run_checker(Path(tmp), strict=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -26,6 +26,7 @@ def make_csv_row(
     *,
     level: str = "unit",
     ac_ids: str = "AC-001",
+    fakes_env: str = "local",
     automation: str = "vitest",
     manual_reason: str = "N/A",
     status: str = "planned",
@@ -33,7 +34,7 @@ def make_csv_row(
 ) -> str:
     return (
         f"{test_id},{level},{ac_ids},N/A,N/A,N/A,N/A,"
-        f"ready,sample,run,pass,none,local,"
+        f"ready,sample,run,pass,none,{fakes_env},"
         f"{manual_reason},{automation},{status},{notes}\n"
     )
 
@@ -538,6 +539,94 @@ class CheckTestExecutionTests(unittest.TestCase):
         self.assertTrue(
             any("failing test case" in err.lower() for err in data["errors"]),
             f"Expected failing test case error, got: {data['errors']}",
+        )
+
+    def test_rejects_vitest_satisfying_e2e_or_journey_level(self) -> None:
+        self.write_test_cases([
+            make_csv_row("TEST-001", level="journey", ac_ids="AC-001", automation="playwright"),
+            make_csv_row("TEST-002", level="e2e", ac_ids="AC-002", automation="playwright"),
+        ])
+        self.write(
+            "web/test-results/vitest-report.json",
+            json.dumps({
+                "testResults": [
+                    {
+                        "assertionResults": [
+                            {"fullName": "TEST-001 login journey", "title": "TEST-001", "status": "passed"},
+                            {"fullName": "TEST-002 protected page", "title": "TEST-002", "status": "passed"},
+                        ]
+                    }
+                ]
+            }),
+        )
+        proc = self.run_checker("--report", "vitest-json:web/test-results/vitest-report.json")
+        self.assertEqual(1, proc.returncode)
+        out_path = self.root / f"openspec/changes/{self.change_id}/design/evidence/test-execution-check.json"
+        data = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual("FAIL", data["verdict"])
+        self.assertEqual(["TEST-001", "TEST-002"], data["level_mismatch_test_ids"])
+        self.assertEqual({}, data["ac_to_passed_tests"])
+
+    def test_accepts_playwright_and_junit_for_journey_and_session_levels(self) -> None:
+        self.write_test_cases([
+            make_csv_row("TEST-001", level="journey", ac_ids="AC-001", fakes_env="real", automation="playwright"),
+            make_csv_row("TEST-002", level="session", ac_ids="AC-002", fakes_env="real", automation="junit"),
+        ])
+        self.write(
+            "web/test-results/playwright-report.json",
+            json.dumps({
+                "suites": [
+                    {
+                        "title": "TEST-001 login -> activate -> home",
+                        "specs": [{"title": "passes", "tests": [{"status": "passed"}]}],
+                    }
+                ]
+            }),
+        )
+        self.write(
+            "server/target/surefire-reports/TEST-Session.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="SessionSuite" tests="1" failures="0" errors="0">
+    <testcase classname="com.example.SessionTest" name="test_TEST_002_identity_required" time="0.1"/>
+  </testsuite>
+</testsuites>
+""",
+        )
+        proc = self.run_checker(
+            "--report", "playwright-json:web/test-results/playwright-report.json",
+            "--report", "junit:server/target/surefire-reports/*.xml",
+        )
+        self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
+        out_path = self.root / f"openspec/changes/{self.change_id}/design/evidence/test-execution-check.json"
+        data = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual("PASS", data["verdict"])
+        self.assertEqual([], data["level_mismatch_test_ids"])
+        self.assertEqual({"AC-001": ["TEST-001"], "AC-002": ["TEST-002"]}, data["ac_to_passed_tests"])
+
+    def test_rejects_forbidden_request_mock_in_journey_fakes_env(self) -> None:
+        self.write_test_cases([
+            make_csv_row("TEST-001", level="journey", ac_ids="AC-001", fakes_env="mock-request", automation="playwright"),
+        ])
+        self.write(
+            "web/test-results/playwright-report.json",
+            json.dumps({
+                "suites": [
+                    {
+                        "title": "TEST-001 mocked journey",
+                        "specs": [{"title": "passes", "tests": [{"status": "passed"}]}],
+                    }
+                ]
+            }),
+        )
+        proc = self.run_checker("--report", "playwright-json:web/test-results/playwright-report.json")
+        self.assertEqual(1, proc.returncode)
+        out_path = self.root / f"openspec/changes/{self.change_id}/design/evidence/test-execution-check.json"
+        data = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual("FAIL", data["verdict"])
+        self.assertTrue(
+            any("forbids request-layer mocking" in err for err in data["errors"]),
+            f"Expected request-layer mocking error, got: {data['errors']}",
         )
 
 

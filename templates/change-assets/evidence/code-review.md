@@ -18,6 +18,10 @@
 ## Spec compliance, security, data consistency, failure paths
 
 > Record substantive review conclusions here (empty/placeholder text fails Stage 08). Reference machine evidence paths where applicable: `evidence/ui-wiring-check.json`, `evidence/test-execution-check.json`, `evidence/smoke-check.json`, `evidence/static-analysis.json`. If DB migrations/init scripts are present, confirm idempotent required bootstrap/seed data (no plaintext production secrets).
+> Mandatory review items:
+> 1. **Frontend Referenced Fields vs. Backend Returned Fields (逐项对照)**: list each UI/API pair (`PAGE / element_id` | `operationId` | frontend referenced fields | backend DTO/OpenAPI returned fields | match/finding; write `N/A + reason` if no UI/API).
+> 2. **Zero Empty `catch` & No Default-Value Masking**: explicitly confirm zero empty `catch` blocks, zero silently swallowed errors, and no fallback defaults (`|| ''`, `?? []`, `|| 0`) masking missing/mismatched backend response fields.
+> 3. **Session State & Token Lifecycle Walkthrough (会话状态与令牌生命周期走查)**: when the Change involves authentication, token replacement/scope, identity/tenant switching, or protected (`x-permission` / `x-auth-state`) endpoints, walk through the AC journey end-to-end (`anonymous → login → transition/activate → protected call → expiry/logout`) and confirm token storage, replacement, clearing, and unactivated-state rejection; write `N/A + reason` if no auth/session/protected API is involved.
 
 TODO
 

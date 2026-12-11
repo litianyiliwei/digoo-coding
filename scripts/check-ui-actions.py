@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import importlib.util
 import re
 import sys
 from pathlib import Path
@@ -117,6 +118,45 @@ def load_csv(path: Path, required: list[str], label: str) -> list[dict[str, str]
             {normalize(key): normalize(value) for key, value in row.items() if key is not None}
             for row in reader
         ]
+
+
+def load_csv_columns(path: Path) -> set[str]:
+    if not path.is_file():
+        return set()
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        reader = csv.reader(handle)
+        header = next(reader, [])
+        return {normalize(col) for col in header if col is not None}
+
+
+def openapi_response_fields(path: Path) -> dict[str, tuple[set[str], set[str]]]:
+    helper_path = Path(__file__).resolve().with_name("check-openapi-schema.py")
+    if not helper_path.is_file():
+        return {}
+    spec = importlib.util.spec_from_file_location("_check_openapi_schema", helper_path)
+    if spec is None or spec.loader is None:
+        return {}
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        return module.extract_operation_response_fields(path)
+    except Exception:
+        return {}
+
+
+def parse_response_field_tokens(raw: str) -> list[str]:
+    tokens: list[str] = []
+    for part in re.split(r"[;|,]", raw or ""):
+        token = part.strip()
+        if not token:
+            continue
+        if token.startswith("$."):
+            token = token[2:]
+        token = token.replace("[]", "")
+        token = re.sub(r"\.\.+", ".", token).strip(".")
+        if token:
+            tokens.append(token)
+    return tokens
 
 
 def ui_is_declared(base: Path) -> bool:
@@ -232,6 +272,7 @@ def main() -> int:
         fail(f"FAIL: {exc}")
     if not actions:
         fail("FAIL: UI Change must inventory at least one functional control in design/ui-actions.csv")
+    has_response_fields_col = "response_fields" in load_csv_columns(actions_path)
 
     errors: list[str] = []
     warnings: list[str] = []
@@ -248,8 +289,11 @@ def main() -> int:
     openapi = base.parent / "api" / "openapi.yaml"
     operation_ids: set[str] = set()
     api_scope_none = False
+    op_response_fields: dict[str, tuple[set[str], set[str]]] = {}
     if openapi.is_file():
         operation_ids, api_scope_none = openapi_operation_ids(openapi)
+        if not api_scope_none:
+            op_response_fields = openapi_response_fields(openapi)
 
     test_cases_path = base / "test-cases.csv"
     test_cases_text = (
@@ -420,6 +464,36 @@ def main() -> int:
                 errors.append(
                     f"{where}: operation_id {operation_id!r} is not defined in api/openapi.yaml"
                 )
+            else:
+                resp_fields_raw = row.get("response_fields", "")
+                if has_placeholder(resp_fields_raw):
+                    errors.append(
+                        f"{where}: response_fields contains a placeholder; list OpenAPI response "
+                        "field paths (e.g. data.items[].id; data.total) or NONE for void mutations"
+                    )
+                elif not resp_fields_raw:
+                    if has_response_fields_col:
+                        msg = (
+                            f"{where}: api action requires `response_fields` binding "
+                            "(list consumed OpenAPI 2xx response fields, or NONE for void mutations)"
+                        )
+                        (errors if args.strict else warnings).append(msg)
+                elif resp_fields_raw.lower() not in (NONE_PARAMS | {"n/a"}):
+                    full_paths, leaf_names = op_response_fields.get(operation_id, (set(), set()))
+                    if not full_paths and not leaf_names:
+                        errors.append(
+                            f"{where}: response_fields {resp_fields_raw!r} cannot be verified because "
+                            f"operation_id {operation_id!r} declares no field-level 2xx JSON response schema in api/openapi.yaml"
+                        )
+                    else:
+                        for token in parse_response_field_tokens(resp_fields_raw):
+                            if token not in full_paths and token not in leaf_names:
+                                sample = ", ".join(sorted(full_paths)[:8])
+                                errors.append(
+                                    f"{where}: response_fields references {token!r} which is not declared "
+                                    f"in OpenAPI 2xx response schema for operation_id {operation_id!r} "
+                                    f"(declared: {sample or 'none'})"
+                                )
 
         elif action_type == "local-only":
             if not is_confirmed(row.get("confirmation", "")):

@@ -45,13 +45,15 @@
 ## Interface Design
 
 ### Interface Inventory
-- Reference `api/openapi.yaml` (`x-api-scope: none` if no HTTP API).
+- Reference `api/openapi.yaml` (`x-api-scope: none` if no HTTP API). Every 2xx JSON response MUST declare field-level `properties` (verified by `python scripts/check-openapi-schema.py openspec/changes/<change-id>/api/openapi.yaml`).
+- **CRUD Completeness Matrix** (required for every in-scope entity/resource; mark omitted operations with `N/A + reason`):
+  - Entity → Create (`operationId` or `N/A + reason`), List (`operationId` or `N/A + reason`), Detail (`operationId` or `N/A + reason`), Update (`operationId` or `N/A + reason`), Delete (`operationId` or `N/A + reason`), State Transitions (`operationId` or `N/A + reason`).
 
 ### Interface Boundary Inventory
 - Reference `design/interface-catalog.csv` (or `N/A + reason` if no cross-boundary interfaces).
 
 ### Contracts and Error Semantics
-- Auth, error mapping, idempotency, timeout/retry conventions (referencing `docs/architecture/api-conventions.md`).
+- Reference `docs/architecture/api-conventions.md` for global auth/token transport, unified response/error envelope, pagination/time/precision, and idempotency/timeout/retry mechanisms; declare **only** Change-specific auth levels/permission codes, resource-ownership checks, Change-specific business error codes, and explicit exceptions. If a global convention is missing from Stage 03, classify it as `BASELINE_CHANGE_REQUIRED` in `design/baseline-impact.md` and backport it to Stage 03 before freezing Stage 07.
 
 ### Interface Traceability
 - Reference `traceability.csv` linking `AC → operationId / interface_id → TEST`.
@@ -73,10 +75,10 @@
 - Map each `PAGE-00N` in `design/figma-code/` to target runtime component paths and business adapters.
 
 ### Component Responsibilities and States
-- Local/server state ownership and component responsibilities.
+- Local/server state ownership and component responsibilities (reference `docs/architecture/frontend-conventions.md` for global state slices, request layer/token/401 refresh, route/permission guards, and global feedback shell; do not redesign global mechanisms locally — backport omissions to Stage 03 via `design/baseline-impact.md`).
 
 ### Event Handling
-- Handler behavior and UI feedback notes for **page lifecycle events** (`element_type=lifecycle`: `onMounted`/`onLoad` initial fetch, `onShow`/`onActivated` return refresh, `routeChange`/query-param watch, `onPullDownRefresh`/`onReachBottom`, `onBeforeRouteLeave`/`onBeforeUnmount`/`onUnload` guard/cleanup — each mapping its API/action and `feedback`: loading/skeleton, success render/toast/navigation, empty state/CTA, error toast/retry/rollback), **modals / drawers / confirm dialogs** (every internal button, form/select control, `open`/`opened` detail fetch, `ok`/`confirm`/`submit` save + close + parent refresh, and `cancel`/`close`/mask-close reset or dirty guard with `feedback`), and **every interactive control** (buttons, dropdown buttons / menu items & selects/pickers with `options_source`: `api:<opId>`/`dict`/`static`/`derived`, menus with `route` + `route_params` + visibility, tabs, table row/pagination/sort/batch controls, switches, search/reset/form submit, upload/export, icons, links) referencing `design/ui-actions.csv` by `element_id`; verified by `python scripts/check-ui-actions.py --change <change-id> --strict`.
+- Handler behavior and UI feedback notes for **page lifecycle events** (`element_type=lifecycle`: `onMounted`/`onLoad` initial fetch, `onShow`/`onActivated` return refresh, `routeChange`/query-param watch, `onPullDownRefresh`/`onReachBottom`, `onBeforeRouteLeave`/`onBeforeUnmount`/`onUnload` guard/cleanup — each mapping its API/action, `response_fields`, and `feedback`: loading/skeleton, success render/toast/navigation, empty state/CTA, error toast/retry/rollback), **modals / drawers / confirm dialogs** (every internal button, form/select control, `open`/`opened` detail fetch, `ok`/`confirm`/`submit` save + close + parent refresh, and `cancel`/`close`/mask-close reset or dirty guard with `feedback`), and **every interactive control** (buttons, dropdown buttons / menu items & selects/pickers with `options_source`: `api:<opId>`/`dict`/`static`/`derived`, menus with `route` + `route_params` + visibility, tabs, table row/pagination/sort/batch controls, switches, search/reset/form submit, upload/export, icons, links) referencing `design/ui-actions.csv` by `element_id` (every `action_type=api` row must declare `response_fields` bound to `api/openapi.yaml` 2xx response fields, or `NONE` for void mutations); verified by `python scripts/check-ui-actions.py --change <change-id> --strict`.
 
 ### State Coverage
 - Default, loading, empty, error, permission-denied, and platform-specific states (consistent with `design/figma-audit.md` and `feedback` declarations in `design/ui-actions.csv`).
@@ -111,12 +113,14 @@
 
 ### Domain Types and Methods
 - Core domain types, invariants, and service entry points.
+- **Field Inventory**: canonical table of every exposed/persisted field (entity, field name, type, nullable, validation/enum, DB column, API response/request path).
+- **ID Vocabulary**: canonical ID naming table per entity (`Entity | DB Column | OpenAPI Field | Frontend Field | Notes`) — forbid ad-hoc aliases across endpoints/pages (e.g., never mix `farm_id` / `farmId` / `id` without an explicit mapped boundary).
 
 ### Errors and Consistency
 - Transaction scope, compensation, concurrency control, and failure paths.
 
 ### Shared Concerns
-- Auth, audit logging, metrics/tracing, rate limiting, and privacy/masking.
+- Reference Stage 03 cross-cutting aspects (`docs/architecture/api-conventions.md` `## Cross-Cutting Concerns and Runtime Aspects` and `docs/architecture/logical-erd.md`) and list **only** Change-specific bindings or exceptions (permission codes, data-scope/tenant exceptions, audited business actions & snapshot fields, PII fields masked, rate-limit/idempotency endpoints). Backport any omitted project-wide aspect to Stage 03 via `BASELINE_CHANGE_REQUIRED` in `design/baseline-impact.md`.
 
 ### Test Coverage
 - Reference `design/test-cases.csv` for unit/integration/contract/failure-injection tests.

@@ -505,6 +505,41 @@ class CodeReviewStaticTests(unittest.TestCase):
         result = self.run_checker()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def test_protected_openapi_requires_session_lifecycle_walkthrough(self) -> None:
+        openapi_path = self.root / "openspec/changes" / CHANGE / "api/openapi.yaml"
+        openapi_path.parent.mkdir(parents=True, exist_ok=True)
+        openapi_path.write_text(
+            "openapi: 3.0.3\npaths:\n  /api/members:\n    get:\n      operationId: member.list\n      x-permission: member:read\n",
+            encoding="utf-8",
+        )
+        self.write_review(spec_body="Reviewed fields and error handling.")
+        self.assert_fails(self.run_checker(), "session state & token lifecycle")
+
+        self.write_review(
+            spec_body=(
+                "Reviewed fields, zero empty catch, and Session State & Token Lifecycle: "
+                "login stores account token, activate replaces it with identity token, "
+                "and unactivated calls receive IDENTITY_REQUIRED."
+            )
+        )
+        result = self.run_checker()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_journey_test_cases_requires_session_lifecycle_walkthrough(self) -> None:
+        tc_path = self.root / "openspec/changes" / CHANGE / "design/test-cases.csv"
+        tc_path.write_text(
+            "test_id,level,ac_ids,status\nTEST-001,journey,AC-001,planned\n",
+            encoding="utf-8",
+        )
+        self.write_review(spec_body="Reviewed fields and error handling.")
+        self.assert_fails(self.run_checker(), "session state & token lifecycle")
+
+        self.write_review(
+            spec_body="会话状态与令牌生命周期走查：登录→激活身份替换 token→访问受保护页成功，未激活拦截正常。"
+        )
+        result = self.run_checker()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -8,6 +8,8 @@ elif [[ -f "$PWD/$SPEC_INPUT" ]]; then SPEC="$PWD/$SPEC_INPUT"
 else SPEC="$ROOT/$SPEC_INPUT"
 fi
 [[ -s "$SPEC" ]] || { echo "OpenAPI file not found or empty: $SPEC_INPUT" >&2; exit 1; }
+PYTHON="$(command -v python3 || command -v python)" || { echo "python3/python not found in PATH" >&2; exit 2; }
+"$PYTHON" "$ROOT/scripts/check-openapi-schema.py" "$SPEC"
 
 if command -v redocly >/dev/null 2>&1; then
   redocly lint "$SPEC"

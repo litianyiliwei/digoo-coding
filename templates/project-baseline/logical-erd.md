@@ -22,4 +22,4 @@
 
 ## Data Ownership and Invariants
 
-- PENDING
+- PENDING — domain data ownership plus shared schema conventions (ID strategy, multi-tenant/org isolation key, soft-delete column, audit columns `created_by`/`created_at`/`updated_by`/`updated_at`, optimistic lock version, timezone & numeric/currency precision).

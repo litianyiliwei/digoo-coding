@@ -28,6 +28,20 @@ CHANGE_ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 TEST_ID_RE = re.compile(r"(?<![A-Za-z0-9])TEST[-_](\d{3,})(?![A-Za-z0-9])", re.IGNORECASE)
 AC_ID_RE = re.compile(r"\bAC-\d{3}\b")
 REPORT_FORMATS = ("junit", "vitest-json", "playwright-json")
+JOURNEY_E2E_LEVEL_RE = re.compile(
+    r"(?:^|[-_\s/])(?:e2e|end-to-end|journey|session)(?:$|[-_\s/])",
+    re.IGNORECASE,
+)
+JOURNEY_E2E_REPORT_FORMATS = ("playwright-json", "junit")
+FORBIDDEN_JOURNEY_MOCK_RE = re.compile(
+    r"\b(?:mock[-_\s]?request|mock[-_\s]?api|stub[-_\s]?api|vi\.mock|jest\.mock)\b",
+    re.IGNORECASE,
+)
+
+
+def is_journey_or_e2e_level(level: str) -> bool:
+    """Return True when a test-cases.csv level requires real E2E/integration execution."""
+    return bool(JOURNEY_E2E_LEVEL_RE.search((level or "").strip()))
 
 
 class ConfigError(Exception):
@@ -500,6 +514,7 @@ def main(argv: list[str] | None = None) -> int:
     report_summaries: list[dict] = []
     seen_pass: set[str] = set()
     seen_fail: set[str] = set()
+    passed_formats: dict[str, set[str]] = {}
     total_executed = 0
 
     for fmt, rpath in discovered_files:
@@ -535,6 +550,7 @@ def main(argv: list[str] | None = None) -> int:
             for tid in tids:
                 if status == "PASS":
                     seen_pass.add(tid)
+                    passed_formats.setdefault(tid, set()).add(fmt)
                 elif status == "FAIL":
                     seen_fail.add(tid)
 
@@ -547,6 +563,7 @@ def main(argv: list[str] | None = None) -> int:
     manual_cases: list[str] = []
     na_cases: list[str] = []
     missing_test_ids: list[str] = []
+    level_mismatch_test_ids: list[str] = []
     ac_map: dict[str, set[str]] = {}
     automated_count = 0
 
@@ -598,11 +615,29 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             automated_count += 1
+            fakes_env = (row.get("fakes_env") or "").strip()
+            journey_e2e = is_journey_or_e2e_level(level)
+            if journey_e2e and FORBIDDEN_JOURNEY_MOCK_RE.search(fakes_env):
+                errors.append(
+                    f"test-cases.csv line {line_num}: {tid} (level={level!r}) forbids "
+                    f"request-layer mocking in fakes_env ({fakes_env!r}); use real backend "
+                    f"or network-boundary interception (MSW/Playwright)"
+                )
             if tid in failed_set:
                 pass  # already captured in failed_test_ids
             elif tid not in passed_set:
                 missing_test_ids.append(tid)
             else:
+                tid_formats = passed_formats.get(tid, set())
+                if journey_e2e and not (tid_formats & set(JOURNEY_E2E_REPORT_FORMATS)):
+                    level_mismatch_test_ids.append(tid)
+                    errors.append(
+                        f"test-cases.csv line {line_num}: {tid} has level={level!r} "
+                        f"which requires a real E2E/integration report "
+                        f"({', '.join(JOURNEY_E2E_REPORT_FORMATS)}), "
+                        f"but only passed in {', '.join(sorted(tid_formats))}"
+                    )
+                    continue
                 for ac_id in AC_ID_RE.findall(row.get("ac_ids") or ""):
                     ac_map.setdefault(ac_id, set()).add(tid)
 
@@ -612,6 +647,7 @@ def main(argv: list[str] | None = None) -> int:
 
     failed_test_ids = sorted(failed_set)
     missing_test_ids = sorted(set(missing_test_ids))
+    level_mismatch_test_ids = sorted(set(level_mismatch_test_ids))
     manual_cases = sorted(set(manual_cases))
     na_cases = sorted(set(na_cases))
     ac_to_passed_tests = {
@@ -624,6 +660,7 @@ def main(argv: list[str] | None = None) -> int:
             not errors
             and not missing_test_ids
             and not failed_test_ids
+            and not level_mismatch_test_ids
             and (total_executed > 0 or all_manual_or_na)
         )
         else "FAIL"
@@ -642,6 +679,7 @@ def main(argv: list[str] | None = None) -> int:
         "passed_test_ids": passed_test_ids,
         "missing_test_ids": missing_test_ids,
         "failed_test_ids": failed_test_ids,
+        "level_mismatch_test_ids": level_mismatch_test_ids,
         "manual_cases": manual_cases,
         "na_cases": na_cases,
         "ac_to_passed_tests": ac_to_passed_tests,

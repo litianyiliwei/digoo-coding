@@ -6,7 +6,7 @@ UI Changes are gated by machine-readable runtime geometry evidence
 `## UI fidelity` table is the human summary of that evidence.
 """
 from pathlib import Path
-import json, re, sys
+import csv, json, re, sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_common
@@ -113,6 +113,38 @@ def page_ids():
     end = text.find("\n## ", start + 1) if start >= 0 else -1
     scope = text[start:end if end >= 0 else len(text)] if start >= 0 else text
     return sorted(set(re.findall(r"PAGE-\d{3}", scope)))
+
+
+def requires_session_lifecycle_review():
+    """Return True when the Change touches protected/auth APIs or session/journey tests."""
+    openapi_path = root / "openspec/changes" / change / "api/openapi.yaml"
+    if openapi_path.is_file():
+        try:
+            openapi_text = openapi_path.read_text(encoding="utf-8")
+        except OSError:
+            openapi_text = ""
+        if re.search(r"(?m)^\s*x-(?:permission|auth-state|transitions-to)\s*:", openapi_text):
+            return True
+    test_cases_path = base / "test-cases.csv"
+    if test_cases_path.is_file():
+        try:
+            with test_cases_path.open(newline="", encoding="utf-8-sig") as handle:
+                for row in csv.DictReader(handle):
+                    status = (row.get("status") or "").strip().lower()
+                    if status == "n/a":
+                        continue
+                    level = (row.get("level") or "").strip().lower()
+                    if re.search(r"(?:^|[-_\s/])(?:journey|session)(?:$|[-_\s/])", level):
+                        return True
+        except OSError:
+            pass
+    return False
+
+
+SESSION_REVIEW_EVIDENCE_RE = re.compile(
+    r"token|令牌|session|会话|identity|身份|activate|激活|auth|鉴权|登录",
+    re.IGNORECASE,
+)
 
 
 HEADER_PLACEHOLDERS = {"TODO", "TBD", "PENDING", "N/A", "待确认", "待补充"}
@@ -241,6 +273,14 @@ if spec_heading_match:
             "## Spec compliance, security, data consistency, failure paths "
             "must contain substantive review content (not empty or placeholder)"
         )
+    elif requires_session_lifecycle_review():
+        spec_body = "\n".join(spec_lines)
+        if not SESSION_REVIEW_EVIDENCE_RE.search(spec_body):
+            errors.append(
+                "Change involves protected/auth APIs or session/journey tests; "
+                "'## Spec compliance, security, data consistency, failure paths' "
+                "must include a substantive Session State & Token Lifecycle walkthrough"
+            )
 
 findings_section = ""
 start = text.find("## Findings by severity")

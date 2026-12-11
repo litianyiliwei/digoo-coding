@@ -14,11 +14,17 @@
 
 ## State Management
 
-- PENDING — state scopes, server state vs local state, caching and invalidation policy.
+- PENDING — explicit **global state** boundary (auth/user profile, permission codes & dynamic menus, global dictionaries/config, active tenant/theme/locale) vs. **page-local & server-cache state** (must stay out of global store), persistence policy, and mandatory logout / account-switch state cleanup contract.
 
 ## Request Layer
 
-- PENDING — client location, error/timeout/retry policy, auth token handling.
+- PENDING — unified HTTP client location, BaseURL/multi-env proxy, automatic auth token injection, 401 token refresh & concurrent request queue, global error handling tiers (silent / toast / modal / redirect-login), timeout/retry boundaries, and anti-duplicate-submit / loading lock rules.
+
+## Routing, Guards, and Global Feedback Shell
+
+> Define global navigation, permission enforcement, and UI feedback mechanisms here so Stage 07 Changes only bind concrete routes, permission codes, and per-action feedback rather than redesigning the shell.
+
+- PENDING — global route guards (auth check, permission check, dynamic route mounting), button-level permission directive/policy (hide vs. disable), 403/404/offline fallback pages, page cache (`keep-alive`) policy, and global loading/toast/confirm/error-boundary shell.
 
 ## Multi-Platform and Native Capabilities
 

@@ -25,7 +25,7 @@ This is a local **method Skill**: it is invoked inside a stage and does not own 
 | Classification | Meaning | Action |
 |---|---|---|
 | `CHANGE_ONLY` | Feature-local behavior, endpoint, page, physical migration, IO, or test | Keep it in the Change; no baseline amendment |
-| `BASELINE_CHANGE_REQUIRED` | Changes a cross-feature shared rule, boundary, core domain model, public API/frontend convention, or global quality gate | Propose a BCR/ADR; open an amendment; block affected work until approved |
+| `BASELINE_CHANGE_REQUIRED` | Changes or **backports an omitted** cross-feature shared rule, cross-cutting aspect (e.g., auth/token injection, 401 refresh, error envelope, audit/tenant/idempotency aspect), boundary, core domain model, public API/frontend convention (e.g., global state, request layer, route guards), or global quality gate | Propose a BCR/ADR; open an amendment; block affected work until approved and backported into Stage 03 baseline |
 | `BASELINE_UPDATE_AFTER_ACCEPTANCE` | An approved decision that should be written back only after implementation/verification/acceptance | Record it now; write back at acceptance |
 | `N/A` | No baseline impact | Write `N/A + reason`; do not leave it blank |
 

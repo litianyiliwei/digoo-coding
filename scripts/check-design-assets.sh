@@ -104,6 +104,7 @@ if (( STRICT )); then ui_actions_args+=(--strict); fi
 "$PYTHON" "$ROOT/scripts/check-ui-actions.py" "${ui_actions_args[@]}"
 
 if [[ -f "$OPENAPI" && $API_SCOPE_NONE -eq 0 ]]; then
+  "$PYTHON" "$ROOT/scripts/check-openapi-schema.py" "$OPENAPI"
   io_args=("$OPENAPI" "$API_MAP" "$IO_CATALOG")
   if (( STRICT )); then io_args+=(--strict); fi
   "$PYTHON" "$ROOT/scripts/check-api-io-mapping.py" "${io_args[@]}"
