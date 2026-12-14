@@ -540,6 +540,18 @@ class CodeReviewStaticTests(unittest.TestCase):
         result = self.run_checker()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def test_camelcase_pending_identifier_allowed_while_standalone_pending_fails(self) -> None:
+        self.write_review(
+            spec_body="Verified AccountService.findPendingInvitationsByMobile auto-binds invitations."
+        )
+        result = self.run_checker()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+        self.write_review(
+            spec_body="Remaining item: PENDING confirmation from owner."
+        )
+        self.assert_fails(self.run_checker(), "unresolved marker remains: PENDING")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

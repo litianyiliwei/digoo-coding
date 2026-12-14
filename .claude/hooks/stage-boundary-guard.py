@@ -162,6 +162,38 @@ def check_v2(state, rel, by_step, volatile):
     return 0
 
 
+def under_amendment_paths(root: Path) -> set[str]:
+    """Files whose baseline domain is currently open for amendment.
+
+    Baseline governance requires editing frozen domain files while an amendment
+    is open; those files are declared outputs of completed stage 03, so the
+    completed-stage rule would otherwise block the documented BCR flow. Exempt
+    only files declared by domains that are themselves UNDER_AMENDMENT, plus
+    the architecture code layout companion file.
+    """
+    mpath = root / 'docs/architecture/baseline-manifest.json'
+    if not mpath.is_file():
+        return set()
+    try:
+        manifest = json.loads(mpath.read_text(encoding='utf-8'))
+    except Exception:
+        return set()
+    if manifest.get('status') != 'UNDER_AMENDMENT':
+        return set()
+    paths = set()
+    domains = manifest.get('domains') or {}
+    for cfg in domains.values():
+        if not isinstance(cfg, dict) or cfg.get('status') != 'UNDER_AMENDMENT':
+            continue
+        for item in cfg.get('files') or []:
+            path = norm(str(item.get('path', '')))
+            if path:
+                paths.add(path)
+    if isinstance(domains.get('architecture'), dict) and domains['architecture'].get('status') == 'UNDER_AMENDMENT':
+        paths.add('docs/architecture/code-layout.json')
+    return paths
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
@@ -188,6 +220,9 @@ def main() -> int:
     try:
         rel = target.relative_to(root).as_posix()
     except ValueError:
+        return 0
+
+    if rel in under_amendment_paths(root):
         return 0
 
     if rel == 'workflow-state.json':

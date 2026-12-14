@@ -637,10 +637,12 @@ def static_evidence_gate(step_id, change_id):
 def baseline_phase_for_entry(step_id):
     # Stage 05 creates the initial baseline binding as one of its declared
     # outputs. Require the frozen project baseline at entry, then validate the
-    # completed binding on transition and again at Stage 06 entry.
-    if step_id=='06-figma-design-review':
+    # completed binding on transition and again at the next stage's entry.
+    # Entry validates the phase produced by the previous stage; the current
+    # stage's own phase is validated on transition (baseline_phase_for_transition).
+    if step_id in ('06-figma-design-review', '07-detailed-design'):
         return 'requirement'
-    if step_id in ('07-detailed-design','08-implementation-orchestrator'):
+    if step_id == '08-implementation-orchestrator':
         return 'design'
     if step_id in ('09-independent-verification','10-acceptance-audit'):
         return 'implementation'

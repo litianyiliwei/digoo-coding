@@ -6,7 +6,7 @@
     {
       "path": ".claude/hooks/stage-boundary-guard.py",
       "install": ".claude/hooks/stage-boundary-guard.py",
-      "sha256": "f1659d8801f40816a89b595b8ce1ec5170da8b5f0a7c3db11498da88e50aea90",
+      "sha256": "5ccdaa190a15b03ff298399e739c27aef4d3494d010f56dafdf8379d755def6a",
       "class": "toolkit",
       "vendor": true
     },
@@ -41,7 +41,7 @@
     {
       "path": ".claude/skills/detailed-design/SKILL.md",
       "install": ".claude/skills/detailed-design/SKILL.md",
-      "sha256": "ac2b3f6af6191bbd173e9ff02507d77a3d873a2bf7c2962e6c9214794cac1644",
+      "sha256": "12f3b007aef19047822906d44fb32b7f81817e26bf270dfff343ce0c012db779",
       "class": "toolkit",
       "vendor": true
     },
@@ -76,7 +76,7 @@
     {
       "path": ".claude/skills/implementation-orchestrator/SKILL.md",
       "install": ".claude/skills/implementation-orchestrator/SKILL.md",
-      "sha256": "4e52d549774e780305fa22d8578839bd446804d299555da360547a28866e95a5",
+      "sha256": "e23a28f0c9c4fd92859b7f658f7835cf4f7c791064bede1c01e4fa16b6b7ff9e",
       "class": "toolkit",
       "vendor": true
     },
@@ -468,7 +468,7 @@
     {
       "path": "scripts/check-code-review.py",
       "install": "scripts/check-code-review.py",
-      "sha256": "f64269807cf96ce5d749c35160c58785c2e1d1ac49df2d492cfd83ba35fd26cb",
+      "sha256": "b261b3657b7d81b192bfc28b2e24cb528b8d6f6e96c2b871195305451861f2b5",
       "class": "toolkit",
       "vendor": true
     },
@@ -888,7 +888,7 @@
     {
       "path": "scripts/test-code-review-static.py",
       "install": "scripts/test-code-review-static.py",
-      "sha256": "67a1470740f8d527b59af04e4d4dbf9b7ed529ee51182ea544b88ef33d0ad884",
+      "sha256": "663526e7b9997da55d594e3ab6fd63f822d54d12acca801e557149aa3ededb7a",
       "class": "toolkit",
       "vendor": true
     },
@@ -1133,7 +1133,7 @@
     {
       "path": "scripts/toolkit-sync.py",
       "install": "scripts/toolkit-sync.py",
-      "sha256": "56ba547c86719cad52bd1658e79b8593bd10074c4026440a95dab32589e07f99",
+      "sha256": "7ae939c26a459a5558689ca385e916e8ec29a8443f38e4bd469178e7c1d7f227",
       "class": "toolkit",
       "vendor": true
     },
@@ -1168,7 +1168,7 @@
     {
       "path": "scripts/workflow.py",
       "install": "scripts/workflow.py",
-      "sha256": "9d1047b4c21a9eb19080cc7e2e339162790850fe4f37f7359b3e4c29e160ab7c",
+      "sha256": "dfa91860a47797623f581cc5e1c26f6c50d8fa0aabb5b622922d0a4996bca42b",
       "class": "toolkit",
       "vendor": true
     },
@@ -1210,7 +1210,7 @@
     {
       "path": "templates/change-assets/design/design.md",
       "install": "templates/change-assets/design/design.md",
-      "sha256": "df17a7c96dd458b2302c6cb8af62e30683f156677135cb4e2b2944be6202a8a0",
+      "sha256": "b5d720132eaef98f379f6cda49dd9d2f1a5a0bc5c00eb334288806b8fc807880",
       "class": "toolkit",
       "vendor": true
     },
@@ -1336,7 +1336,7 @@
     {
       "path": "templates/change-assets/evidence/code-review.md",
       "install": "templates/change-assets/evidence/code-review.md",
-      "sha256": "1de7eb7cd630fb6ac540194d8baa56cf9c4957dbb7bff734981940977f0d7348",
+      "sha256": "b82a7b048887b36b15b3ac7119581e0ac3a446fa6318eded97de9ab6e56f233d",
       "class": "toolkit",
       "vendor": true
     },
