@@ -1,5 +1,5 @@
 {
-  "version": "2.9.1",
+  "version": "2.9.2",
   "state_schema": "2.0",
   "migrations": [],
   "files": [
@@ -41,7 +41,7 @@
     {
       "path": ".claude/skills/detailed-design/SKILL.md",
       "install": ".claude/skills/detailed-design/SKILL.md",
-      "sha256": "12f3b007aef19047822906d44fb32b7f81817e26bf270dfff343ce0c012db779",
+      "sha256": "7c5cea1da3dd3fae1666a8e6eb04da31d31c4dd2e6c3c51e682a22810c3efd6d",
       "class": "toolkit",
       "vendor": true
     },
@@ -55,14 +55,14 @@
     {
       "path": ".claude/skills/feature-requirements/SKILL.md",
       "install": ".claude/skills/feature-requirements/SKILL.md",
-      "sha256": "1c2b8f9e4f5ab2a7391d2197a75bdc2784c80457e6b2cc49596472cdce3463ac",
+      "sha256": "9d139374eff2eca9592b0798684645f3d744f89fa3a2e74e870c9173c743719d",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": ".claude/skills/figma-design-review/SKILL.md",
       "install": ".claude/skills/figma-design-review/SKILL.md",
-      "sha256": "0ac061307e762419cde5603f9a2f78de2bcb4c8a82a39490a9a2837157c5a0d9",
+      "sha256": "54b22791a3a9ed9d2ccc36358bb40d13ca4b1c28b9c22932b9da02de3b16ce1b",
       "class": "toolkit",
       "vendor": true
     },
@@ -76,14 +76,14 @@
     {
       "path": ".claude/skills/implementation-orchestrator/SKILL.md",
       "install": ".claude/skills/implementation-orchestrator/SKILL.md",
-      "sha256": "e23a28f0c9c4fd92859b7f658f7835cf4f7c791064bede1c01e4fa16b6b7ff9e",
+      "sha256": "a5ca0157e68a49f5a588ce8990b1b65c05a4d51786a9fa978057ea0e8f86c9c6",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": ".claude/skills/independent-verifier/SKILL.md",
       "install": ".claude/skills/independent-verifier/SKILL.md",
-      "sha256": "eef532a2e7bca75b420a718b2c6870466a42595180a661328a84f29a8a1ff2e0",
+      "sha256": "4766dcc237c0a5bf81d01d607b77fa3a77d08bc1e5de23384e160baa6daeed03",
       "class": "toolkit",
       "vendor": true
     },
@@ -97,28 +97,28 @@
     {
       "path": ".claude/skills/project-architecture-baseline/SKILL.md",
       "install": ".claude/skills/project-architecture-baseline/SKILL.md",
-      "sha256": "cb7bef53e495124ee8bae6ced694bc5219927e1132bc05bbfa3e067b7531d1eb",
+      "sha256": "806bdb1c89ea628d1971f1fafb0c0b5c349a8f2766eb995249437a8c1aa486d0",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": ".claude/skills/project-bootstrap/SKILL.md",
       "install": ".claude/skills/project-bootstrap/SKILL.md",
-      "sha256": "93433bf13e4f23afa2b943e4dca184ba7c3985f8e88f4dddfc07a19fab0d838a",
+      "sha256": "b3ce74b79991d29ef1d067874af3f16ca237d007c0a2aab112ef1aa5f311a942",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": ".claude/skills/proposal-planning/SKILL.md",
       "install": ".claude/skills/proposal-planning/SKILL.md",
-      "sha256": "53ff9b232dc27b47facdd6f3992e02f05294522062f2978d186a051ef03ccb04",
+      "sha256": "5ea90665fc4b90ae3ba759576b4a97f2955ac9e9ea3e9746b415f08df675fa59",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": ".claude/skills/requirements-analysis/SKILL.md",
       "install": ".claude/skills/requirements-analysis/SKILL.md",
-      "sha256": "1a0c6cbdb6ed61053a86a81c87f21b3d14965d904532e9b360c52787a704ac63",
+      "sha256": "975f72d16c28ca762a301e8c1f6f23938cbf32739793cb32890a45c8587458a5",
       "class": "toolkit",
       "vendor": true
     },
@@ -216,7 +216,7 @@
     {
       "path": "process/STAGE-IO-OVERVIEW.md",
       "install": "process/STAGE-IO-OVERVIEW.md",
-      "sha256": "88b4a60f90bb0322fd5b39368bcb9a0f868e036d709ed74117403bf8bc0717b0",
+      "sha256": "c12a18c26197724fb8971b701b4f6e5e017c2746b995bc6bd4101f467d444150",
       "class": "generated",
       "vendor": true
     },
@@ -230,7 +230,7 @@
     {
       "path": "process/STEP-ARTIFACT-CONTRACTS.json",
       "install": "process/STEP-ARTIFACT-CONTRACTS.json",
-      "sha256": "01902d0e8f279111626f66c9296d48170f883a328477611e5fc442866f8d520c",
+      "sha256": "7954259ff00d4ea53b58a4ff8e038e62d2c95516a3e4cee96feb9942ca4a7f34",
       "class": "toolkit",
       "vendor": true
     },
@@ -244,14 +244,14 @@
     {
       "path": "process/SUPERPOWERS-MAPPING-zh.md",
       "install": "process/SUPERPOWERS-MAPPING-zh.md",
-      "sha256": "680630e0f474d545cdb62e3981290c502513ce1fbd903d95813d1ef59389fdbb",
+      "sha256": "1fcd1d4c6167f4e7d544e1c2ca2bc2167b2dcfac221913dec1b24b1b1eee6643",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "process/SUPERPOWERS-MAPPING.md",
       "install": "process/SUPERPOWERS-MAPPING.md",
-      "sha256": "c5c0f63ed1dd9f86bbcfb146ad1ea72a0ef8cda0913dd863e434a7f92bed5728",
+      "sha256": "ab131ec9184b4cd37debb3b90029ee729a1953031ed175af9340156c4d3bf803",
       "class": "toolkit",
       "vendor": true
     },
@@ -272,7 +272,7 @@
     {
       "path": "process/TOOLKIT-CHANGELOG.md",
       "install": "process/TOOLKIT-CHANGELOG.md",
-      "sha256": "212e6452991b5a98814f77a38ddbd97dc18031396e36feb1b07e005a0e6bb630",
+      "sha256": "08bd3db2941ee00025a15f09b7f88b11e82690fe27ea49fa2d48bff475986129",
       "class": "toolkit",
       "vendor": true
     },
@@ -307,56 +307,56 @@
     {
       "path": "prompts/01-project-bootstrap.md",
       "install": "prompts/01-project-bootstrap.md",
-      "sha256": "a9b027d754deb17cd403d230b1578dc531852dc088561f74c4a4749784a6bc38",
+      "sha256": "85f81177cd1f462f163f69ee29b6cfa7a2a75c3008ce6d3861eebf294e561f93",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "prompts/02-requirements-analysis.md",
       "install": "prompts/02-requirements-analysis.md",
-      "sha256": "d9f415aa0c608eb617bf068ff1699161a219bb48ec5edb7adb7d581fa420d045",
+      "sha256": "ac65895d0078110f8c70b46277f0ded54666e62062244e6d3d4b707ca84ecb2f",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "prompts/03-project-architecture-baseline.md",
       "install": "prompts/03-project-architecture-baseline.md",
-      "sha256": "f2df46a783e94f2b6f70409ed51237718fa8cb1ec7d091784b5accd4b1d3dd83",
+      "sha256": "13c09e9e59a063f408314dd6b57db4ada550a312628f365fd17e39b9cadc3f16",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "prompts/04-proposal-planning.md",
       "install": "prompts/04-proposal-planning.md",
-      "sha256": "913b63e062895234f0ab5e417d9883e4611531a81549fe456141d056c1b72770",
+      "sha256": "efa3bcd0bef96961516b2130805e0a742dc92db376bb156cbf50637749a2607b",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "prompts/05-feature-requirements.md",
       "install": "prompts/05-feature-requirements.md",
-      "sha256": "17cc64c78811a46c447c30aff1afb1c2b010eedf7a2095aee40dc57a340fc5fa",
+      "sha256": "d65a8ddf94168da25ef7c5fe30682ddd4fb25a668e73873f670f3b45c0e8c4eb",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "prompts/06-figma-design-review.md",
       "install": "prompts/06-figma-design-review.md",
-      "sha256": "ca336ee1e26ecae42b0b902dd6b6dc59147df5d58c290ccd5c26870fb8de9966",
+      "sha256": "bb53505ca208c28fd9da5ebdbe2cb94f9643dd317602c0d5da48de4deef0f847",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "prompts/07-detailed-design.md",
       "install": "prompts/07-detailed-design.md",
-      "sha256": "6b9b698651797aabf70734cbbc87b3546a9f3b36878f04297bdba0cb111c1e57",
+      "sha256": "8aa0ce113c20a1643655b79280cc515ed1f5ec322de99648ff2ffe99f046ebfc",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "prompts/08-implementation-orchestrator.md",
       "install": "prompts/08-implementation-orchestrator.md",
-      "sha256": "910ad308b212b844e4e7aae43f603f19ec878e52df29df81d03999f233163f4c",
+      "sha256": "17d1b295ec306f199e49317aadbb0dd4fbda0a2c3ac5d9124805a71b98530032",
       "class": "toolkit",
       "vendor": true
     },
@@ -657,7 +657,7 @@
     {
       "path": "scripts/check-toolchain.py",
       "install": "scripts/check-toolchain.py",
-      "sha256": "01e6ea84a932651f47ce671935f019d74a1bbdd97018a1b6e12a2f9c043f02e7",
+      "sha256": "4c147fb37b674ba5f981f4b0b0c99b4b08d5bfbb92a59d1d1703b617d3b7932f",
       "class": "toolkit",
       "vendor": true
     },
@@ -741,7 +741,7 @@
     {
       "path": "scripts/method_evidence.py",
       "install": "scripts/method_evidence.py",
-      "sha256": "033a6a1af07931dfdbd4cefefa4148cd212cef70ddad57f278e852847437129e",
+      "sha256": "1975cfa9643a3d6b3dc3bce13641e7dc9744614682b1be889289f4cd6ef8e69d",
       "class": "toolkit",
       "vendor": true
     },
@@ -1070,7 +1070,7 @@
     {
       "path": "scripts/test-toolchain.py",
       "install": "scripts/test-toolchain.py",
-      "sha256": "7a1d43a92cdb46b836f10d1537424b88720d05fde05028601c9eecebe47c0020",
+      "sha256": "b9ec326f0e004be2842b7a7ccc57fe48bf75a01180ea75571c572271a93da721",
       "class": "toolkit",
       "vendor": true
     },
@@ -1126,7 +1126,7 @@
     {
       "path": "scripts/test-workflow-v2.py",
       "install": "scripts/test-workflow-v2.py",
-      "sha256": "b66354cfe5a3a42341fe35c6b238fb8366d654ff0d1fda64f3e5a9e40d2c9a31",
+      "sha256": "d7a3933ccaffa161342f0f16d19efb7aa30d589cef793c9a13a335eecf53b812",
       "class": "toolkit",
       "vendor": true
     },

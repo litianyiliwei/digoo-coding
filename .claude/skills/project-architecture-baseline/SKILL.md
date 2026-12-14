@@ -9,7 +9,11 @@ description: Design and freeze the project-level architecture baseline, shared c
 Conduct the technology and boundary interview with the user/tech lead, author the project architecture baseline, and prepare the frozen baseline manifest and constraint registry.
 
 ## Required Methods & Guidance
-- Load `.claude/skills/opensource-reference-research/SKILL.md` (`opensource-reference-research`) to search GitHub, Gitee, or similar platforms for comparable open-source projects (architecture, tech stack, module layout, deployment, and license risks), and use `brainstorming` for architecture options and trade-offs.
+- Load `.claude/skills/opensource-reference-research/SKILL.md` (`opensource-reference-research`) to search GitHub, Gitee, or similar platforms for comparable open-source projects (architecture, tech stack, module layout, deployment, and license risks).
+- **Built-in `brainstorming` (internalized, no external Superpowers plugin required)**:
+  1. Clarify system origin (greenfield / secondary development / hybrid), target tech stacks, and third-party boundaries first (infer unambiguous facts with `ASSUMED: <basis>`; never silently assume tech stacks).
+  2. For major architecture/boundary/stack choices, compare ≥2 concrete alternatives and record trade-offs directly in `docs/architecture/technology-decisions.md` (never create out-of-band `docs/superpowers/specs/` files).
+  3. Log unresolved architecture questions in `docs/product/open-questions.md` (append-only).
 - Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`03-*`) to cover platform, integration, NFR, security, open-source reference, and ops topics.
 
 ## Execution Flow

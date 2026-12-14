@@ -2,7 +2,7 @@
 
 - Stage ID: `02-requirements-analysis` (project-level)
 - Skill: `.claude/skills/requirements-analysis/SKILL.md`
-- Required method skills: `brainstorming`, `internet-research`, `competitor-research` (`.claude/skills/competitor-research/SKILL.md`)
+- Required method skills: built-in `brainstorming` (internalized in Stage 02 Skill; no external Superpowers plugin needed), `internet-research`, `competitor-research` (`.claude/skills/competitor-research/SKILL.md`)
 - Question coverage guide: `process/QUESTION-COVERAGE-CHECKLIST.md`
 
 ## User Input

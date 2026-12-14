@@ -2,7 +2,6 @@
 
 - Stage ID: `06-figma-design-review` (Change-scoped, conditional)
 - Skill: `.claude/skills/figma-design-review/SKILL.md`
-- Required method skills: `brainstorming`
 
 ## User Input
 - Change ID: `<change-id>`

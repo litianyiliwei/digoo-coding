@@ -9,7 +9,7 @@ description: Perform independent, read-only verification of implemented code aga
 Act as an independent, read-only Verifier in a separate context from the Builder. Verify the exact implemented revision against specs, ACs, API/IO/UI contracts, static gates, and footprint without modifying business code or `baseline-binding.json`.
 
 ## Required Methods
-- Use `verification-before-completion`: every PASS claim requires a freshly executed command and real exit code.
+- Built-in `verification-before-completion` principle (no external Superpowers plugin required): every PASS claim requires a freshly executed command and real exit code; focus on independent black-box re-execution and footprint verification rather than repeating Stage 08 style/code-review commentary.
 
 ## Execution Flow
 1. **Entry**: Run `python scripts/workflow.py check-entry --step 09-independent-verification --change-id <change-id>` and `python scripts/agent-context.py --stage 09 --change <change-id>`. Read truth contracts and the code diff first; avoid anchoring on Builder narratives.

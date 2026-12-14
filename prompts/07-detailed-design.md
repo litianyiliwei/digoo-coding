@@ -2,7 +2,7 @@
 
 - Stage ID: `07-detailed-design` (Change-scoped)
 - Skill (authoritative guide): `.claude/skills/detailed-design/SKILL.md`
-- Required method skills: `brainstorming`, `writing-plans`, `opensource-reference-research`, `existing-code-impact-analysis`
+- Required method skills: `opensource-reference-research`, `existing-code-impact-analysis`
 - Question coverage guide: `process/QUESTION-COVERAGE-CHECKLIST.md` (`07-*`)
 
 ## User Input

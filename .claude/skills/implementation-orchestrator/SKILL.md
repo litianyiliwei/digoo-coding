@@ -8,10 +8,9 @@ description: Execute TDD implementation inside the declared Change slice, run ve
 ## Role
 Implement the approved Change strictly inside its declared `### Implementation Slice`, verify behavior/UI/static gates, and hand off clean code, tests, and footprint evidence to the independent Verifier (Stage 09).
 
-## Recommended Methods
-- `test-driven-development` (red → green → refactor) is advisory; the hard gate is passing automated tests tagged with every applicable `TEST-xxx` in `design/test-cases.csv`.
-- `verification-before-completion`: never claim PASS without fresh command exit codes.
+## Recommended Methods & Built-in Principles
 - `opensource-reference-research` (`.claude/skills/opensource-reference-research/SKILL.md`): consult real GitHub/Gitee idioms when helpful (never copy copyleft code or add unapproved deps); in `standard` profile, record URLs or `NONE + reason` in `code-review.md` (`## Open-Source Implementation References`).
+- **Evidence-first verification (built-in, no external Superpowers plugin required)**: never claim PASS without fresh command exit codes from `verify-before-completion.py`; the hard test gate is passing automated tests tagged with every applicable `TEST-xxx` in `design/test-cases.csv` (plus mandatory red-first negative tests for auth/session/permission gates below).
 
 ## Execution Flow
 
@@ -25,7 +24,7 @@ Implement the approved Change strictly inside its declared `### Implementation S
 6. If `docs/architecture/quality-gates.json` exists and starter rule-pack configs are not yet materialized, copy them with explicit authorization.
 
 ### Phase 2: Implement & Test (Stack/Page Scoped)
-- **Context Splitting (Recommended for Multi-Stack / Multi-Page Changes)**: Split Phase 2 into scoped batches or subagents—backend/contracts first (loading only `design.md` backend/API sections + `openapi.yaml` + backend `TEST-xxx`), then each client platform/page batch (loading only API signatures + that page's `figma-code/PAGE-00N.<ext>` + `ui-actions.csv` rows + frontend `TEST-xxx`). Keep the main session focused on `tasks.md` coordination and Phase 3–4 convergence.
+- **Context Splitting (Only for Multi-Stack / Multi-Page Changes)**: For small single-stack or single-page Changes (especially in `lite` profile), implement directly in one focused pass without over-splitting into multiple subagents. For genuinely multi-stack or multi-page Changes, split Phase 2 into scoped batches or subagents—backend/contracts first (loading only `design.md` backend/API sections + `openapi.yaml` + backend `TEST-xxx`), then each client platform/page batch (loading only API signatures + that page's `figma-code/PAGE-00N.<ext>` + `ui-actions.csv` rows + frontend `TEST-xxx`). Keep the main session focused on `tasks.md` coordination and Phase 3–4 convergence.
 7. Execute `tasks.md` strictly inside `Owned paths` ∪ `Integration paths` (`frozen_paths` require an approved BCR; never add unapproved dependencies).
 8. **Backend & Data**:
    - Implement every declared contract in `api/openapi.yaml` (and `api-io-mapping.csv` / `io-catalog.csv` / `interface-catalog.csv` when present) with automated tests covering `design/test-cases.csv` (`TEST-xxx`).
@@ -43,7 +42,7 @@ Implement the approved Change strictly inside its declared `### Implementation S
 ### Phase 3: Verify & Independent Review
 11. Run `python scripts/verify-before-completion.py <change-id> [--test-dir <dir>] --static-identity <builder-id>` (auto-detects affected stacks; runs tests + `check-test-execution.py` + `check-ui-wiring.py` + `smoke` + static gates).
 12. For UI Changes: run `python scripts/check-design-tokens.py --change <change-id> --tokens <token.css>` (and in `standard` profile or when layout checks are enabled, `python scripts/check-figma-layout.py --change <change-id> --base-url <url> [--mock-routes openspec/changes/<change-id>/design/layout-mock-routes.json]`).
-13. Dispatch an **independent Reviewer** (subagent or human; `Reviewer/tool != Builder identity`, never Builder self-review, without inheriting Builder chat history) to author `openspec/changes/<change-id>/design/evidence/code-review.md` referencing `ui-wiring-check.json`, `test-execution-check.json`, and `smoke-check.json` (in `standard` profile, also include `## Static analysis`, `## UI fidelity`, and `## Open-Source Implementation References`).
+13. Dispatch an **independent Reviewer** (subagent or human; `Reviewer/tool != Builder identity`, never Builder self-review, without inheriting Builder chat history) to author `openspec/changes/<change-id>/design/evidence/code-review.md` referencing `ui-wiring-check.json`, `test-execution-check.json`, and `smoke-check.json` (in `standard` profile, also include `## Static analysis`, `## UI fidelity`, and `## Open-Source Implementation References`). **Division of labor with Stage 09**: the Stage 08 Reviewer focuses on static semantic/contract review consuming Builder's machine JSON evidence and does **not** need to re-run the full test/static suite (independent black-box re-execution belongs to Stage 09 Verifier).
     - **Risk-Tiered Review & Delta Re-Review (avoid wasteful full-repo rereads)**:
       - **R1 (Initial review)**: prioritize deep line-by-line review on high-risk surfaces (auth/session/token filters, permission & tenant/enterprise scope guards, state mutations, API contract boundaries, DB migrations/seeds) and spot-check standard layout/CSS boilerplate rather than auditing static styling line by line.
       - **R2+ (Re-review after fixes)**: perform a **delta-only re-review**—verify only the previously flagged blocking findings, their regression tests, and the diff touched since the prior round; never re-audit untouched files from scratch.

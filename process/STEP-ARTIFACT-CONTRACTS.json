@@ -67,21 +67,10 @@
       ]
     },
     "04-proposal-planning": {
-      "required": [
-        {
-          "skill": "brainstorming",
-          "requires_artifact": true,
-          "level": "advisory"
-        }
-      ]
+      "required": []
     },
     "05-feature-requirements": {
       "required": [
-        {
-          "skill": "brainstorming",
-          "requires_artifact": true,
-          "level": "advisory"
-        },
         {
           "skill": "baseline-impact-classification",
           "requires_artifact": true,
@@ -91,26 +80,10 @@
     },
     "06-figma-design-review": {
       "optional": true,
-      "required": [
-        {
-          "skill": "brainstorming",
-          "requires_artifact": true,
-          "level": "advisory"
-        }
-      ]
+      "required": []
     },
     "07-detailed-design": {
       "required": [
-        {
-          "skill": "brainstorming",
-          "requires_artifact": true,
-          "level": "advisory"
-        },
-        {
-          "skill": "writing-plans",
-          "requires_artifact": true,
-          "level": "advisory"
-        },
         {
           "skill": "opensource-reference-research",
           "requires_artifact": true,
@@ -128,16 +101,6 @@
         {
           "skill": "opensource-reference-research",
           "requires_artifact": true,
-          "level": "advisory"
-        },
-        {
-          "skill": "test-driven-development",
-          "requires_artifact": false,
-          "level": "advisory"
-        },
-        {
-          "skill": "verification-before-completion",
-          "requires_artifact": false,
           "level": "advisory"
         }
       ]

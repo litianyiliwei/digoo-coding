@@ -8,8 +8,8 @@ description: Slice project requirements into ordered, independently deliverable 
 ## Role
 Break the frozen project baseline into vertical, independently acceptable feature Changes, establish their dependency DAG, and initialize the capability and module ownership registries.
 
-## Required Methods
-- Use `brainstorming` to evaluate slicing boundaries, dependency ordering, and incremental delivery value.
+## Guidance
+- Evaluate slicing boundaries, dependency ordering, and incremental delivery value directly from the frozen product/architecture baselines (infer unambiguous ordering with `ASSUMED: <basis>`; compare alternatives only when dependency splits have genuine trade-offs).
 
 ## Execution Flow
 1. Run `python scripts/workflow.py check-entry --step 04-proposal-planning` and `python scripts/agent-context.py --stage 04`.

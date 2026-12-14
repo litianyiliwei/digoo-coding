@@ -2,7 +2,7 @@
 
 - Stage ID: `08-implementation-orchestrator` (Change-scoped)
 - Skill (authoritative guide): `.claude/skills/implementation-orchestrator/SKILL.md`
-- Recommended method skills: `opensource-reference-research`, `test-driven-development`, `verification-before-completion`
+- Recommended method skills: `opensource-reference-research` (evidence-first verification and auth/session red-first testing are enforced directly by Stage 08 Skill and scripts; no external Superpowers plugin required)
 
 ## User Input
 - Change ID: `<change-id>`

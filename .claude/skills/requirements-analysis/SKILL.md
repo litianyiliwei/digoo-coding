@@ -9,8 +9,12 @@ description: Conduct project-level requirements business analysis, competitor re
 Transform user goals, interviews, and reference research into a closed, verifiable project product baseline (`FLOW`/`NODE`/`DO`/`RD`/`BR` + target platforms).
 
 ## Required Methods & Guidance
-- Load `.claude/skills/competitor-research/SKILL.md` (`competitor-research`) and use `brainstorming` + `internet-research` (record real queries, URLs, access dates; never fabricate).
-- Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`02-*`) to prevent discovery blind spots; log unresolved questions in `docs/product/open-questions.md` (append-only).
+- Load `.claude/skills/competitor-research/SKILL.md` (`competitor-research`) and use `internet-research` (record real queries, URLs, access dates; never fabricate).
+- **Built-in `brainstorming` (internalized, no external Superpowers plugin required)**:
+  1. Surface unclear goals, scope boundaries, roles, and edge cases first (infer unambiguous facts with `ASSUMED: <basis>` for review; ask only when genuinely uncertain).
+  2. For key product/workflow forks, compare ≥2 concrete alternatives and record the chosen trade-off directly in `docs/product/decisions.md` or `requirements-analysis.md` (never create out-of-band `docs/superpowers/specs/` files).
+  3. Log unresolved questions in `docs/product/open-questions.md` (append-only, with owner and blocking condition).
+- Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`02-*`) to prevent discovery blind spots.
 
 ## Execution Flow
 1. Run `python scripts/workflow.py check-entry --step 02-requirements-analysis` and `python scripts/agent-context.py --stage 02`.

@@ -9,7 +9,8 @@ description: Author Change-scoped proposal, delta specs, user stories/ACs, initi
 Define externally observable behavior, user stories, acceptance criteria, and baseline impact for a single Change. Do **not** create `design.md` here (Stage 07 is its single writer).
 
 ## Required Methods & Guidance
-- Load `.claude/skills/baseline-impact-classification/SKILL.md` (`baseline-impact-classification`) and use `brainstorming`.
+- Load `.claude/skills/baseline-impact-classification/SKILL.md` (`baseline-impact-classification`).
+- **Infer-first clarification**: when upstream baselines and inputs make Change behavior clear, adopt directly with `ASSUMED: <basis>` for review confirmation; trigger targeted option comparison only for genuinely ambiguous scope, complex state machines, or cross-module/baseline conflicts.
 - Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`05-*`) for Change-level edge cases.
 
 ## Execution Flow

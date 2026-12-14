@@ -2,7 +2,7 @@
 
 - Stage ID: `05-feature-requirements` (Change-scoped)
 - Skill: `.claude/skills/feature-requirements/SKILL.md`
-- Required method skills: `brainstorming`, `baseline-impact-classification` (`.claude/skills/baseline-impact-classification/SKILL.md`)
+- Required method skills: `baseline-impact-classification` (`.claude/skills/baseline-impact-classification/SKILL.md`)
 - Question coverage guide: `process/QUESTION-COVERAGE-CHECKLIST.md`
 
 ## User Input

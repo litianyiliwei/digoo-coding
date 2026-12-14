@@ -10,7 +10,8 @@ Produce the single unified `design.md` (`templates/change-assets/design/design.m
 
 ## Required Methods & Guidance
 - `opensource-reference-research` (`.claude/skills/opensource-reference-research/SKILL.md`): consult comparable open-source feature designs (in `standard` profile, record real `https://` URLs or `NONE + reason` in `design.md` `### Open-Source Reference Projects`).
-- `existing-code-impact-analysis` (`.claude/skills/existing-code-impact-analysis/SKILL.md`) when modifying existing code; `brainstorming` + `writing-plans`.
+- `existing-code-impact-analysis` (`.claude/skills/existing-code-impact-analysis/SKILL.md`) when modifying existing code.
+- **Infer-first design**: upstream specs and UI are already frozen—default to adopting clear conventions with `ASSUMED: <basis>` and recording trade-offs in `design.md` only when genuine architecture/state-machine/third-party forks exist (no external `brainstorming` or `writing-plans` plugin needed; `design.md` + `tasks.md` + `test-cases.csv` is the authoritative plan).
 - Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`07-*`) for contract, security, and failure-path blind spots.
 
 ## Execution Flow

@@ -865,7 +865,7 @@ class WorkflowV2Tests(unittest.TestCase):
         self.assertEqual("chg-a", gen["change_id"])
         self.assertTrue(any(o["path"] == "openspec/changes/chg-a/design.md" and o["status"] == "created" for o in gen["outputs"]))
         self.assertTrue(any(c["log"] == "workflow/evidence/chg-a/check-design.log" for c in gen["checks"]))
-        self.assertTrue(any(m["skill"] == "writing-plans" for m in gen["methods"]))
+        self.assertTrue(any(m["skill"] == "existing-code-impact-analysis" for m in gen["methods"]))
 
 
 if __name__ == "__main__":

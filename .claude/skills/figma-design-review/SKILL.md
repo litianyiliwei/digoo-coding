@@ -8,8 +8,8 @@ description: Author and review HTML-first (Figma optional) UI design documents, 
 ## Role
 Establish the frozen per-platform PAGE set, self-contained HTML design documents (`design/ui-html/`), target-framework static design code (`design/figma-code/`), runtime layout assertions (`design/figma-layout.csv`), and single UI contract (`design/figma-audit.md`).
 
-## Required Methods
-- Use `brainstorming` for UI structure, state coverage, and platform adaptation decisions.
+## Guidance & Conditional References
+- Derive UI structure, state coverage, and platform adaptations directly from approved `design/user-stories.md` and `docs/architecture/frontend-conventions.md` (`ASSUMED: <basis>` when clear; ask only for genuine interaction ambiguity).
 - Load `.claude/skills/figma-design-review/references/figma-source.md` **only** when `Figma-to-HTML` or legacy direct Figma is explicitly selected by the user; always confirm the target Figma file (URL / `fileKey` and target pages/nodes) with the user before reading Figma UI.
 
 ## Execution Flow

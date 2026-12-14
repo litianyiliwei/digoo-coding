@@ -2,7 +2,6 @@
 
 - Stage ID: `04-proposal-planning` (project-level to feature-level)
 - Skill: `.claude/skills/proposal-planning/SKILL.md`
-- Required method skills: `brainstorming`
 
 ## User Input
 - Delivery priorities, milestone constraints, or known technical debt: `<optional>`

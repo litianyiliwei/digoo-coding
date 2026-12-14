@@ -2,26 +2,17 @@
 
 > Language: English | [简体中文](SUPERPOWERS-MAPPING-zh.md)
 
-This project's Skills are responsible for business stages; Superpowers is responsible for coding methods and collaboration processes. They are not one set of skills that need to replace each other.
+This toolkit's built-in stage Skills and deterministic verification scripts are **self-contained**. External Superpowers plugins are **optional** and are **not** required to be installed or loaded (`using-superpowers` is not a prerequisite). Core high-value practices—structured clarification & trade-off comparison in Stages 02–03 (`brainstorming`) and fresh-command evidence in Stages 08–10 (`verification-before-completion`)—are internalized directly into the stage Skills and scripts to avoid duplicate prompt overhead and instruction conflicts.
 
-| This Project's Stage | Corresponding Superpowers Skill (if present in the installed version) | Usage |
+| Stage / Activity | Authoritative Toolkit Mechanism | Optional External Superpowers Equivalent (not required) |
 |---|---|---|
-| Conversation startup/skill discovery | `using-superpowers` | If installed and discoverable by the Agent, read its rules first, then select task-relevant skills; execute according to the host Agent's actual invocation method |
-| Requirements business analysis/solution discussion | `brainstorming` | First clarify goals, users, pain points, scope, success criteria, and open questions with the user; do not generate a complete solution in one pass without clarification; requirement specifications ultimately land in the project baseline/OpenSpec |
-| Reference product/same-category product research | Local method Skill `competitor-research` + `internet-research` | Load `competitor-research` to ask for same-category products, define comparison dimensions, research with real sources, classify deviations, and obtain user confirmation for major deviations; use WebSearch/WebFetch or the host equivalent and record URLs/access dates; when there is no network capability, mark BLOCKED and do not substitute memory |
-| Plan implementation | `using-git-worktrees`, `writing-plans` | After the solution is approved, prepare an isolated workspace and split it into small tasks |
-| Coding implementation | `test-driven-development` | RED → GREEN → REFACTOR, verification first |
-| Task execution | `subagent-driven-development` or `executing-plans` | Execute in the mode supported by the current environment and set checkpoints |
-| Failure handling | `systematic-debugging` | Reproduce, locate the root cause, verify the fix; do not make random changes |
-| Code review | `requesting-code-review`, `receiving-code-review` | Check against the specification/plan and verify review feedback |
-| Pre-completion verification | `verification-before-completion` | Prove with real commands and results that the feature is fixed/implemented |
-| 07 Detailed Design | `brainstorming`, `writing-plans` | Use `brainstorming` to compare trade-offs among data models, interface shapes, state transitions, and test strategies; use `writing-plans` to split the approved spec/AC into design tasks and a test plan; method evidence must be recorded |
-| 05 Proposal requirements / 10 Acceptance | Local method Skill `baseline-impact-classification` | Classify each affected item as `CHANGE_ONLY`, `BASELINE_CHANGE_REQUIRED`, `BASELINE_UPDATE_AFTER_ACCEPTANCE`, or `N/A`; record versions/constraints/conflicts and the write-back decision; do not edit the frozen baseline directly |
-| 07 Detailed Design (existing code) | Local method Skill `existing-code-impact-analysis` | Ask whether existing functionality is modified, read the real code location, and register files/classes/functions/interfaces/tables/tests, compatibility, rollback, risks, and verification; record `N/A + reason` for greenfield work |
-| 09 Independent Verification | `verification-before-completion`, `systematic-debugging` (read-only) | Use `verification-before-completion` to require real commands/exit codes/test results; use `systematic-debugging` to reproduce failures and locate root causes without fixing code; the code review skill must not replace independent verification |
-| Branch completion | `finishing-a-development-branch` | After all verifications pass, discuss merge/PR/cleanup; do not publish automatically |
+| 02 Requirements / 03 Architecture | Built-in `brainstorming` rules in Stage 02/03 Skills + local `competitor-research` / `opensource-reference-research` | `brainstorming` (only if user explicitly asks for a standalone design doc) |
+| 04–06 Roadmap / Change Req / UI | Infer-first (`ASSUMED: <basis>`) + local `baseline-impact-classification` (05 hard); compare options only on genuine ambiguity or complex state machines | — |
+| 07 Detailed Design | Unified `design.md` + `### Implementation Slice` + `tasks.md` + `test-cases.csv` + local `existing-code-impact-analysis` / `opensource-reference-research` | — (`writing-plans` is redundant with Stage 07 contracts) |
+| 08 Implementation & Code Review | Stage 08 Skill + deterministic scripts (`verify-before-completion.py`, `check-test-execution.py`, `check-ui-wiring.py`, `check-code-review.py`) + red-first negative tests for auth/session/permission gates | `systematic-debugging` (optional for complex root-cause triage) |
+| 09 Independent Verification / 10 Acceptance | Built-in `verification-before-completion` evidence principle (fresh command + real exit code) + local `baseline-impact-classification` (10 hard) + `check-independent-verification.py` | `systematic-debugging` (read-only root-cause reproduction) |
 
-Skill names and trigger rules may vary with the Superpowers version and Agent adaptation. Check the current installation before implementation; if a skill is missing, report it explicitly and execute an equivalent explicit process; do not claim to have invoked a skill that does not exist.
+Do not claim to have invoked an external Superpowers skill that was not actually loaded; built-in stage methods may be recorded directly in `methods` with `mode=stage-scoped` or `mode=equivalent`.
 
 ## OpenSpec Participation Matrix
 
@@ -39,15 +30,14 @@ OpenSpec in this project is both a "specification and validation system" and an 
 | 09 Independent Verification | `openspec status --change`, `openspec validate --strict` | Read-only specs/design/tasks | `openspec-propose`, `openspec-update-change`, `openspec-sync-specs` |
 | 10 Acceptance and Archiving | `openspec validate --strict`; `openspec archive` after user approval | `openspec-sync-specs` (if the main specs need to be synced first) | `openspec archive -y`, unapproved archiving, `openspec-propose` |
 
-## In-Stage Method Patterns (stage-scoped brainstorming)
+## In-Stage Method Patterns (Built-In Stage-Scoped Clarification)
 
-The full Superpowers `brainstorming` process requires writing a standalone design document and getting separate approval; this project's stage gates require artifacts to land in existing carriers such as `design.md` / `technology-decisions.md` and to be approved by stage review. Directly stacking the two would produce out-of-band documents and a second approval process. Therefore, this project uses the **stage-scoped** mode by default:
+External Superpowers `brainstorming` requires writing a standalone design document and getting separate approval, which conflicts with this toolkit's stage carriers and adds unnecessary prompt overhead. Therefore, this toolkit **internalizes** the core clarification method directly into Stages 02 and 03 (and on demand in Stages 05/07 when genuine ambiguity exists):
 
-1. Load `using-superpowers` and `brainstorming`, and actually use their method of "clarify first, then compare alternatives, then record trade-offs."
-2. Write clarification questions, alternatives, decisions, and open items into the stage's existing artifacts (the interview record in `technology-decisions.md`, `### Key Decisions and Trade-offs` in `design.md`, `open-questions.md`, etc.), without writing a separate `docs/superpowers/specs/` design document.
-3. The stage's `request-review` + explicit user approval is the approval of that method's artifacts; no second approval set is added.
-4. Only when the user explicitly requests a "standalone Superpowers design document" should the full `brainstorming` process be executed; in that case, the handoff report must state the out-of-band document path, and the stage artifacts must remain authoritative.
-5. When a skill is genuinely unavailable, use `mode=equivalent`, record `reason` and equivalent steps; do not treat "available" as "used."
+1. Clarify blind spots first (infer unambiguous facts with `ASSUMED: <basis>` for review; ask only when genuinely uncertain), compare ≥2 concrete alternatives on key forks, and record trade-offs.
+2. Write clarification questions, alternatives, decisions, and open items directly into the stage's existing artifacts (`technology-decisions.md`, `decisions.md`, `design.md` `### Key Decisions and Trade-offs`, `open-questions.md`, etc.)—never create out-of-band `docs/superpowers/specs/` files.
+3. The stage's `request-review` + explicit user approval is the sole approval; no second approval set is added.
+4. Only when the user explicitly requests a "standalone Superpowers design document" should the external `brainstorming` skill be invoked; in that case, note the out-of-band path in the handoff report while keeping stage artifacts authoritative.
 
 ## Per-Stage Communication Checklist (Infer When Clear, Confirm at Review)
 
@@ -79,9 +69,9 @@ python scripts/check-method-evidence.py --step <step-id> --evidence <evidence.js
 
 ## Must Execute, Not Merely Mention
 
-- Each stage's Prompt must first load the corresponding project Skill and check whether the applicable Superpowers skill is actually available.
-- Detailed design must actually use `brainstorming` and `writing-plans` and record method evidence; independent verification must use `verification-before-completion`, run OpenSpec `status`/`validate` independently, and must not use the code review skill to replace independent verification.
-- The requirements business analysis stage explicitly uses `brainstorming` and `internet-research`; it usually occurs before a formal OpenSpec Change, so read existing specs first and do not create a Change prematurely. Research results are written into `docs/product/reference-research.md`.
-- Local method Skills are mandatory where `method_policy` requires them: `competitor-research` (02), `baseline-impact-classification` (05/10; also on demand at 07), and `existing-code-impact-analysis` (07). Record each in the stage evidence `methods` with a real evidence path and artifact landing section.
+- Each stage's Prompt must load its corresponding local project Skill (external Superpowers plugins are optional and never required).
+- Stages 02 and 03 apply the internalized `brainstorming` clarification/trade-off method directly in their stage artifacts; Stages 04–07 default to infer-first (`ASSUMED: <basis>`) and only compare alternatives on genuine design forks.
+- Stages 09 and 10 enforce the built-in `verification-before-completion` evidence principle (fresh command + real exit code); Stage 09 runs OpenSpec `status`/`validate` and independent checks without letting Stage 08 code review substitute for independent verification.
+- Local method Skills are mandatory where `method_policy` requires them: `competitor-research` (02), `opensource-reference-research` (03/07/08), `baseline-impact-classification` (05/10 hard; on demand at 07), and `existing-code-impact-analysis` (07). Record each in `methods` with a real evidence path and artifact landing section when running in `standard` profile.
 - OpenSpec-related stages must run the real CLI: use `openspec list/status/instructions/validate` to read status and rules; archive only after user approval and passing gates.
 - If the Agent has no repository/terminal/Skill access, it must request files from the user or state that it cannot execute; it must not simulate tool results.

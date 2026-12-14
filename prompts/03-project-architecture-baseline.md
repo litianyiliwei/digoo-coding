@@ -2,7 +2,7 @@
 
 - Stage ID: `03-project-architecture-baseline` (project-level)
 - Skill: `.claude/skills/project-architecture-baseline/SKILL.md`
-- Required method skills: `brainstorming`, `opensource-reference-research` (`.claude/skills/opensource-reference-research/SKILL.md`)
+- Required method skills: built-in `brainstorming` (internalized in Stage 03 Skill; no external Superpowers plugin needed), `opensource-reference-research` (`.claude/skills/opensource-reference-research/SKILL.md`)
 - Question coverage guide: `process/QUESTION-COVERAGE-CHECKLIST.md`
 
 ## User Input

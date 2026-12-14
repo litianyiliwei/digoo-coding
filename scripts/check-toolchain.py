@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate project bootstrap toolchain prerequisites, including Superpowers availability."""
+"""Validate project bootstrap toolchain prerequisites (Superpowers is optional unless --require-superpowers is set)."""
 from __future__ import annotations
 
 import argparse
@@ -163,7 +163,11 @@ def detect_host_agent(report_path: Path, explicit_agent: str) -> str:
     return "any"
 
 
-def check_report_superpowers_row(report_path: Path, strict: bool) -> list[str]:
+def check_report_superpowers_row(
+    report_path: Path,
+    strict: bool,
+    require_superpowers: bool = False,
+) -> list[str]:
     errors: list[str] = []
     if not report_path.is_file():
         errors.append(f"Missing toolchain report: {report_path}")
@@ -171,7 +175,8 @@ def check_report_superpowers_row(report_path: Path, strict: bool) -> list[str]:
     text = report_path.read_text(encoding="utf-8", errors="replace")
     row_match = re.search(r"(?im)^\|\s*Superpowers\s*\|(.+)$", text)
     if not row_match:
-        errors.append(f"Toolchain report missing Superpowers row: {report_path}")
+        if require_superpowers:
+            errors.append(f"Toolchain report missing Superpowers row: {report_path}")
         return errors
     cells = [c.strip() for c in row_match.group(1).strip().rstrip("|").split("|")]
     # Expected columns after Tool: Installed | Version | Check command | Result/Exit code | Notes
@@ -180,16 +185,26 @@ def check_report_superpowers_row(report_path: Path, strict: bool) -> list[str]:
         return errors
     installed, version, check_cmd, result = cells[0], cells[1], cells[2], cells[3]
     if strict:
-        if installed.upper() != "YES":
+        if PLACEHOLDER_RE.search(installed) or PLACEHOLDER_RE.search(version) or PLACEHOLDER_RE.search(check_cmd) or PLACEHOLDER_RE.search(result):
             errors.append(
-                f"Toolchain report Superpowers Installed must be YES under --strict (got: {installed!r})"
+                f"Toolchain report Superpowers row still contains placeholder values ({installed!r}, {version!r}, {check_cmd!r}, {result!r})"
             )
-        if not version or PLACEHOLDER_RE.search(version) or version.upper().startswith("N/A"):
-            errors.append(f"Toolchain report Superpowers Version is missing or N/A (got: {version!r})")
-        if not check_cmd or PLACEHOLDER_RE.search(check_cmd):
-            errors.append(f"Toolchain report Superpowers Check command is missing (got: {check_cmd!r})")
-        if not result or PLACEHOLDER_RE.search(result) or result.upper().startswith(("FAIL", "N/A")):
-            errors.append(f"Toolchain report Superpowers Result must indicate PASS (got: {result!r})")
+            return errors
+        if require_superpowers and installed.upper() != "YES":
+            errors.append(
+                f"Toolchain report Superpowers Installed must be YES under --require-superpowers (got: {installed!r})"
+            )
+        if installed.upper() == "YES":
+            if not version or version.upper().startswith("N/A"):
+                errors.append(f"Toolchain report Superpowers Version is missing or N/A (got: {version!r})")
+            if not check_cmd:
+                errors.append(f"Toolchain report Superpowers Check command is missing (got: {check_cmd!r})")
+            if not result or result.upper().startswith(("FAIL", "N/A")):
+                errors.append(f"Toolchain report Superpowers Result must indicate PASS (got: {result!r})")
+        elif installed.upper() != "NO":
+            errors.append(
+                f"Toolchain report Superpowers Installed must be YES or NO under --strict (got: {installed!r})"
+            )
     return errors
 
 
@@ -199,8 +214,10 @@ def validate_toolchain(
     report_path: Path | None = None,
     agent: str = "auto",
     strict: bool = False,
+    require_superpowers: bool = False,
 ) -> tuple[bool, list[str], dict]:
     errors: list[str] = []
+    warnings: list[str] = []
     rpath = report_path or (project_root / "docs" / "project" / "toolchain-report.md")
     host = detect_host_agent(rpath, agent)
     installs = discover_superpowers(project_root, home_dir)
@@ -216,7 +233,7 @@ def validate_toolchain(
     if not host_valid:
         if valid_installs:
             other_hosts = ", ".join(f"{i['host']} ({i['path']})" for i in valid_installs)
-            errors.append(
+            msg = (
                 f"Superpowers is not available for active host '{host}' "
                 f"(found only in: {other_hosts}). Install or migrate Superpowers "
                 f"into ~/.gemini/config/plugins/superpowers (Antigravity) or workspace skills."
@@ -226,17 +243,25 @@ def validate_toolchain(
                 f"{i['path']} missing {', '.join(i['missing_core_skills'])}"
                 for i in installs
             )
-            errors.append(f"Superpowers installation is incomplete: {details}")
+            msg = f"Superpowers installation is incomplete: {details}"
         else:
-            errors.append(
-                f"Superpowers is not installed for host '{host}'. "
-                "Stage 01 requires Superpowers (core skills: "
-                + ", ".join(CORE_SUPERPOWERS_SKILLS)
-                + ") to be installed and discoverable."
+            msg = (
+                f"Superpowers is not installed for host '{host}' (optional; toolkit built-in "
+                "stage skills and deterministic scripts are self-contained)."
             )
+        if require_superpowers:
+            errors.append(msg)
+        else:
+            warnings.append(msg)
 
     if strict or rpath.is_file():
-        errors.extend(check_report_superpowers_row(rpath, strict=strict))
+        errors.extend(
+            check_report_superpowers_row(
+                rpath,
+                strict=strict,
+                require_superpowers=require_superpowers,
+            )
+        )
 
     if strict and (project_root / "openspec" / "config.yaml").is_file():
         if shutil.which("openspec") is None:
@@ -246,19 +271,22 @@ def validate_toolchain(
         "host": host,
         "superpowers_installations": installs,
         "host_valid_count": len(host_valid),
+        "warnings": warnings,
         "report": str(rpath),
         "strict": strict,
+        "require_superpowers": require_superpowers,
     }
     return len(errors) == 0, errors, summary
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate Stage 01 toolchain & Superpowers prerequisites.")
+    parser = argparse.ArgumentParser(description="Validate Stage 01 toolchain prerequisites.")
     parser.add_argument("--project-root", default=str(ROOT), help="Project root directory.")
     parser.add_argument("--home-dir", default=str(Path.home()), help="User home directory for plugin discovery.")
     parser.add_argument("--report", default="", help="Path to toolchain-report.md (default: docs/project/toolchain-report.md).")
     parser.add_argument("--agent", default="auto", choices=("auto", "antigravity", "claude", "any"), help="Target host Agent/IDE.")
-    parser.add_argument("--strict", action="store_true", help="Require toolchain-report.md to record Superpowers=YES and PASS.")
+    parser.add_argument("--strict", action="store_true", help="Validate toolchain-report.md has no placeholders and OpenSpec CLI is available when configured.")
+    parser.add_argument("--require-superpowers", action="store_true", help="Treat missing/incomplete external Superpowers plugin as a blocking error.")
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
     args = parser.parse_args(argv)
 
@@ -272,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
         report_path=report_path,
         agent=args.agent,
         strict=args.strict,
+        require_superpowers=args.require_superpowers,
     )
 
     if args.json:
@@ -285,6 +314,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(
                         f"SUPERPOWERS={item['host']}|v{item['version']}|skills={item['skills_count']}|{item['path']}"
                     )
+            for warn in summary["warnings"]:
+                print(f"WARN: {warn}")
         else:
             print("TOOLCHAIN_FAILED")
             for err in errors:
