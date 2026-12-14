@@ -487,6 +487,24 @@ def regenerate(project: Path) -> list[str]:
     return failures
 
 
+def find_bash() -> str | None:
+    """Locate bash, preferring Git Bash over WSL WindowsApps shim on Windows."""
+    if os.name == "nt":
+        git_exe = shutil.which("git")
+        candidates = []
+        if git_exe:
+            git_dir = Path(git_exe).resolve().parent
+            candidates.extend([git_dir / "bash.exe", git_dir.parent / "bin" / "bash.exe"])
+        candidates.extend([
+            Path(r"C:\Program Files\Git\bin\bash.exe"),
+            Path(r"C:\Program Files\Git\usr\bin\bash.exe"),
+        ])
+        for cand in candidates:
+            if cand.is_file():
+                return str(cand)
+    return shutil.which("bash")
+
+
 def run_checks(project: Path) -> list[str]:
     failures = []
     layout = project / "scripts" / "check-layout.py"
@@ -496,9 +514,10 @@ def run_checks(project: Path) -> list[str]:
         if result.returncode:
             failures.append("check-layout: " + (result.stdout + result.stderr).strip()[-400:])
     ci = project / "scripts" / "ci-check.sh"
-    bash = shutil.which("bash")
+    bash = find_bash()
     if ci.is_file() and bash:
-        result = subprocess.run([bash, str(ci)], cwd=project, capture_output=True, text=True)
+        ci_arg = ci.relative_to(project).as_posix()
+        result = subprocess.run([bash, ci_arg], cwd=project, capture_output=True, text=True)
         if result.returncode:
             failures.append("ci-check: " + (result.stdout + result.stderr).strip()[-400:])
     return failures

@@ -194,9 +194,14 @@ def _stack_has_smoke(stack):
 
 text = path.read_text(encoding="utf-8")
 errors = []
-markers = ("TODO", "TBD", "PENDING", "待确认", "待补充")
-for marker in markers:
-    if marker.lower() in text.lower():
+ascii_markers = ("TODO", "TBD", "PENDING")
+for marker in ascii_markers:
+    # Match standalone placeholder tokens so camelCase identifiers (e.g.
+    # findPendingInvitations) do not trigger false positives.
+    if re.search(rf"(?<![A-Za-z0-9_]){re.escape(marker)}(?![A-Za-z0-9_])", text, re.I):
+        errors.append(f"unresolved marker remains: {marker}")
+for marker in ("待确认", "待补充"):
+    if marker in text:
         errors.append(f"unresolved marker remains: {marker}")
 
 header_values = {}
