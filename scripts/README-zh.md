@@ -14,8 +14,8 @@
 | `gen-manifest.py --write\|--check` | 生成/校验 `process/TOOLKIT-MANIFEST.json`（vendored 集合与哈希） | 清单与工具包目录树一致 | 发布已打标签 |
 | `check-layout.py --mode toolkit\|project\|auto` | 强制工作树所有权（工具包路径 vs 项目路径、托管块标记须独占一行） | 目录布局符合双仓库模型 | 项目内容正确 |
 | `toolkit-sync.py init\|verify\|plan\|apply\|repair` | 在项目仓库内安装/升级 vendored 工具包；校验哈希、托管块与第三方文件 | 项目锁定版本与工具包发布一致，且只改动了工具包路径 | 项目业务工作正确 |
-| `check-api-io-mapping.py <openapi> <mapping.csv> <catalog.csv> [--strict]` | 每个 OpenAPI operationId 映射到一个或多个具体 IO ID；严格模式下 catalog 契约完整；有意无 API 的变更必须声明 `x-api-scope: none` | 设计具有正确的业务行为或安全的事务语义 |
-| `test-api-io-mapping.sh` | 临时正向/负向夹具验证 API→IO 检查器行为，包括显式无 API 范围 | 基本检查器回归能被捕获 | 真实项目 API/IO 设计正确 |
+| `check-api-io-mapping.py <openapi> <mapping.csv> <catalog.csv> [--strict]` | 每个 OpenAPI operationId 映射到一个或多个具体 IO ID；严格模式下 catalog 契约完整；存在写 IO 的 DB 表/资源须在同一张表上有读 IO（或在 `notes` 中写明 `write-only: <reason>` / `read-in: <source>`）；有意无 API 的变更必须声明 `x-api-scope: none` | 设计具有正确的业务行为或安全的事务语义 |
+| `test-api-io-mapping.sh` / `test-api-io-mapping.py` | 临时正向/负向夹具验证 API→IO 检查器行为，包括显式无 API 范围与 DB 写后读闭环 | 基本检查器回归能被捕获 | 真实项目 API/IO 设计正确 |
 | `check-acceptance.py <id>` | 验收结果、证据、评审人和 AC 行；UI Change 还需要逐 PAGE 的真实系统入口 + 设计来源引用（HTML data-node-id 或 Figma node）+ `figma-layout-check.json` PASS | 证据表没有待填字段并包含已接受的 AC 行；UI 验收针对运行中的系统和 UI 设计来源签署（HTML 评审入口或可选 Figma 文件；不含截图） | 业务验收确实合理 |
 | `check-package.py` | Skill/Prompt 配对、frontmatter 与语法检查 | 包结构一致 | 内容/逻辑正确 |
 | `check-output-consumption.py` | 正向：每个文件输出都有登记的消费者；反向：每个对更早输出的输入引用都已登记 | 输出/消费者映射双向闭合 | 下游语义正确 |

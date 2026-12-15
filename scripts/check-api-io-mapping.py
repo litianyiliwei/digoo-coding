@@ -7,6 +7,130 @@ REQUIRED_MAPPING = ["operation_id", "sequence", "io_id", "required", "transactio
 REQUIRED_CATALOG = ["io_id", "io_type", "resource_or_client", "operation", "input_contract", "output_contract", "transaction_or_consistency", "timeout_ms", "retry_policy", "idempotency", "errors_and_mapping", "observability", "test_ids", "notes"]
 PLACEHOLDERS = {"TODO", "TBD", "PENDING", "待确认", "待补充", "N/A"}
 
+DB_READ_VERBS = {
+    "select", "get", "list", "query", "find", "read", "count",
+    "exists", "load", "fetch", "tree", "page", "paged", "search",
+    "detail", "lookup",
+}
+DB_WRITE_VERBS = {
+    "insert", "update", "upsert", "delete", "remove", "create", "save",
+    "write", "bind", "rebind", "unbind", "grant", "revoke", "disable",
+    "enable", "mark", "confirm", "append", "set", "put", "patch",
+    "assign", "add", "replace", "archive", "purge", "clear", "sync",
+}
+WRITE_ONLY_OPT_OUT_RE = re.compile(r"(?i)\b(?:write[-_ ]?only|read[-_ ]?in)\s*[:：]\s*([^;\n]+)")
+
+
+def _tokenize_identifier(text):
+    """Split snake_case, kebab-case, slash-separated, and camelCase words into lowercase tokens."""
+    expanded = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text or "")
+    return [tok.lower() for tok in re.findall(r"[A-Za-z0-9]+", expanded)]
+
+
+def is_db_io_type(io_type):
+    upper = (io_type or "").strip().upper()
+    return upper in ("DB", "DATABASE") or upper.startswith(("DB_", "DB-"))
+
+
+def classify_db_io_access(row):
+    """Return a subset of {'read', 'write'} for a DB catalog row, or empty set for non-DB."""
+    io_type = (row.get("io_type") or "").strip().upper()
+    if not is_db_io_type(io_type):
+        return set()
+    if io_type in ("DB_READ", "DB-READ", "DB_QUERY", "DB_SELECT"):
+        return {"read"}
+    if io_type in ("DB_WRITE", "DB-WRITE", "DB_MUTATION", "DB_INSERT", "DB_UPDATE", "DB_UPSERT", "DB_DELETE"):
+        return {"write"}
+    if io_type in ("DB_READ_WRITE", "DB_RW", "DB-RW"):
+        return {"read", "write"}
+
+    access = set()
+    op_tokens = set(_tokenize_identifier(row.get("operation") or ""))
+    if op_tokens & DB_READ_VERBS:
+        access.add("read")
+    if op_tokens & DB_WRITE_VERBS:
+        access.add("write")
+    if access:
+        return access
+
+    id_tokens = set(_tokenize_identifier(row.get("io_id") or ""))
+    if id_tokens & DB_READ_VERBS:
+        access.add("read")
+    if id_tokens & DB_WRITE_VERBS:
+        access.add("write")
+    return access
+
+
+def parse_resource_names(raw):
+    """Extract normalized resource/table names (handles slash/comma-separated multi-table entries)."""
+    parts = re.split(r"[/,;+|]+", raw or "")
+    names = []
+    for part in parts:
+        cleaned = part.strip().lower()
+        if cleaned and cleaned not in names:
+            names.append(cleaned)
+    return names
+
+
+def has_write_only_justification(notes):
+    match = WRITE_ONLY_OPT_OUT_RE.search(notes or "")
+    if not match:
+        return False
+    return not is_placeholder(match.group(1))
+
+
+def find_unclosed_db_writes(catalog_by_id, mappings, referenced_io):
+    """Return actionable messages for DB resources that have write I/O but no read I/O."""
+    ops_by_io = {}
+    map_notes_by_io = {}
+    for row in mappings:
+        oid = (row.get("operation_id") or "").strip()
+        ioid = (row.get("io_id") or "").strip()
+        if oid and ioid and ioid != "NO_IO_EXCEPTION":
+            ops_by_io.setdefault(ioid, set()).add(oid)
+            note = (row.get("notes") or "").strip()
+            if note:
+                map_notes_by_io.setdefault(ioid, []).append(note)
+
+    read_by_res = {}
+    write_by_res = {}
+    for ioid in sorted(referenced_io):
+        row = catalog_by_id.get(ioid)
+        if not row:
+            continue
+        access = classify_db_io_access(row)
+        if not access:
+            continue
+        for res in parse_resource_names(row.get("resource_or_client")):
+            if "read" in access:
+                read_by_res.setdefault(res, []).append(ioid)
+            if "write" in access:
+                write_by_res.setdefault(res, []).append(ioid)
+
+    findings = []
+    for res in sorted(write_by_res):
+        if read_by_res.get(res):
+            continue
+        write_ios = write_by_res[res]
+        justified = False
+        for ioid in write_ios:
+            if has_write_only_justification(catalog_by_id[ioid].get("notes")):
+                justified = True
+                break
+            if any(has_write_only_justification(n) for n in map_notes_by_io.get(ioid, [])):
+                justified = True
+                break
+        if justified:
+            continue
+        op_ids = sorted({oid for ioid in write_ios for oid in ops_by_io.get(ioid, ())})
+        findings.append(
+            f"DB resource '{res}' has write I/O ({', '.join(write_ios)}) mapped from API "
+            f"({', '.join(op_ids)}) but no read I/O in io-catalog.csv "
+            f"(add a read I/O from the same backing table for read-after-write closure, "
+            f"or justify in notes with 'write-only: <reason>' or 'read-in: <source>')"
+        )
+    return findings
+
 def read_csv(path, required, errors):
     if not path.is_file():
         errors.append(f"Missing file: {path}")
@@ -139,6 +263,9 @@ def main():
     unused = sorted(set(catalog_by_id) - referenced_io)
     if unused:
         msg = "Catalog I/O operation(s) not referenced by any API mapping: " + ", ".join(unused)
+        (errors if args.strict else warnings).append(msg)
+
+    for msg in find_unclosed_db_writes(catalog_by_id, mappings, referenced_io):
         (errors if args.strict else warnings).append(msg)
 
     if args.strict:
