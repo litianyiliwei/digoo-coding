@@ -1453,6 +1453,42 @@ def find_inline_fake_success_toasts(stripped_files: dict[str, str]) -> list[dict
     return findings
 
 
+def _collect_reachable_body(start_name: str, func_bodies: dict[str, list[str]]) -> str:
+    """Collect a handler body plus the bodies of helpers it reaches (depth ≤ 5)."""
+    visited: set[str] = set()
+    queue = [start_name]
+    chunks: list[str] = []
+    depth = 0
+    while queue and depth < 5:
+        next_queue: list[str] = []
+        for fname in queue:
+            if fname in visited:
+                continue
+            visited.add(fname)
+            for body in func_bodies.get(fname, []):
+                chunks.append(body)
+                for ident in IDENT_TOKEN_RE.findall(body):
+                    if ident in func_bodies and ident not in visited:
+                        next_queue.append(ident)
+        queue = next_queue
+        depth += 1
+    return "\n".join(chunks)
+
+
+def collect_api_function_names(api_files: dict[str, str]) -> set[str]:
+    """Collect function names exported by API modules that a handler could call."""
+    names: set[str] = set()
+    for _rel, text in api_files.items():
+        for d in find_function_definitions(text):
+            if d.get("name"):
+                names.add(d["name"])
+        for m in EXPORTED_FUNC_RE.finditer(text):
+            name = m.group(1) or m.group(2)
+            if name:
+                names.add(name)
+    return names
+
+
 def find_handler_api_mismatches(
     actions: list[dict[str, str]],
     all_func_defs: dict[str, list[dict]],
@@ -1465,26 +1501,6 @@ def find_handler_api_mismatches(
     for _rel, defs in all_func_defs.items():
         for d in defs:
             func_bodies.setdefault(d["name"], []).append(d.get("body", ""))
-
-    def _collect_reachable_body(start_name: str) -> str:
-        visited: set[str] = set()
-        queue = [start_name]
-        chunks: list[str] = []
-        depth = 0
-        while queue and depth < 5:
-            next_queue: list[str] = []
-            for fname in queue:
-                if fname in visited:
-                    continue
-                visited.add(fname)
-                for body in func_bodies.get(fname, []):
-                    chunks.append(body)
-                    for ident in IDENT_TOKEN_RE.findall(body):
-                        if ident in func_bodies and ident not in visited:
-                            next_queue.append(ident)
-            queue = next_queue
-            depth += 1
-        return "\n".join(chunks)
 
     seen_pairs: set[tuple[str, str]] = set()
     for row in actions:
@@ -1499,7 +1515,7 @@ def find_handler_api_mismatches(
             continue
         seen_pairs.add(pair)
         candidates = candidate_api_names(op_id, api_files, openapi_paths)
-        combined_body = _collect_reachable_body(handler)
+        combined_body = _collect_reachable_body(handler, func_bodies)
         if not combined_body:
             continue
         matched = any(
@@ -1520,6 +1536,82 @@ def find_handler_api_mismatches(
                 ),
             })
     return findings
+
+
+def is_mutation_api_name(name: str) -> bool:
+    """Classify an API module function as a server-side mutation rather than a query.
+
+    Local-ui handlers may legitimately fetch option lists while opening a form;
+    the design still expresses those reads through select ``options_source``
+    rows. A handler that writes through an API, however, is a server-backed
+    action that must be declared as an ``api`` row. Unknown names fail closed
+    (mutation) unless they read like a query.
+    """
+    return bool(VOID_MUTATION_RE.match(name)) or not bool(QUERY_READ_RE.match(name))
+
+
+def find_local_action_mutation_calls(
+    actions: list[dict[str, str]],
+    all_func_defs: dict[str, list[dict]],
+    api_files: dict[str, str],
+) -> list[dict]:
+    """Flag local-ui / local-only rows whose handler reaches a mutating API function.
+
+    A handler that writes through an API is a server-backed action even when the
+    row says ``local-ui``; the contract and the code drift apart and downstream
+    review (Stage 09) starts from the wrong premise. Treat it as a wiring
+    failure: the row must be declared as ``api`` with its operation_id and
+    response_fields, or the API call must move to its own api row. Query-only
+    calls (``list*``/``get*``/``fetch*``...) are allowed because modal openers
+    commonly hydrate form options.
+    """
+    findings: list[dict] = []
+    func_bodies: dict[str, list[str]] = {}
+    for _rel, defs in all_func_defs.items():
+        for d in defs:
+            func_bodies.setdefault(d["name"], []).append(d.get("body", ""))
+    api_names = collect_api_function_names(api_files)
+    mutation_names = {name for name in api_names if is_mutation_api_name(name)}
+    if not mutation_names:
+        return findings
+    seen: set[tuple[str, str]] = set()
+    for row in actions:
+        action_type = row.get("action_type", "").strip().lower()
+        if action_type not in ("local-ui", "local-only"):
+            continue
+        handler = row.get("handler", "").strip()
+        if not handler or handler not in func_bodies or handler in api_names:
+            continue
+        page_id = row.get("page_id", "").strip()
+        element_id = row.get("element_id", "").strip()
+        key = (page_id, element_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        body = _collect_reachable_body(handler, func_bodies)
+        if not body:
+            continue
+        hits = sorted(
+            name
+            for name in mutation_names
+            if re.search(rf"\b{re.escape(name)}\s*\(", body)
+        )
+        if not hits:
+            continue
+        findings.append({
+            "kind": "local_action_mutation_call",
+            "page_id": page_id,
+            "element_id": element_id,
+            "handler": handler,
+            "api_functions": hits,
+            "message": (
+                f"{page_id}/{element_id}: handler {handler!r} calls mutating API function(s) {hits} "
+                f"but the row declares action_type={action_type!r}; declare it as api with "
+                "operation_id/response_fields, or move the API call to its own api row"
+            ),
+        })
+    return findings
+
 
 
 def find_noop_harness_shims(root: Path, source_roots: list[str]) -> list[dict]:
@@ -1961,6 +2053,7 @@ def main() -> int:
     anti_patterns.extend(find_empty_modal_containers(stripped_files))
     anti_patterns.extend(find_inline_fake_success_toasts(stripped_files))
     anti_patterns.extend(find_handler_api_mismatches(actions, all_func_defs, api_files, openapi_paths))
+    anti_patterns.extend(find_local_action_mutation_calls(actions, all_func_defs, api_files))
     anti_patterns.extend(find_noop_harness_shims(root, source_roots))
 
     orphan_apis = find_orphan_api_exports(api_files, caller_files)

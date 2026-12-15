@@ -1539,6 +1539,111 @@ function onModalCancel() {
             self.assertIn("empty_handler", kinds)
             self.assertIn("placeholder_toast_stub", kinds)
 
+    def test_detects_local_ui_handler_calling_api(self):
+        header = (
+            "page_id,platform,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,handler,test_id,confirmation,approver,confirmed_at,notes\n"
+        )
+        bad_rows = (
+            "PAGE-008,web,mem-add,,button,添加成员,click,local-ui,,,,openMemberDialog,TEST-021,,,,\n"
+            "PAGE-008,web,mem-ok,,button,确认添加,click,local-ui,,,,confirmAddMembers,TEST-021,,,,\n"
+        )
+        api_ts = (
+            "export async function addOrganizationMembers(orgId: number, userIds: number[])"
+            " { return { orgId, userIds }; }\n"
+        )
+        vue = """<template>
+  <button @click="openMemberDialog">添加成员</button>
+  <button @click="confirmAddMembers">确认添加</button>
+</template>
+<script setup lang="ts">
+import { ref } from 'vue';
+import { addOrganizationMembers } from '../api/org';
+const selectedMemberIds = ref<number[]>([]);
+function openMemberDialog() {
+  selectedMemberIds.value = [];
+}
+async function confirmAddMembers() {
+  const bound = await addOrganizationMembers(1, selectedMemberIds.value);
+  selectedMemberIds.value = [];
+  return bound;
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=header + bad_rows,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/org.ts": api_ts,
+                    "web/src/views/OrgView.vue": vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            findings = [
+                a for a in report["anti_patterns"]
+                if a.get("kind") == "local_action_mutation_call"
+            ]
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0]["element_id"], "mem-ok")
+            self.assertIn("addOrganizationMembers", findings[0]["api_functions"])
+
+        good_rows = bad_rows.replace(
+            "PAGE-008,web,mem-ok,,button,确认添加,click,local-ui,,,,confirmAddMembers",
+            "PAGE-008,web,mem-ok,,button,确认添加,click,api,,,addOrganizationMembers,confirmAddMembers",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=header + good_rows,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/org.ts": api_ts,
+                    "web/src/views/OrgView.vue": vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        query_vue = """<template>
+  <button @click="openForm">新增人员</button>
+  <ul><li v-for="s in staffList" :key="String(s.id)">{{ s.name }}</li></ul>
+</template>
+<script setup lang="ts">
+import { ref } from 'vue';
+import { listEnterpriseStaff } from '../api/org';
+const staffList = ref<Record<string, unknown>[]>([]);
+async function openForm() {
+  staffList.value = await listEnterpriseStaff();
+}
+</script>
+"""
+        query_rows = (
+            "PAGE-009,web,web-primary-action,,button,新增人员,click,local-ui,,,,openForm,TEST-009,,,,\n"
+        )
+        query_api_ts = "export async function listEnterpriseStaff() { return []; }\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=header + query_rows,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/org.ts": query_api_ts,
+                    "web/src/views/StaffView.vue": query_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

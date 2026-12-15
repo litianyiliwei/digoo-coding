@@ -76,7 +76,7 @@
     {
       "path": ".claude/skills/implementation-orchestrator/SKILL.md",
       "install": ".claude/skills/implementation-orchestrator/SKILL.md",
-      "sha256": "a5ca0157e68a49f5a588ce8990b1b65c05a4d51786a9fa978057ea0e8f86c9c6",
+      "sha256": "a1100cd1c619ae8a9bf874a2a33b94edade299c8a9c56ae9d3effc152bdd2f86",
       "class": "toolkit",
       "vendor": true
     },
@@ -678,7 +678,7 @@
     {
       "path": "scripts/check-ui-wiring.py",
       "install": "scripts/check-ui-wiring.py",
-      "sha256": "ca6fd58f72c3abe7039cfe92cc7aa3c644666ef6441102f3fc0d681883c79ed1",
+      "sha256": "cd61e22105f0c319346e4cb204a5e422337f7e3b5ed0d49dd2da08fa1e43cdc1",
       "class": "toolkit",
       "vendor": true
     },
@@ -1091,7 +1091,7 @@
     {
       "path": "scripts/test-ui-wiring.py",
       "install": "scripts/test-ui-wiring.py",
-      "sha256": "3d4b784e6f15bae1a10553db5a053436edc11b70d72ca16f5f80008e9c5084d9",
+      "sha256": "ad0235be9c4889611065a6b3514e1d458f0ca0bc0258638dd9aeb4dd149dfcb9",
       "class": "toolkit",
       "vendor": true
     },
