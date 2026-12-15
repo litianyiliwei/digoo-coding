@@ -48,8 +48,8 @@
 - Reference `api/openapi.yaml` (`x-api-scope: none` if no HTTP API). Every 2xx JSON response MUST declare field-level `properties` (verified by `python scripts/check-openapi-schema.py openspec/changes/<change-id>/api/openapi.yaml`).
 - **CRUD Completeness Matrix** (required for every in-scope entity/resource; mark omitted operations with `N/A + reason`):
   - Entity → Create (`operationId` or `N/A + reason`), List (`operationId` or `N/A + reason`), Detail (`operationId` or `N/A + reason`), Update (`operationId` or `N/A + reason`), Delete (`operationId` or `N/A + reason`), State Transitions (`operationId` or `N/A + reason`).
-- **Read-After-Write Association Closure** (required whenever join-table/binding mutations exist, e.g., `addMembers`, `bindPermissions`, `setGrant`):
-  - Write `operationId` & backing table → Read `operationId` & response field returning those persisted association IDs from the **same** backing table (enabling picker modal echo on open and post-mutation list refresh without guessing from unrelated columns).
+- **Read-After-Write Association Closure** (required for every persisted data object and join-table/binding mutation, e.g., `addMembers`, `bindPermissions`, `setGrant`):
+  - Write `operationId` & backing table → Read `operationId` & response field returning those persisted records/association IDs from the **same** backing table (enabling picker modal echo on open and post-mutation list refresh without guessing from unrelated columns). Enforced on DB resources in `design/io-catalog.csv` by `python scripts/check-api-io-mapping.py ... --strict` (intentional write-only sinks must record `write-only: <reason>` or `read-in: <source>` in `io-catalog.csv` `notes`).
 
 ### Interface Boundary Inventory
 - Reference `design/interface-catalog.csv` (or `N/A + reason` if no cross-boundary interfaces).
