@@ -40,7 +40,7 @@
 | T02 | 规模与容量 | - | - | - | - |
 | T03 | 组织、角色、权限、审批链 | F | F | Q | Q |
 | T04 | 流程、异常、补偿 | Q | Q | Q | Q |
-| T05 | 数据对象、规则、编码、单位 | Q | Q | F | Q |
+| T05 | 数据对象、规则、编码、单位 | Q | Q | Q | Q |
 | T06 | 数据生命周期、隐私、合规 | F | F | - | F |
 | T07 | 外部系统、设备、终端、离线 | F | Q | Q | Q |
 | T08 | 报表、打印、导出、追溯凭证 | - | - | - | - |
@@ -115,6 +115,7 @@
 | 05-T03-01 | 角色、能力、数据范围、降级 | 本 Change 涉及哪些 ROLE/CAP/数据范围，无权限、降级、代操作、脱敏时用户看到什么？ | `design/user-stories.md` AC；`specs/<capability>/spec.md` Scenario；`baseline-impact.md` | 06 页面可见性；07 权限设计；09 验证 | [ ] |
 | 05-T04-01 | US 与场景完整性 | 每个用户故事是否包含触发、角色、前置、主/备/异常路径、后置和关联 FLOW/NODE/DO/BR，每条关键路径是否有 Given/When/Then？ | `design/user-stories.md`；`specs/<capability>/spec.md` Scenario | 06 页面；07 测试；09 验证 | [ ] |
 | 05-T05-01 | 字段级规则 | 每个字段或数据对象的校验、计算、单位、精度、状态转换、唯一性、重复提交和并发规则是什么？ | `specs/<capability>/spec.md` Scenario；`design/user-stories.md` AC；`business-rules.md` | 07 数据模型/API；08 实现 | [ ] |
+| 05-T05-02 | 数据对象 CRUD、来源去处与关联事件 | 本 Change 涉及的每个数据对象（`DO-xxx`），是否都逐一评估了是否需要**增删改查**（创建、查询[列表/详情/筛选搜索]、编辑、删除/作废）、**来源**（人工录入/导入/上游流转/外部同步/系统自动生成）、**去处**（下游消费/导出/打印/通知/归档/外发同步）及**关键事件/状态流转**（状态变更、定时触发、联动更新、审计），并将需要的项落到 `AC-xxx` / spec Scenario、不需要的项写明 `N/A + 理由`？ | `design/user-stories.md` `## Data Object Operations & Events`；`specs/<capability>/spec.md` Scenario | 06 页面操作与流程；07 `07-T05-02` 接口 CRUD 与写后读闭环；08/09 验证 | [ ] |
 | 05-T06-01 | PII 与数据生命周期行为 | 本 Change 涉及哪些 PII/敏感字段，保留、删除、导出和审计的可观察行为是什么？ | `specs/<capability>/spec.md` Scenario；AC；`baseline-impact.md` | 07 脱敏/保留；08/09 审计 | [ ] |
 | 05-T07-01 | 多端、离线、第三方失败 | 多平台、设备、离线/弱网、推送/深链、第三方失败/超时/限流/降级、人工兜底的可观察行为是什么？ | `specs/<capability>/spec.md` Scenario；AC | 06 状态；07 接口/错误设计；08 测试 | [ ] |
 | 05-T07-02 | 本 Change 的目标平台 | 本 Change 实际开发项目声明的哪几个端？每个声明端是否有该端专属的 AC/Scenario 覆盖或明确的 N/A + 理由？`proposal.md`、`design/user-stories.md` 与路线图 `Target Platforms` 单元格是否完全一致？ | `proposal.md` `## Target Platforms`；`design/user-stories.md` `- Target platforms:`；`docs/product/proposal-roadmap.md` `Target Platforms` | 06 按平台 PAGE 覆盖；07 各端前端设计；08/09 验证 | [ ] |

@@ -14,7 +14,7 @@ Transform user goals, interviews, and reference research into a closed, verifiab
   1. Surface unclear goals, scope boundaries, roles, and edge cases first (infer unambiguous facts with `ASSUMED: <basis>` for review; ask only when genuinely uncertain).
   2. For key product/workflow forks, compare ≥2 concrete alternatives and record the chosen trade-off directly in `docs/product/decisions.md` or `requirements-analysis.md` (never create out-of-band `docs/superpowers/specs/` files).
   3. Log unresolved questions in `docs/product/open-questions.md` (append-only, with owner and blocking condition).
-- Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`02-*`) to prevent discovery blind spots.
+- Review the `02-*` checklist printed by `agent-context.py --stage 02` (open `process/QUESTION-COVERAGE-CHECKLIST.md` only if full interview phrasing is needed).
 
 ## Execution Flow
 1. Run `python scripts/workflow.py check-entry --step 02-requirements-analysis` and `python scripts/agent-context.py --stage 02`.

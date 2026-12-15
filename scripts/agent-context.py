@@ -153,6 +153,23 @@ def _load_csv_rows_quiet(path):
         return []
 
 
+def collect_stage_checklist(step):
+    """Extract only the current stage's rows from QUESTION-COVERAGE-CHECKLIST.md."""
+    step_prefix = f'{str(step).zfill(2)}-'
+    checklist = ROOT / 'process/QUESTION-COVERAGE-CHECKLIST.md'
+    if not checklist.is_file():
+        return []
+    items = []
+    for raw in checklist.read_text(encoding='utf-8').splitlines():
+        line = raw.strip()
+        if not line.startswith('|'):
+            continue
+        cells = [c.strip() for c in line.strip('|').split('|')]
+        if len(cells) >= 4 and cells[0].startswith(step_prefix):
+            items.append((cells[0], cells[1], cells[3]))
+    return items
+
+
 def collect_preflight_hints(step, change_id):
     """Return dynamic, project-aware preflight hints for key stages."""
     hints = []
@@ -332,6 +349,14 @@ def main():
         print('## Live Preflight Hints')
         for h in hints:
             print(f'- {h}')
+        print('')
+
+    checklist_items = collect_stage_checklist(row['step'])
+    if checklist_items:
+        step_code = str(row['step']).zfill(2)
+        print(f'## Stage Question Checklist ({step_code}-*; extracted from process/QUESTION-COVERAGE-CHECKLIST.md — open full file only for interview phrasing)')
+        for item_id, topic, landing in checklist_items:
+            print(f'- `{item_id}` {topic} → {landing}')
         print('')
 
     if profile:

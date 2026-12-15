@@ -210,6 +210,37 @@ def main() -> int:
                 or "UI Change detected" not in s09.stdout):
             failures.append("Stage 09 guidance/preflight mismatch: " + s09.stdout + s09.stderr)
 
+    # Verify per-stage checklist extraction only includes the requested stage's items.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "process").mkdir(parents=True, exist_ok=True)
+        (root / "process" / "QUESTION-COVERAGE-CHECKLIST.md").write_text(
+            "| ID | Must clarify | Suggested question | Landing point | Downstream | Status |\n"
+            "|---|---|---|---|---|---|\n"
+            "| 02-T01-01 | Project goals | Q? | `requirements-analysis.md` | 03 | [ ] |\n"
+            "| 05-T05-02 | DO CRUD & events | Q? | `user-stories.md` | 07 | [ ] |\n"
+            "| 07-T05-02 | OpenAPI schema | Q? | `openapi.yaml` | 08 | [ ] |\n",
+            encoding="utf-8",
+        )
+        s05_contract = {
+            "steps": [{
+                "step": "05", "skill": "feature-requirements", "prompt": "prompts/05-feature-requirements.md",
+                "title": "Feature reqs", "scope": "change", "inputs": ["x"], "outputs": ["y"],
+                "next_inputs": [], "approval": "owner", "gate": "g",
+            }],
+            "input_policy": {"stage_profiles": {"05": {"lean": [], "on_demand": [], "max_files": 8}}},
+        }
+        (root / "process" / "STEP-ARTIFACT-CONTRACTS.json").write_text(
+            json.dumps(s05_contract, ensure_ascii=False), encoding="utf-8"
+        )
+        s05 = run(root, "05")
+        if (s05.returncode != 0
+                or "## Stage Question Checklist (05-*" not in s05.stdout
+                or "`05-T05-02` DO CRUD & events" not in s05.stdout
+                or "02-T01-01" in s05.stdout
+                or "07-T05-02" in s05.stdout):
+            failures.append("Stage 05 checklist extraction mismatch: " + s05.stdout + s05.stderr)
+
     if failures:
         for failure in failures:
             print("FAIL:", failure)

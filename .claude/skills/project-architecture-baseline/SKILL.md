@@ -14,7 +14,7 @@ Conduct the technology and boundary interview with the user/tech lead, author th
   1. Clarify system origin (greenfield / secondary development / hybrid), target tech stacks, and third-party boundaries first (infer unambiguous facts with `ASSUMED: <basis>`; never silently assume tech stacks).
   2. For major architecture/boundary/stack choices, compare ≥2 concrete alternatives and record trade-offs directly in `docs/architecture/technology-decisions.md` (never create out-of-band `docs/superpowers/specs/` files).
   3. Log unresolved architecture questions in `docs/product/open-questions.md` (append-only).
-- Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`03-*`) to cover platform, integration, NFR, security, open-source reference, and ops topics.
+- Review the `03-*` checklist printed by `agent-context.py --stage 03` (open `process/QUESTION-COVERAGE-CHECKLIST.md` only if full interview phrasing is needed).
 
 ## Execution Flow
 1. Run `python scripts/workflow.py check-entry --step 03-project-architecture-baseline` and `python scripts/agent-context.py --stage 03`.

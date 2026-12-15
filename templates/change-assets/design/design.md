@@ -6,7 +6,7 @@
 - Related US / AC / FLOW / BR / PAGE: `<IDs>`
 - Generated date/version: `<YYYY-MM-DD>`
 
-> Keep this file concise and reference-style: point to `openapi.yaml`, `figma-audit.md`, `figma-layout.csv`, `ui-actions.csv`, `api-io-mapping.csv`, `io-catalog.csv`, `interface-catalog.csv`, `test-cases.csv`, and `traceability.csv` by ID instead of duplicating full tables. Write `N/A + reason` for inapplicable sections.
+> Reference-style only: point to `openapi.yaml`, `figma-audit.md`, `figma-layout.csv`, `ui-actions.csv`, `api-io-mapping.csv`, `io-catalog.csv`, `interface-catalog.csv`, `test-cases.csv`, and `traceability.csv` by ID instead of duplicating tables. Write `N/A + reason` for inapplicable sections. See `.claude/skills/detailed-design/SKILL.md` for full rules.
 
 ## Design Decisions
 
@@ -28,15 +28,13 @@
 - `<Decision, rationale, alternatives rejected, and baseline constraint IDs>`
 
 ### Open-Source Reference Projects
-> Load `.claude/skills/opensource-reference-research/SKILL.md` to search GitHub, Gitee, or similar platforms for open-source projects or libraries implementing comparable features. Record real `https://` repository URLs, access dates (`YYYY-MM-DD`), licenses, implementation/design lessons (data model, API/edge-case patterns, reuse vs. custom build), and adopt/reject decisions. If thorough searching finds no suitable reference, write `NONE + reason` (stating queries tried and why none fit).
-- `<Project / https://... (accessed YYYY-MM-DD, License) — relevant implementation pattern and adopt/reject rationale; or NONE + reason>`
+- `<Project / https://... (accessed YYYY-MM-DD, License) — pattern & adopt/reject rationale; or NONE + reason>`
 
 ### Existing Code Change Impact
-> Load `.claude/skills/existing-code-impact-analysis/SKILL.md` when modifying existing code; write `N/A + reason` for greenfield features.
-- Affected modules/files, compatibility/migration impact, and rollback notes: `<...>`
+- `<Affected modules/files, compatibility/migration impact, rollback notes; or N/A + reason>`
 
 ### Design Task Breakdown and Interface Scope
-- Summary of implementation tasks (synced to `tasks.md`) and cross-boundary interface scope.
+- `<Summary of implementation tasks synced to tasks.md and cross-boundary interface scope>`
 
 ### Design Gaps and Entry Conclusion
 - Blocking gaps: `<none or Q-xxx>`
@@ -45,101 +43,99 @@
 ## Interface Design
 
 ### Interface Inventory
-- Reference `api/openapi.yaml` (`x-api-scope: none` if no HTTP API). Every 2xx JSON response MUST declare field-level `properties` (verified by `python scripts/check-openapi-schema.py openspec/changes/<change-id>/api/openapi.yaml`).
-- **CRUD Completeness Matrix** (required for every in-scope entity/resource; mark omitted operations with `N/A + reason`):
-  - Entity → Create (`operationId` or `N/A + reason`), List (`operationId` or `N/A + reason`), Detail (`operationId` or `N/A + reason`), Update (`operationId` or `N/A + reason`), Delete (`operationId` or `N/A + reason`), State Transitions (`operationId` or `N/A + reason`).
-- **Read-After-Write Association Closure** (required for every persisted data object and join-table/binding mutation, e.g., `addMembers`, `bindPermissions`, `setGrant`):
-  - Write `operationId` & backing table → Read `operationId` & response field returning those persisted records/association IDs from the **same** backing table (enabling picker modal echo on open and post-mutation list refresh without guessing from unrelated columns). Enforced on DB resources in `design/io-catalog.csv` by `python scripts/check-api-io-mapping.py ... --strict` (intentional write-only sinks must record `write-only: <reason>` or `read-in: <source>` in `io-catalog.csv` `notes`).
+- OpenAPI contract: `api/openapi.yaml` (`x-api-scope: none` if no HTTP API; concrete field-level `properties` required on every 2xx JSON response).
+- **CRUD Completeness** (inherited from `user-stories.md` `## Data Object Operations & Events`): `<Entity → Create / List / Detail / Update / Delete / State Transitions: operationId or N/A + reason>`
+- **Read-After-Write Association Closure**: `<Write operationId & backing table → Read operationId & response field from same backing table, or write-only:/read-in: in io-catalog.csv>`
 
 ### Interface Boundary Inventory
-- Reference `design/interface-catalog.csv` (or `N/A + reason` if no cross-boundary interfaces).
+- Reference `design/interface-catalog.csv` (or `N/A + reason`).
 
 ### Contracts and Error Semantics
-- Reference `docs/architecture/api-conventions.md` for global auth/token transport, unified response/error envelope, pagination/time/precision, and idempotency/timeout/retry mechanisms; declare **only** Change-specific auth levels/permission codes, resource-ownership checks, Change-specific business error codes, and explicit exceptions. If a global convention is missing from Stage 03, classify it as `BASELINE_CHANGE_REQUIRED` in `design/baseline-impact.md` and backport it to Stage 03 before freezing Stage 07.
+- Reuse `docs/architecture/api-conventions.md` for global auth/envelope/pagination/idempotency; list only Change-specific permissions, resource-ownership checks, business error codes, and exceptions (backport global omissions via `BASELINE_CHANGE_REQUIRED`).
 
 ### Interface Traceability
 - Reference `traceability.csv` linking `AC → operationId / interface_id → TEST`.
 
 ## Frontend Detailed Design
 
-> Write `N/A + reason` for no-UI Changes. For UI Changes, keep `figma-layout.csv`, `check-figma-layout.py`, `ui-actions.csv`, and `check-ui-actions.py` referenced explicitly.
+> Write `N/A + reason` for no-UI Changes. For UI Changes, keep `figma-layout.csv`, `check-figma-layout.py`, `ui-actions.csv`, and `check-ui-actions.py` referenced explicitly (see `detailed-design/references/ui-actions-guide.md`).
 
 ### Routing and Component Tree
-- Routes per declared platform and component hierarchy derived from `design/figma-code/`.
+- `<Per-platform routes and component hierarchy derived from design/figma-code/>`
 
 ### Design Tokens and Implementation Mapping
-- Token → CSS variable / component library theme mapping (referencing `design/figma-audit.md` and `docs/architecture/frontend-conventions.md`).
+- `<Token → CSS variable / component library theme mapping referencing design/figma-audit.md & frontend-conventions.md>`
 
 ### PAGE→BLOCK→Figma Specifications
 - Reference `design/figma-audit.md` and `design/figma-layout.csv`; list only `UI-DEVIATION` or `UI-DERIVED` notes with approver.
 
 ### PAGE→BLOCK→Component Mapping
-- Map each `PAGE-00N` in `design/figma-code/` to target runtime component paths and business adapters.
+- `<Map each PAGE-00N in design/figma-code/ to target runtime component path and business adapter>`
 
 ### Component Responsibilities and States
-- Local/server state ownership and component responsibilities (reference `docs/architecture/frontend-conventions.md` for global state slices, request layer/token/401 refresh, route/permission guards, and global feedback shell; do not redesign global mechanisms locally — backport omissions to Stage 03 via `design/baseline-impact.md`).
+- `<Local/server state ownership; reuse docs/architecture/frontend-conventions.md for global state, request/401 layer, guards, and feedback shell>`
 
 ### Event Handling
-- Handler behavior and UI feedback notes for **page lifecycle events** (`element_type=lifecycle`: `onMounted`/`onLoad` initial fetch, `onShow`/`onActivated` return refresh, `routeChange`/query-param watch, `onPullDownRefresh`/`onReachBottom`, `onBeforeRouteLeave`/`onBeforeUnmount`/`onUnload` guard/cleanup — each mapping its API/action, `response_fields`, and `feedback`: loading/skeleton, success render/toast/navigation, empty state/CTA, error toast/retry/rollback), **modals / drawers / confirm dialogs** (every internal button, form/select control, `open`/`opened` detail fetch **and existing-binding echo/pre-selection for pickers/editors**, `ok`/`confirm`/`submit` save + close + parent refresh reading from the **same** mutated backing source, and `cancel`/`close`/mask-close reset or dirty guard with `feedback`), and **every interactive control** (buttons, dropdown buttons / menu items & selects/pickers with `options_source`: `api:<opId>`/`dict`/`static`/`derived`, menus with `route` + `route_params` + visibility, tabs, table row/pagination/sort/batch controls, switches, search/reset/form submit, upload/export, icons, links) referencing `design/ui-actions.csv` by `element_id` (every `action_type=api` row must declare `response_fields` bound to `api/openapi.yaml` 2xx response fields, or `NONE` for void mutations); verified by `python scripts/check-ui-actions.py --change <change-id> --strict`.
+- Reference `design/ui-actions.csv` by `element_id` (verified by `check-ui-actions.py --strict`); describe non-obvious handler flows, lifecycle hooks, modal open/save/cancel refresh & binding echo, and UI feedback without duplicating the CSV table.
 
 ### State Coverage
-- Default, loading, empty, error, permission-denied, and platform-specific states (consistent with `design/figma-audit.md` and `feedback` declarations in `design/ui-actions.csv`).
+- `<Default, loading, empty, error, permission-denied, and platform-specific states matching figma-audit.md & ui-actions.csv>`
 
 ### Test Mapping
 - Reference `design/test-cases.csv` for frontend unit/component/e2e coverage.
 
 ### Responsive and Viewport Rules
-- Per-platform viewports and breakpoints matching `design/figma-layout.csv`.
+- `<Per-platform viewports and breakpoints matching design/figma-layout.csv>`
 
 ### Page Geometry and Fidelity Assertions
-- Runtime geometry/text/font assertions executed via `python scripts/check-figma-layout.py --change <change-id> --base-url <url>` against `design/figma-layout.csv` and `python scripts/check-design-tokens.py`.
+- Runtime assertions via `python scripts/check-figma-layout.py --change <change-id> --base-url <url>` (`design/figma-layout.csv`) and `python scripts/check-design-tokens.py`.
 
 ## Backend Detailed Design
 
 > Write `N/A + reason` when the Change has no backend work.
 
 ### API Execution Chain
-- Request validation → authz → domain service → persistence/external calls → response mapping.
+- `<Request validation → authz → domain service → persistence/external calls → response mapping>`
 
 ### API→IO Mapping
-- Reference `design/api-io-mapping.csv` (every OpenAPI `operationId` maps to ≥ 1 real IO ID).
+- Reference `design/api-io-mapping.csv` (every `operationId` maps to ≥ 1 IO ID).
 
 ### IO Contracts
-- Reference `design/io-catalog.csv` (transaction boundaries, timeouts, retries, idempotency, error mapping).
+- Reference `design/io-catalog.csv` (transactions, timeouts, retries, idempotency, error mapping).
 
 ### Data Model and Migration
-- Physical schema changes, indexes, required initialization/seed data (e.g., built-in roles, default admin account with hashed/configurable credentials, core permissions/menus, baseline dictionaries), backward-compatible migration and rollback plan.
+- `<Schema changes, indexes, idempotent initialization/seed data, backward-compatible migration and rollback>`
 
 ### Non-Database IO
-- Cache, MQ, object storage, third-party HTTP/RPC calls (or `N/A + reason`).
+- `<Cache, MQ, object storage, third-party HTTP/RPC; or N/A + reason>`
 
 ### Domain Types and Methods
 - Core domain types, invariants, and service entry points.
-- **Field Inventory**: canonical table of every exposed/persisted field (entity, field name, type, nullable, validation/enum, DB column, API response/request path).
-- **ID Vocabulary**: canonical ID naming table per entity (`Entity | DB Column | OpenAPI Field | Frontend Field | Notes`) — forbid ad-hoc aliases across endpoints/pages (e.g., never mix `farm_id` / `farmId` / `id` without an explicit mapped boundary).
+- **Field Inventory**: `<Entity | Field | Type | Nullable | Constraints | DB Column | API Path>`
+- **ID Vocabulary**: `<Entity | DB Column | OpenAPI Field | Frontend Field | Notes>`
 
 ### Errors and Consistency
-- Transaction scope, compensation, concurrency control, and failure paths.
+- `<Transaction scope, compensation, concurrency control, failure paths>`
 
 ### Shared Concerns
-- Reference Stage 03 cross-cutting aspects (`docs/architecture/api-conventions.md` `## Cross-Cutting Concerns and Runtime Aspects` and `docs/architecture/logical-erd.md`) and list **only** Change-specific bindings or exceptions (permission codes, data-scope/tenant exceptions, audited business actions & snapshot fields, PII fields masked, rate-limit/idempotency endpoints). Backport any omitted project-wide aspect to Stage 03 via `BASELINE_CHANGE_REQUIRED` in `design/baseline-impact.md`.
+- Reference Stage 03 cross-cutting aspects (`api-conventions.md`, `logical-erd.md`) and list only Change-specific bindings/exceptions (permissions, tenant scope, audit, PII masking, rate-limit/idempotency).
 
 ### Test Coverage
 - Reference `design/test-cases.csv` for unit/integration/contract/failure-injection tests.
 
 ### Open Decisions
-- Unresolved technical questions (`none` or `Q-xxx` in `docs/product/open-questions.md`).
+- `<none or Q-xxx in docs/product/open-questions.md>`
 
 ## Test Design
 
 ### Test Strategy
-- Unit, integration, contract, UI layout/token, and e2e test plan referencing `design/test-cases.csv` and `docs/architecture/test-strategy.md`.
+- `<Unit, integration, contract, UI layout/token, and e2e plan referencing design/test-cases.csv & test-strategy.md>`
 
 ### Test Environment and Doubles
-- Required fixtures, sandboxes, and test doubles for external/IO dependencies.
+- `<Fixtures, sandboxes, and test doubles for external/IO dependencies>`
 
 ### Manual Verification
-- Items requiring human verification with explicit reason (or `N/A + reason`).
+- `<Items requiring human verification with reason; or N/A + reason>`
 
 ### Static Analysis
-- Reference `docs/architecture/quality-gates.json` (or `N/A + reason` if static analysis is not adopted) and `design/static-waivers.json` (if any waivers apply).
+- Reference `docs/architecture/quality-gates.json` (or `N/A + reason`) and conditional `design/static-waivers.json`.

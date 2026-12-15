@@ -51,6 +51,12 @@ SLICE_POSITION_RE = re.compile(r"^-\s*Slice position:\s*(.+?)\s*$", re.I)
 WALKTHROUGH_HEADING_RE = re.compile(
     r"^##\s+(Acceptance Walkthrough|验收走查)\s*$", re.I
 )
+DO_OPS_HEADING_RE = re.compile(
+    r"^##\s+(Data Object Operations\s*&\s*Events|数据对象操作与事件)\s*$", re.I
+)
+DO_OPS_NA_RE = re.compile(
+    r"^(?:-\s*)?N/?A\s*(?:[+—–:-]\s*\S+|\(.+\))", re.I
+)
 BUDGET_EXCEPTION_RE = re.compile(
     r"^(?:-\s*)?Budget exception:\s*(.+?)\s*$", re.I
 )
@@ -780,6 +786,88 @@ def _check_stories_and_scenarios(change: str, lines: list[str]) -> None:
     _check_budget(lines, len(sections))
 
 
+def _load_project_do_ids() -> set[str]:
+    path = ROOT / "docs/product/data-objects.csv"
+    if not path.is_file():
+        return set()
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        if not reader.fieldnames or "data_object_id" not in reader.fieldnames:
+            return set()
+        return {
+            (row.get("data_object_id") or "").strip()
+            for row in reader
+            if (row.get("data_object_id") or "").strip()
+        }
+
+
+def _check_do_operations(lines: list[str], ac_ids: set[str]) -> None:
+    found = _find_section(lines, DO_OPS_HEADING_RE)
+    if found is None:
+        ADVISORIES.append(
+            "user-stories.md: missing ## Data Object Operations & Events / "
+            "## 数据对象操作与事件 section; add per-DO CRUD/source/destination/"
+            "events inventory or mark N/A + reason"
+        )
+        return
+    line_no, body = found
+    content_lines = [
+        (num, line.strip())
+        for num, line in body
+        if line.strip() and not line.lstrip().startswith(">")
+    ]
+    if any(
+        not text.startswith("|") and DO_OPS_NA_RE.match(text)
+        for _, text in content_lines
+    ):
+        return
+
+    table_lines = [(num, text) for num, text in content_lines if text.startswith("|")]
+    data_rows: list[tuple[int, str]] = []
+    seen_separator = False
+    for num, text in table_lines:
+        stripped = text.strip("|").replace(" ", "").replace("-", "").replace(":", "").replace("|", "")
+        if not stripped:
+            seen_separator = True
+            continue
+        if seen_separator:
+            data_rows.append((num, text))
+
+    if not data_rows:
+        ERRORS.append(
+            f"user-stories.md:{line_no}: Data Object Operations & Events has no "
+            "table rows and no 'N/A + reason'"
+        )
+        return
+
+    known_dos = _load_project_do_ids()
+    for row_num, raw in data_rows:
+        cells = [c.strip() for c in raw.strip().strip("|").split("|")]
+        if len(cells) < 9:
+            ERRORS.append(
+                f"user-stories.md:{row_num}: Data Object Operations & Events row "
+                f"has {len(cells)} column(s); expected at least 9"
+            )
+        if any(not c or c in {"-", "—", "–"} for c in cells):
+            ERRORS.append(
+                f"user-stories.md:{row_num}: Data Object Operations & Events row "
+                "has blank cell(s); fill AC-xxx or 'N/A + reason'"
+            )
+        if known_dos:
+            for do_ref in sorted(set(re.findall(r"DO-\d{3}", raw))):
+                if do_ref not in known_dos:
+                    ERRORS.append(
+                        f"user-stories.md:{row_num}: Data Object Operations & Events "
+                        f"references unknown {do_ref}"
+                    )
+        for ac_ref in sorted(set(re.findall(r"AC-\d{3}", raw))):
+            if ac_ref not in ac_ids:
+                ERRORS.append(
+                    f"user-stories.md:{row_num}: Data Object Operations & Events "
+                    f"references undefined {ac_ref}"
+                )
+
+
 def check_change(change):
     base = ROOT / 'openspec/changes' / change / 'design'
     us_lines = read_lines(base / 'user-stories.md')
@@ -830,6 +918,7 @@ def check_change(change):
         if strategy == 'module-packages':
             _check_proposal(change)
         _check_stories_and_scenarios(change, us_lines)
+        _check_do_operations(us_lines, acs)
     return f'US={len(uss)}, AC={len(acs)}'
 
 

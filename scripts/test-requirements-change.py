@@ -580,6 +580,110 @@ class RequirementsChangeTests(unittest.TestCase):
         self.assertEqual(2, code)
         self.assertIn("Invalid change-id", out)
 
+    # -- data object operations & events --------------------------------------
+    def _write_data_objects(self, ids=("DO-001",)):
+        header = (
+            "data_object_id,data_object_name,definition,key_attributes,"
+            "owner_role,source_nodes,consumer_nodes,status,notes"
+        )
+        rows = [
+            f"{do_id},Report,Export report,id,tester,NODE-001-01,NODE-001-02,ACTIVE,ok"
+            for do_id in ids
+        ]
+        self.write(
+            "docs/product/data-objects.csv",
+            "\n".join([header, *rows]) + "\n",
+        )
+
+    def _append_section(self, section_text: str, change: str = "chg-a"):
+        path = self.root / f"openspec/changes/{change}/design/user-stories.md"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text + "\n" + section_text + "\n", encoding="utf-8", newline="\n")
+
+    def test_missing_do_operations_section_is_advisory_only(self):
+        self.valid_setup()
+        code, out = self.run_check("--change", "chg-a", "--strict")
+        self.assertEqual(0, code, out)
+        self.assertIn("WARN (advisory):", out)
+        self.assertIn("Data Object Operations & Events", out)
+
+    def test_do_operations_na_passes_without_advisory(self):
+        self.valid_setup()
+        self._append_section(
+            "## Data Object Operations & Events\n\nN/A + pure documentation change"
+        )
+        code, out = self.run_check("--change", "chg-a", "--strict")
+        self.assertEqual(0, code, out)
+        self.assertNotIn("Data Object Operations & Events", out)
+
+    def test_valid_do_operations_table_passes(self):
+        self.valid_setup()
+        self._write_data_objects(("DO-001",))
+        self._append_section(
+            "## Data Object Operations & Events\n\n"
+            "| DO ID | Data object | Create (C) | Read (R: list/detail) | Update (U) | Delete/Void (D) | Source | Destination | Key events / state transitions |\n"
+            "|---|---|---|---|---|---|---|---|---|\n"
+            "| DO-001 | Report | AC-001 | AC-001 | N/A + immutable | N/A + immutable | Manual trigger (AC-001) | Download file (AC-003) | Audit log (AC-002) |"
+        )
+        code, out = self.run_check("--change", "chg-a", "--strict")
+        self.assertEqual(0, code, out)
+        self.assertNotIn("Data Object Operations & Events", out)
+
+    def test_do_operations_chinese_heading_supported(self):
+        self.valid_setup()
+        self._write_data_objects(("DO-001",))
+        self._append_section(
+            "## 数据对象操作与事件\n\n"
+            "| DO ID | 对象名 | 增(C) | 查(R) | 改(U) | 删/作废(D) | 来源 | 去处 | 关键事件/状态流转 |\n"
+            "|---|---|---|---|---|---|---|---|---|\n"
+            "| DO-001 | 报表 | AC-001 | AC-001 | N/A + 不可变 | N/A + 不可变 | 人工触发(AC-001) | 导出下载(AC-003) | 审计(AC-002) |"
+        )
+        code, out = self.run_check("--change", "chg-a", "--strict")
+        self.assertEqual(0, code, out)
+        self.assertNotIn("Data Object Operations & Events", out)
+
+    def test_do_operations_unknown_do_fails(self):
+        self.valid_setup()
+        self._write_data_objects(("DO-001",))
+        self._append_section(
+            "## Data Object Operations & Events\n\n"
+            "| DO ID | Data object | Create (C) | Read (R: list/detail) | Update (U) | Delete/Void (D) | Source | Destination | Key events / state transitions |\n"
+            "|---|---|---|---|---|---|---|---|---|\n"
+            "| DO-999 | Unknown | AC-001 | AC-001 | N/A + ro | N/A + ro | Manual | Export | Audit |"
+        )
+        code, out = self.run_check("--change", "chg-a", "--strict")
+        self.assertEqual(1, code, out)
+        self.assertIn("ERROR:", out)
+        self.assertIn("DO-999", out)
+
+    def test_do_operations_unknown_ac_fails(self):
+        self.valid_setup()
+        self._write_data_objects(("DO-001",))
+        self._append_section(
+            "## Data Object Operations & Events\n\n"
+            "| DO ID | Data object | Create (C) | Read (R: list/detail) | Update (U) | Delete/Void (D) | Source | Destination | Key events / state transitions |\n"
+            "|---|---|---|---|---|---|---|---|---|\n"
+            "| DO-001 | Report | AC-999 | AC-001 | N/A + ro | N/A + ro | Manual | Export | Audit |"
+        )
+        code, out = self.run_check("--change", "chg-a", "--strict")
+        self.assertEqual(1, code, out)
+        self.assertIn("ERROR:", out)
+        self.assertIn("AC-999", out)
+
+    def test_do_operations_blank_cell_fails(self):
+        self.valid_setup()
+        self._write_data_objects(("DO-001",))
+        self._append_section(
+            "## Data Object Operations & Events\n\n"
+            "| DO ID | Data object | Create (C) | Read (R: list/detail) | Update (U) | Delete/Void (D) | Source | Destination | Key events / state transitions |\n"
+            "|---|---|---|---|---|---|---|---|---|\n"
+            "| DO-001 | Report | AC-001 | AC-001 |  | N/A + ro | Manual | Export | Audit |"
+        )
+        code, out = self.run_check("--change", "chg-a", "--strict")
+        self.assertEqual(1, code, out)
+        self.assertIn("ERROR:", out)
+        self.assertIn("blank cell", out)
+
 
 if __name__ == "__main__":
     unittest.main()

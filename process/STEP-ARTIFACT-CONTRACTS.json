@@ -740,7 +740,7 @@
       ],
       "outputs": [
         "openspec/changes/<change-id>/design/figma-audit.md (the sole UI contract (single file): design source and HTML provenance (User-provided HTML / AI-authored from requirements / Figma-to-HTML) plus platform selection, target framework/transcription notes, PAGE list per platform, actual token values, text styles, block specs for each PAGE, design code notes, assertion scope, state coverage and decisions, requirements coverage matrix (every AC/US per declared platform with FULL or N/A + reason and every PAGE back-mapped), asset list, HTML render/measure records or MCP read records, deviations and pending confirmations, UI review APPROVED incl. coverage review; N/A + reason when there is no UI)",
-        "workflow/evidence/06-figma-ui-review.md (UI review report authored from templates/change-assets/evidence/ui-review.md: mandatory 6-dimension Requirements-UI Consistency Check, discrepancy list, and Overall consistency conclusion; also presented directly in the review handoff conversation)",
+        "workflow/evidence/<change-id>/06-figma-ui-review.md (UI review report authored from templates/change-assets/evidence/ui-review.md: mandatory 6-dimension Requirements-UI Consistency Check, discrepancy list, and Overall consistency conclusion; also presented directly in the review handoff conversation)",
         "openspec/changes/<change-id>/design/ui-html/ (HTML source: README.md + index.html review entry + tokens.css + one self-contained PAGE-00N.html per PAGE per platform under <platform>/ subdirectories; user-provided HTML is normalized here with supplier/date; omitted only for a legacy direct Figma source)",
         "openspec/changes/<change-id>/design/figma-code/ (README.md + one PAGE-00N.vue per PAGE (.tsx for a React stack); target-framework design code transcribed in 06 from the HTML design documents (or from Figma get_design_context when that source is selected); 08 ports it directly and only adds business logic)",
         "openspec/changes/<change-id>/design/figma-layout.csv (compact assertion table: page_id/platform/viewport/route/element_id/figma_node_id/x/y/width/height/dom_selector/assert_geometry/assert_text/tolerance_px/text_content/font_size/font_weight/notes; in HTML mode figma_node_id stores the HTML data-node-id; 06 may leave route/dom_selector as PENDING, 07 fills them in)",
@@ -1557,7 +1557,7 @@
     },
     {
       "step": "06",
-      "artifact": "workflow/evidence/06-figma-ui-review.md",
+      "artifact": "workflow/evidence/<change-id>/06-figma-ui-review.md",
       "consumed_by": [],
       "evidence_only": true
     },

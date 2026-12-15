@@ -11,7 +11,7 @@ Define externally observable behavior, user stories, acceptance criteria, and ba
 ## Required Methods & Guidance
 - Load `.claude/skills/baseline-impact-classification/SKILL.md` (`baseline-impact-classification`).
 - **Infer-first clarification**: when upstream baselines and inputs make Change behavior clear, adopt directly with `ASSUMED: <basis>` for review confirmation; trigger targeted option comparison only for genuinely ambiguous scope, complex state machines, or cross-module/baseline conflicts.
-- Consult `process/QUESTION-COVERAGE-CHECKLIST.md` (`05-*`) for Change-level edge cases.
+- Review the `05-*` checklist printed by `agent-context.py --stage 05 --change <change-id>` (open `process/QUESTION-COVERAGE-CHECKLIST.md` only if full interview phrasing is needed).
 
 ## Execution Flow
 1. **Entry**:
@@ -22,9 +22,11 @@ Define externally observable behavior, user stories, acceptance criteria, and ba
    - Write `openspec/changes/<change-id>/proposal.md` with `### New Capabilities` / `### Modified Capabilities` aligned to `proposal-roadmap.md` and `## Target Platforms` matching the roadmap row verbatim.
    - If the Change is outside the roadmap main table, add an approved `## Roadmap Amendments` row in `docs/product/proposal-roadmap.md` (`Reason`, `Requester`, `Approver`, `Date`, `Baseline Impact`, `Depends On`, `Target Platforms`, `Owner Module`, `Related Modules`).
 3. **Delta Specs & User Stories / ACs**:
+   - Before finalizing specs and ACs, walk through every data object (`DO-xxx`) touched by this Change against `docs/product/data-objects.csv` (`05-T05-02`): evaluate whether each DO requires **CRUD operations** (Create, Read [list/detail/filter], Update, Delete/Void), **Source** (manual input / import / upstream flow / external sync / system-generated), **Destination** (downstream flow / export / print / notification / archive / external sync), and **Key events / state transitions** (status changes, scheduled triggers, cascading updates, audit). Turn every needed operation/event into a spec Scenario and AC, and explicitly mark excluded items `N/A + reason`.
    - Write `openspec/changes/<change-id>/specs/<capability>/spec.md` describing observable behavior (`ADDED`/`MODIFIED`/`REMOVED`/`RENAMED` Requirements + `#### Scenario:`), with no implementation details (evaluate `skip_specs: true` only for pure doc/tooling/refactoring Changes).
    - Write `openspec/changes/<change-id>/design/user-stories.md`:
      - Declare `- Target platforms:` identical to `proposal.md` and roadmap.
+     - Fill `## Data Object Operations & Events` with one row per touched `DO-xxx` (each cell citing `AC-xxx` or `N/A + reason`; write `N/A + reason` for the section if the Change touches no data objects).
      - Every `### AC-xxx` includes `- Scenario: <exact spec Scenario title>` and `- Slice position: entry|behavior|result`.
      - Cover every declared platform (or write `N/A + reason`), plus `## Acceptance Walkthrough` (one AC at each slice position) and `## Slice Budget` (exception requires `- Budget exception: <approver> — <reason>`).
    - Write initial `- [ ]` checkboxes in `openspec/changes/<change-id>/tasks.md`.
