@@ -779,6 +779,68 @@ class VerifyBeforeCompletionTests(unittest.TestCase):
         self.assertEqual(proc_conflict.returncode, 2)
         self.assertIn("--smoke-only", proc_conflict.stderr)
 
+    def test_runs_backend_wiring_gate_when_openapi_exists(self) -> None:
+        change_id = "group-api"
+        self._write(f"openspec/changes/{change_id}/proposal.md", "# Proposal\n")
+        self._write(
+            f"openspec/changes/{change_id}/api/openapi.yaml",
+            (
+                "openapi: 3.1.0\n"
+                "info:\n  title: Demo\n  version: 1.0.0\n"
+                "paths:\n"
+                "  /api/groups:\n"
+                "    get:\n"
+                "      operationId: listGroups\n"
+                "      responses:\n"
+                "        '200':\n"
+                "          description: ok\n"
+                "          content:\n"
+                "            application/json:\n"
+                "              schema:\n"
+                "                type: object\n"
+                "                properties:\n"
+                "                  data:\n"
+                "                    type: array\n"
+                "                    items:\n"
+                "                      type: object\n"
+                "                      properties:\n"
+                "                        type:\n"
+                "                          type: string\n"
+                "                        memo:\n"
+                "                          type: string\n"
+            ),
+        )
+        gates = make_gates_doc(
+            [
+                make_stack(
+                    "backend",
+                    "backend",
+                    language="python",
+                    platform="backend",
+                    test={"command": py_cmd("print('backend tests ok')")},
+                )
+            ]
+        )
+        self._write_json("docs/architecture/quality-gates.json", gates)
+        self._write("backend/config.json", "{}\n")
+        self._write("backend/service.py", "def view_group(g):\n    view = {}\n    view['type'] = 'PROJECT'\n    return view\n")
+        self._git("add", ".")
+        self._git("commit", "-m", "setup backend wiring")
+        self._write("backend/service.py", "def view_group(g):\n    view = {}\n    view['type'] = 'PROJECT'\n    view['memo'] = ''\n    return view\n")
+
+        proc_fail = self._run_verify(change_id, "--skip-smoke", "--skip-static")
+        self.assertEqual(proc_fail.returncode, 1, proc_fail.stdout + proc_fail.stderr)
+        self.assertIn("REMEDIATION:", proc_fail.stdout)
+        ev_path = self.root / "openspec" / "changes" / change_id / "design" / "evidence" / "backend-wiring-check.json"
+        self.assertTrue(ev_path.is_file())
+        self.assertEqual(json.loads(ev_path.read_text(encoding="utf-8"))["verdict"], "FAIL")
+
+        # Fixing to read from persisted domain object passes verify-before-completion.py
+        self._write("backend/service.py", "def view_group(g):\n    view = {}\n    view['type'] = g.type\n    view['memo'] = g.memo\n    return view\n")
+        proc_pass = self._run_verify(change_id, "--skip-smoke", "--skip-static")
+        self.assertEqual(proc_pass.returncode, 0, proc_pass.stdout + proc_pass.stderr)
+        self.assertEqual(json.loads(ev_path.read_text(encoding="utf-8"))["verdict"], "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -855,6 +855,7 @@
         "automated test code and run results",
         "openspec/changes/<change-id>/design/evidence/code-review.md (written by an independent Reviewer with Reviewer/tool != Builder identity; when UI is involved, includes a ## UI fidelity per-PAGE numeric table from figma-layout-check.json and references ui-wiring-check.json; references test-execution-check.json and smoke-check.json when applicable; when quality gates are adopted, includes a ## Static analysis table copied verbatim from static-analysis.json)",
         "openspec/changes/<change-id>/design/evidence/ui-wiring-check.json (when UI is involved; produced by scripts/check-ui-wiring.py: real state/API/action wiring check, no hardcoded static business arrays or stub handlers)",
+        "openspec/changes/<change-id>/design/evidence/backend-wiring-check.json (when HTTP APIs exist; produced by scripts/check-backend-wiring.py: verifies backend response builders bind OpenAPI fields to persisted/computed domain data rather than hardcoded literals)",
         "openspec/changes/<change-id>/design/evidence/test-execution-check.json (produced by scripts/check-test-execution.py: affected-stack test execution closure against design/test-cases.csv TEST-xxx IDs)",
         "openspec/changes/<change-id>/design/evidence/smoke-check.json (when a smoke command is configured in quality-gates.json; produced by scripts/verify-before-completion.py)",
         "openspec/changes/<change-id>/design/layout-mock-routes.json (when UI is involved and deterministic API fixtures are injected via check-figma-layout.py --mock-routes)",
@@ -870,11 +871,11 @@
         "conditionally applicable: baseline change request/ADR draft (when conflicts are found; do not update the frozen baseline without approval)"
       ],
       "next_inputs": [
-        "code diff, the entry snapshot and footprint evidence (design/evidence/implementation-base.json and design/evidence/implementation-diff.json), module cards, test report, test-execution-check.json, review conclusion, unresolved issues, figma-layout-check.json, ui-wiring-check.json, layout-mock-routes.json (when present), smoke-check.json (when configured), and token check results",
+        "code diff, the entry snapshot and footprint evidence (design/evidence/implementation-base.json and design/evidence/implementation-diff.json), module cards, test report, test-execution-check.json, review conclusion, unresolved issues, figma-layout-check.json, ui-wiring-check.json, backend-wiring-check.json (when HTTP APIs exist), layout-mock-routes.json (when present), smoke-check.json (when configured), and token check results",
         "when quality gates are adopted: openspec/changes/<change-id>/design/evidence/static-analysis.json, openspec/changes/<change-id>/design/evidence/static-analysis-logs/, and the ## Static analysis section in design/evidence/code-review.md"
       ],
       "approval": "independent code review (Reviewer/tool != Builder identity) blockers closed; merging is approved separately according to project permissions",
-      "gate": "TDD; scripts/test-all.sh; python scripts/verify-before-completion.py <change-id> (auto-detects affected stacks, runs each stack's tests + scripts/check-test-execution.py + scripts/check-ui-wiring.py for UI Changes + smoke check when configured + static gates); python scripts/implementation-snapshot.py <change-id> (08 entry snapshot; --force --reason on rework) and python scripts/code-context.py <change-id> (retrieval manifest, read its read_set before starting); python scripts/check-change-footprint.py <change-id> (writes implementation-diff.json; the 08→09 hard gate runs --verify automatically at transition); when docs/architecture/quality-gates.json exists: python scripts/check-quality-gates.py --root . --strict --require-materialized; python scripts/run-quality-gates.py <change-id> --output openspec/changes/<change-id>/design/evidence/static-analysis.json --identity <builder>; python scripts/check-static-analysis.py --change <change-id> --strict (the authoritative 08 static-analysis transition command); scripts/check-figma-layout.py --change <change-id> --base-url <url> [--mock-routes openspec/changes/<change-id>/design/layout-mock-routes.json]; scripts/check-ui-wiring.py --change <change-id>; scripts/check-test-execution.py --change <change-id>; scripts/check-design-tokens.py --change <change-id> --tokens <token.css>; scripts/check-code-review.py --change <change-id> --strict (independent Reviewer != Builder identity; UI Change ## UI fidelity numbers from figma-layout-check.json and ui-wiring-check.json PASS; test-execution-check.json PASS; ## Static analysis from static-analysis.json when gates are adopted); baseline-governance.py check-change --phase implementation",
+      "gate": "TDD; scripts/test-all.sh; python scripts/verify-before-completion.py <change-id> (auto-detects affected stacks, runs each stack's tests + scripts/check-test-execution.py + scripts/check-ui-wiring.py for UI Changes + scripts/check-backend-wiring.py when api/openapi.yaml exists + smoke check when configured + static gates); python scripts/implementation-snapshot.py <change-id> (08 entry snapshot; --force --reason on rework) and python scripts/code-context.py <change-id> (retrieval manifest, read its read_set before starting); python scripts/check-change-footprint.py <change-id> (writes implementation-diff.json; the 08→09 hard gate runs --verify automatically at transition); when docs/architecture/quality-gates.json exists: python scripts/check-quality-gates.py --root . --strict --require-materialized; python scripts/run-quality-gates.py <change-id> --output openspec/changes/<change-id>/design/evidence/static-analysis.json --identity <builder>; python scripts/check-static-analysis.py --change <change-id> --strict (the authoritative 08 static-analysis transition command); scripts/check-figma-layout.py --change <change-id> --base-url <url> [--mock-routes openspec/changes/<change-id>/design/layout-mock-routes.json]; scripts/check-ui-wiring.py --change <change-id>; scripts/check-backend-wiring.py --change <change-id>; scripts/check-test-execution.py --change <change-id>; scripts/check-design-tokens.py --change <change-id> --tokens <token.css>; scripts/check-code-review.py --change <change-id> --strict (independent Reviewer != Builder identity; UI Change ## UI fidelity numbers from figma-layout-check.json and ui-wiring-check.json PASS; test-execution-check.json PASS; ## Static analysis from static-analysis.json when gates are adopted); baseline-governance.py check-change --phase implementation",
       "baseline_interaction": {
         "read": [
           "approved design/baseline-impact.md",
@@ -888,12 +889,13 @@
       "start_guidance": {
         "must_do": [
           "Port design/figma-code/ for visual structure/tokens ONLY: wire real reactive state, form bindings, API calls consuming return values, and observable UI feedback for every lifecycle hook and interactive control in design/ui-actions.csv (verified by check-ui-wiring.py).",
+          "Use dedicated typed Request/Response DTO/VO classes matching api/openapi.yaml (never raw Map<String, Object> business response builders and never direct DB *DO/*PO/*Entity controller exposure), and bind every OpenAPI response field to real persisted domain entities, DB query projections, or computed values (verified by check-backend-wiring.py).",
           "Include idempotent required bootstrap/seed data (roles, default admin with hashed/configurable credentials, core permissions/menus, baseline dictionaries) in any DB initialization or migration script.",
           "Run automated tests carrying TEST-xxx IDs across EVERY affected stack via scripts/verify-before-completion.py before review.",
           "Dispatch an independent Reviewer (Reviewer/tool != Builder identity) in a separate context to author design/evidence/code-review.md referencing machine verification JSONs."
         ],
         "avoid": [
-          "Never hardcode static business arrays/tables, discard query API return values, leave unbound controls/empty <select>/stub handlers, ship DDL-only DB init scripts without seed data, cherry-pick a single --test-dir, or self-review code-review.md."
+          "Never hardcode static business arrays/tables, use raw Map<String, Object> business response builders, expose DB entities (*DO/*PO/*Entity) directly in controllers, hardcode placeholder literals in backend response/view builders (e.g., view.put(\"type\", \"PROJECT\"), view.put(\"memo\", \"\"), dto.setMemo(\"\"), builder().memo(\"\"), Map.of(...)), discard query API return values, leave unbound controls/empty <select>/stub handlers, ship DDL-only DB init scripts without seed data, cherry-pick a single --test-dir, or self-review code-review.md."
         ]
       }
     },
@@ -923,6 +925,7 @@
         "openspec/changes/<change-id>/design/evidence/figma-layout-check.json (measured in 08; 09 must independently rerun check-figma-layout.py)",
         "openspec/changes/<change-id>/design/layout-mock-routes.json (when present; deterministic API fixtures used by check-figma-layout.py --mock-routes)",
         "openspec/changes/<change-id>/design/evidence/ui-wiring-check.json (when UI is involved; 08 builder evidence; 09 independently re-runs check-ui-wiring.py --independent)",
+        "openspec/changes/<change-id>/design/evidence/backend-wiring-check.json (when HTTP APIs exist; 08 builder evidence; 09 independently re-runs check-backend-wiring.py --independent)",
         "openspec/changes/<change-id>/design/evidence/test-execution-check.json (08 builder test execution closure; 09 independently re-runs check-test-execution.py --independent)",
         "openspec/changes/<change-id>/design/evidence/smoke-check.json (when smoke command is configured in quality-gates.json)",
         "openspec/changes/<change-id>/design/evidence/implementation-base.json (entry snapshot used to recompute the diff independently)",
@@ -949,7 +952,7 @@
       "start_guidance": {
         "must_do": [
           "Work strictly read-only from truth contracts and implementation-diff.json; never anchor on Builder prose or reuse Stage 08 report files.",
-          "Independently re-run EVERY affected stack test suite (recording stack_id in test_runs), check-test-execution.py --independent, check-ui-wiring.py --independent (for UI Changes), check-figma-layout.py --out independent-figma-layout-check.json, and run-quality-gates.py --independent.",
+          "Independently re-run EVERY affected stack test suite (recording stack_id in test_runs), check-test-execution.py --independent, check-ui-wiring.py --independent (for UI Changes), check-backend-wiring.py --independent (when HTTP APIs exist), check-figma-layout.py --out independent-figma-layout-check.json, and run-quality-gates.py --independent.",
           "Bind every AC-xxx in acceptance_checks to real Verifier-passed test_ids (or a verified manual row in test-cases.csv)."
         ],
         "avoid": [
@@ -1751,6 +1754,14 @@
     {
       "step": "08",
       "artifact": "openspec/changes/<change-id>/design/evidence/ui-wiring-check.json",
+      "consumed_by": [
+        "09"
+      ],
+      "evidence_only": false
+    },
+    {
+      "step": "08",
+      "artifact": "openspec/changes/<change-id>/design/evidence/backend-wiring-check.json",
       "consumed_by": [
         "09"
       ],

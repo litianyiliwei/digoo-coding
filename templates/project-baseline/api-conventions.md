@@ -12,6 +12,12 @@
 
 - PENDING — naming pattern, uniqueness scope, mapping expectation to IO IDs.
 
+## Request and Response DTO Conventions
+
+- **Typed API contracts only**: Every HTTP API request and response payload must use dedicated strongly-typed Request/Response DTO/VO classes (e.g., Java `record`/DTO, Pydantic `BaseModel`, Go `struct`, TypeScript interface) whose field names and types match `api/openapi.yaml`.
+- **No untyped `Map` business payloads**: Do not construct business API responses with raw `Map<String, Object>` / `LinkedHashMap` builders (`view.put(...)`); map persisted domain objects into typed Response DTOs instead (enforced by `scripts/check-backend-wiring.py`).
+- **No direct DB entity exposure**: Do not bind persistence entities (`*DO` / `*PO` / `*Entity`) directly to `@RequestBody` or controller return types, to prevent mass-assignment vulnerabilities, sensitive column leakage, and schema-to-API coupling.
+
 ## Authentication and Authorization
 
 - PENDING — token carrier (`Authorization: Bearer` / Cookie), issuance/refresh/revocation lifecycle, backend auth filter/middleware & current-user context injection, authorization model (RBAC/ABAC/data-scope interception), and public/anonymous endpoint allowlist mechanism.

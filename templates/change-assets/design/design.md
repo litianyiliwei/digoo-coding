@@ -110,8 +110,8 @@
 - `<Cache, MQ, object storage, third-party HTTP/RPC; or N/A + reason>`
 
 ### Domain Types and Methods
-- Core domain types, invariants, and service entry points.
-- **Field Inventory**: `<Entity | Field | Type | Nullable | Constraints | DB Column | API Path>`
+- Core domain types, invariants, dedicated typed Request/Response DTO/VO classes matching `api/openapi.yaml` (no raw `Map<String, Object>` business payloads and no direct DB `*DO`/`*PO`/`*Entity` controller exposure), and service entry points.
+- **Field Inventory**: `<Entity | Field | Type | Nullable | Constraints | DB Column / Derived Source | API Path>` (every OpenAPI response field must bind to a persisted column, domain attribute, or explicit computed expression—never hardcoded placeholder literals)
 - **ID Vocabulary**: `<Entity | DB Column | OpenAPI Field | Frontend Field | Notes>`
 
 ### Errors and Consistency

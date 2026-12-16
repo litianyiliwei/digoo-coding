@@ -30,14 +30,14 @@ Act as an independent, read-only Verifier in a separate context from the Builder
    - Write `openspec/changes/<change-id>/design/evidence/independent-verification-report.md` (≤ 150 lines; reference-style summary of Verdict `PASS`/`FAIL`/`BLOCKED`, AC/test results, findings, and non-executed items).
    - Verdict rules: any failed AC/test, unapproved UI deviation, missing evidence, or footprint/static failure must be `FAIL` or `BLOCKED` (never `PASS`).
 7. **Stage-End Gates**:
-   - Independently rerun `python scripts/check-ui-wiring.py --change <change-id> --independent ...` (when UI is involved), `python scripts/check-backend-wiring.py --change <change-id>` (when HTTP APIs exist), and `check-figma-layout.py` (including modal `trigger_selector` assertions) plus Edit → Reload Round-Trip smoke verification for core CRUD pages.
+   - Independently rerun `python scripts/check-ui-wiring.py --change <change-id> --independent ...` (when UI is involved), `python scripts/check-backend-wiring.py --change <change-id> --independent --identity <verifier-id> --builder-identity <builder-id>` (when HTTP APIs exist → writes `design/evidence/independent-backend-wiring-check.json`), and `check-figma-layout.py` (including modal `trigger_selector` assertions) plus Edit → Reload Round-Trip smoke verification for core CRUD pages.
    - `python scripts/check-independent-verification.py --report openspec/changes/<change-id>/design/evidence/independent-verification-report.md --evidence openspec/changes/<change-id>/design/evidence/independent-verification.json`
    - `python scripts/check-output-context.py --stage 09 --change <change-id>`
    - `python scripts/check-method-evidence.py --step 09-independent-verification --evidence workflow/evidence/<change-id>/09-independent-verification.json`
 
 ## Input/Output/Handoff Contract
 - **Inputs**: Run `python scripts/agent-context.py --stage 09 --change <change-id>` for the lean read set (diff, specs/ACs/test-cases, contracts, UI CSVs, baseline binding, acceptance policy).
-- **Outputs**: `design/evidence/independent-verification-report.md`, `design/evidence/independent-verification.json`, and conditional `design/evidence/static-analysis-independent.json`, `design/evidence/independent-figma-layout-check.json`, `design/evidence/independent-ui-wiring-check.json`, `design/evidence/independent-test-execution-check.json`.
+- **Outputs**: `design/evidence/independent-verification-report.md`, `design/evidence/independent-verification.json`, and conditional `design/evidence/static-analysis-independent.json`, `design/evidence/independent-figma-layout-check.json`, `design/evidence/independent-ui-wiring-check.json`, `design/evidence/independent-backend-wiring-check.json`, `design/evidence/independent-test-execution-check.json`.
 - **Downstream Handoff**: Independent `PASS` report, AC/test/UI/static evidence, and verified revision fingerprint for Stage 10.
 - **Review & Boundaries**:
   - Generate `workflow/evidence/<change-id>/09-independent-verification.json` and run:

@@ -22,7 +22,7 @@
 ## Governance Profile & Hard Behavioral Gates
 
 - **Governance profile (`lite` default vs `standard`)**: Configured in `docs/architecture/baseline-manifest.json` (`code-layout.json` defaults to `strategy: "footprint"`).
-  - In `lite` mode, **behavioral gates remain HARD** (affected-stack tests, `check-test-execution.py`, `check-ui-wiring.py`, `static-analysis.json` when `quality-gates.json` exists, `smoke-check.json`, `check-design-tokens.py`, independent Stage 08/09 review, footprint/slice checks), while ceremony artifacts/gates (`check-reference-research.py`, `check-method-evidence.py`, hand-copied Markdown tables, pixel-geometry `check-figma-layout.py`, secondary traceability CSVs) are optional (`[OPTIONAL in lite]`).
+  - In `lite` mode, **behavioral gates remain HARD** (affected-stack tests, `check-test-execution.py`, `check-ui-wiring.py`, `check-backend-wiring.py`, `static-analysis.json` when `quality-gates.json` exists, `smoke-check.json`, `check-design-tokens.py`, independent Stage 08/09 review, footprint/slice checks), while ceremony artifacts/gates (`check-reference-research.py`, `check-method-evidence.py`, hand-copied Markdown tables, pixel-geometry `check-figma-layout.py`, secondary traceability CSVs) are optional (`[OPTIONAL in lite]`).
 - **Module/Slice hard transitions**: `07→08` validates `### Implementation Slice` and acquires the implementation lease; `08→09` verifies footprint (`check-change-footprint.py --verify`). Under `strategy=none`, both skip with an explicit marker.
 - **No screenshots as evidence**: UI contracts and checks use HTML/target-framework design code + machine JSON evidence, never saved screenshots.
 

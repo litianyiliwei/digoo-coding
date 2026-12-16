@@ -22,7 +22,7 @@
 ## 治理档位与核心行为门禁
 
 - **治理档位（默认 `lite` vs `standard`）**：配置于 `docs/architecture/baseline-manifest.json`（`code-layout.json` 默认 `strategy: "footprint"`）。
-  - `lite` 模式下所有**真实行为门禁保持强制**（全栈测试、`check-test-execution.py`、`check-ui-wiring.py`、`quality-gates.json` 存在时的 `static-analysis.json`、`smoke-check.json`、`check-design-tokens.py`、08/09 独立审查与 footprint/slice 检查），而行政/抄表类门禁（`check-reference-research.py`、`check-method-evidence.py`、手抄 Markdown 表格、像素几何 `check-figma-layout.py`、次级追踪 CSV）降级为可选（`[OPTIONAL in lite]`）。
+  - `lite` 模式下所有**真实行为门禁保持强制**（全栈测试、`check-test-execution.py`、`check-ui-wiring.py`、`check-backend-wiring.py`、`quality-gates.json` 存在时的 `static-analysis.json`、`smoke-check.json`、`check-design-tokens.py`、08/09 独立审查与 footprint/slice 检查），而行政/抄表类门禁（`check-reference-research.py`、`check-method-evidence.py`、手抄 Markdown 表格、像素几何 `check-figma-layout.py`、次级追踪 CSV）降级为可选（`[OPTIONAL in lite]`）。
 - **模块/切片硬门禁**：`07→08` 校验 `### Implementation Slice` 并获取实现租约；`08→09` 校验 footprint（`check-change-footprint.py --verify`）。`strategy=none` 时显式跳过。
 - **不使用截图作为证据**：UI 契约与校验均基于 HTML/目标框架设计代码和机器 JSON 证据，不保存截图。
 

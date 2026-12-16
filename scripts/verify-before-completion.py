@@ -377,6 +377,23 @@ def verify(args: argparse.Namespace) -> int:
         if rc != 0:
             return rc
 
+    # 7b. Backend wiring gate (when OpenAPI contract exists for this Change)
+    openapi_contract = base / "openspec" / "changes" / change_id / "api" / "openapi.yaml"
+    if openapi_contract.is_file():
+        rc = _run(
+            [
+                sys.executable,
+                str(_resolve_script(base, "check-backend-wiring.py")),
+                "--change",
+                change_id,
+                "--root",
+                str(base),
+            ],
+            base,
+        ).returncode
+        if rc != 0:
+            return rc
+
     # 8. Static analysis gates (when configured)
     if args.skip_static:
         print("WARNING: static analysis explicitly skipped")
