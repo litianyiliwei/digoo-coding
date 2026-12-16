@@ -46,6 +46,14 @@ def norm(path: str) -> str:
     return str(path).replace('\\', '/').strip().rstrip('。.）)')
 
 
+def reopen_command(step: str, change_id: str | None = None) -> str:
+    parts = ['python scripts/workflow.py reopen --step', str(step)]
+    if change_id:
+        parts += ['--change-id', str(change_id)]
+    parts += ['--reason', '"<reason>"']
+    return ' '.join(parts)
+
+
 def declared_outputs(row, cid):
     paths = []
     for entry in row.get('outputs', []):
@@ -63,8 +71,11 @@ def declared_outputs(row, cid):
     return paths
 
 
-def _lane_check(rel, current, completed, pending_steps, stage_ids, cid, by_step, volatile):
+def _lane_check(rel, current, completed, pending_steps, stage_ids, cid, by_step, volatile,
+                reopen_step=None, reopen_cid=None):
     """Return a deny reason for one lane, or None when the write is allowed."""
+    target_step = reopen_step or current
+    target_cid = cid if reopen_step is None else reopen_cid
     if current not in stage_ids:
         current_index = len(stage_ids)
     else:
@@ -88,7 +99,9 @@ def _lane_check(rel, current, completed, pending_steps, stage_ids, cid, by_step,
         if pending_steps:
             waiting = ', '.join(str(x) for x in sorted(pending_steps))
             return (f'阶段 {current} 处于待评审（{waiting}），禁止写入后续阶段产物：{rel}。'
-                    ' 请先完成当前阶段并运行 workflow.py request-review，结束回合等待用户评审。')
+                    ' 请先等待用户评审当前阶段；如需修改当前阶段产物，请先运行 '
+                    f'{reopen_command(target_step, target_cid)} 撤回评审（reopen），'
+                    '修改完成后重新运行 workflow.py request-review 提交评审。')
         return (f'阶段 {current} 尚未完成或尚未推进，禁止提前写入后续阶段产物：{rel}。'
                 ' 请先完成当前阶段并运行 workflow.py request-review，结束回合等待用户评审。')
 
@@ -104,7 +117,8 @@ def _lane_check(rel, current, completed, pending_steps, stage_ids, cid, by_step,
     if current in pending_steps:
         if any(matches(path) for path in outputs(current) if path not in volatile):
             return (f'阶段 {current} 正在等待用户评审，{rel} 已进入评审范围；'
-                    '如需修改，请先修改并重新运行 workflow.py request-review。')
+                    f'如需修改，请先运行 {reopen_command(target_step, target_cid)} 撤回评审（reopen），'
+                    '修改完成后重新运行 workflow.py request-review 提交评审。')
     return None
 
 
@@ -145,14 +159,21 @@ def check_v2(state, rel, by_step, volatile):
                                  project_pending, project_steps, None, by_step, volatile)
         else:
             lane = lanes[cid]
-            pending = {x.get('step_id') if isinstance(x, dict) else x
-                       for x in (lane.get('pending_approvals') or [])} | project_pending
-            if project_pending:
+            lane_pending = {x.get('step_id') if isinstance(x, dict) else x
+                            for x in (lane.get('pending_approvals') or [])}
+            pending = lane_pending | project_pending
+            reopen_step = None
+            reopen_cid = cid
+            if project_pending and lane.get('current_step') not in lane_pending:
                 # A project-lane review freezes every change lane's current
                 # artifacts, because the project prefix is not settled yet.
                 pending.add(lane.get('current_step'))
+                proj_cur = project.get('current_step')
+                reopen_step = proj_cur if proj_cur in project_pending else sorted(project_pending)[0]
+                reopen_cid = None
             reason = _lane_check(rel, lane.get('current_step'), set(lane.get('completed_steps') or []),
-                                 pending, change_steps, cid, by_step, volatile)
+                                 pending, change_steps, cid, by_step, volatile,
+                                 reopen_step=reopen_step, reopen_cid=reopen_cid)
         if reason is None:
             return 0
         reasons.append(reason)
@@ -234,6 +255,11 @@ def main() -> int:
     except Exception:
         return 0
     order = [s['id'] for s in stages]
+    scope_by_id = {
+        str(s.get('id')): str(s.get('scope') or '')
+        for s in stages
+        if isinstance(s, dict)
+    }
     by_step = {str(row.get('step')): row for row in contract.get('steps', [])}
     volatile = set(DEFAULT_VOLATILE)
     volatile.update(norm(x) for x in (contract.get('handoff_policy') or {}).get('volatile_artifacts', []) if isinstance(x, str))
@@ -273,10 +299,15 @@ def main() -> int:
     if any(matches(path) for path in future_only):
         if pending_steps:
             waiting = ', '.join(str(x) for x in sorted(pending_steps))
-            reason = f'阶段 {current} 处于待评审（{waiting}），禁止写入后续阶段产物：{rel}。'
+            reopen_cid = cid if scope_by_id.get(current) == 'change' else None
+            reason = (f'阶段 {current} 处于待评审（{waiting}），禁止写入后续阶段产物：{rel}。'
+                      ' 请先等待用户评审当前阶段；如需修改当前阶段产物，请先运行 '
+                      f'{reopen_command(current, reopen_cid)} 撤回评审（reopen），'
+                      '修改完成后重新运行 workflow.py request-review 提交评审。')
         else:
             reason = f'阶段 {current} 尚未完成或尚未推进，禁止提前写入后续阶段产物：{rel}。'
-        return deny(reason + ' 请先完成当前阶段并运行 workflow.py request-review，结束回合等待用户评审。')
+            reason += ' 请先完成当前阶段并运行 workflow.py request-review，结束回合等待用户评审。'
+        return deny(reason)
 
     # 2. Approved stage artifacts are read-only until that stage is reopened.
     # Shared artifacts (also declared by the current or a later stage) are
@@ -295,7 +326,12 @@ def main() -> int:
     # 3. While a review is pending, the reviewed stage's artifacts are frozen.
     if current in pending_steps:
         if any(matches(path) for path in current_outputs if path not in volatile):
-            return deny(f'阶段 {current} 正在等待用户评审，{rel} 已进入评审范围；如需修改，请先修改并重新运行 workflow.py request-review。')
+            reopen_cid = cid if scope_by_id.get(current) == 'change' else None
+            return deny(
+                f'阶段 {current} 正在等待用户评审，{rel} 已进入评审范围；'
+                f'如需修改，请先运行 {reopen_command(current, reopen_cid)} 撤回评审（reopen），'
+                '修改完成后重新运行 workflow.py request-review 提交评审。'
+            )
 
     return 0
 

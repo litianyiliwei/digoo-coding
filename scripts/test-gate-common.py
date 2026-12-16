@@ -707,6 +707,77 @@ Nothing.
         self.assertEqual(["app"], uncovered)
         self.assertEqual(["app/src/Home.vue", "backend/src/Main.java"], changed)
 
+    def test_resolve_slice_affected_stacks_matches_owned_and_integration_paths(self):
+        self.write(
+            "openspec/changes/demo/design.md",
+            "## Design Decisions\n\n"
+            "### Implementation Slice\n"
+            "- Primary capability: orders\n"
+            "- Owner module: order\n"
+            "- Owned paths: platform/server/**; platform/ui/src/**; unrelated/**\n"
+            "- Integration paths:\n"
+            "  - platform/ui/package.json — entry; task 8.1\n"
+            "  - platform/app/src/pages.json — route; task 8.2\n"
+            "  - scripts/tool.py — helper; task 8.3\n",
+        )
+        gates_doc = {
+            "stacks": [
+                {"id": "backend-java", "root": "platform/server"},
+                {"id": "frontend-web", "root": "platform/ui"},
+                {"id": "frontend-app", "root": "platform/app"},
+                {"id": "other", "root": "other"},
+            ]
+        }
+        affected = self.gm.resolve_slice_affected_stacks(
+            self.root, "demo", gates_doc
+        )
+        self.assertEqual(
+            ["backend-java", "frontend-web", "frontend-app"],
+            [s["id"] for s in affected],
+        )
+
+    def test_resolve_slice_affected_stacks_handles_broad_pattern_and_missing_slice(self):
+        self.write(
+            "openspec/changes/demo/design.md",
+            "### Implementation Slice\n- Owned paths: platform/**\n",
+        )
+        gates_doc = {
+            "stacks": [
+                {"id": "backend-java", "root": "platform/server"},
+                {"id": "other", "root": "other"},
+            ]
+        }
+        affected = self.gm.resolve_slice_affected_stacks(
+            self.root, "demo", gates_doc
+        )
+        self.assertEqual(["backend-java"], [s["id"] for s in affected])
+
+        # Non-glob parent directory prefix covers nested stack roots without
+        # matching sibling partial names.
+        self.write(
+            "openspec/changes/parent-dir/design.md",
+            "### Implementation Slice\n- Owned paths: platform/; other-pre\n",
+        )
+        gates_parent = {
+            "stacks": [
+                {"id": "backend-java", "root": "platform/server"},
+                {"id": "other-prefix", "root": "other-prefix/app"},
+            ]
+        }
+        affected_parent = self.gm.resolve_slice_affected_stacks(
+            self.root, "parent-dir", gates_parent
+        )
+        self.assertEqual(["backend-java"], [s["id"] for s in affected_parent])
+
+        # No design.md / no slice block -> no fallback matches.
+        self.assertEqual(
+            [], self.gm.resolve_slice_affected_stacks(self.root, "missing", gates_doc)
+        )
+        self.write("openspec/changes/noslice/design.md", "## Design Decisions\nN/A\n")
+        self.assertEqual(
+            [], self.gm.resolve_slice_affected_stacks(self.root, "noslice", gates_doc)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

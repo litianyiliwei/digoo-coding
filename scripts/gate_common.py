@@ -649,6 +649,73 @@ def _path_under_root(relpath: str, target_root: str) -> bool:
     return norm_path == norm_root or norm_path.startswith(norm_root + "/")
 
 
+def slice_paths(root: Path, change_id: str) -> list[str]:
+    """Return the Change's declared Owned paths and Integration paths (POSIX)."""
+    design_path = _resolve(root) / "openspec" / "changes" / change_id / "design.md"
+    if not design_path.is_file():
+        return []
+    try:
+        parsed = parse_slice(design_path.read_text(encoding="utf-8"))
+    except OSError:
+        return []
+    raw: list[str] = list(parsed.get("owned") or [])
+    for entry in parsed.get("integration") or []:
+        if isinstance(entry, dict):
+            path = str(entry.get("path") or "")
+            if path:
+                raw.append(path)
+    paths: list[str] = []
+    for item in raw:
+        norm = _normalize_changed_path(str(item).strip().strip("`")).strip("/")
+        if norm and norm not in paths:
+            paths.append(norm)
+    return paths
+
+
+def _slice_path_touches_stack(slice_path: str, stack_root: str) -> bool:
+    """True when a slice path/pattern refers to files inside or covering ``stack_root``."""
+    pattern = _normalize_changed_path(slice_path).strip("`").strip("/")
+    root = _normalize_changed_path(stack_root).strip("/")
+    if not pattern:
+        return False
+    if not root or root == ".":
+        return True
+    if _path_under_root(pattern, root) or _path_under_root(root, pattern):
+        return True
+    if re.search(r"[*?\[]", pattern):
+        prefix = re.split(r"[*?\[]", pattern, 1)[0].rstrip("/")
+        if prefix and _path_under_root(prefix, root):
+            return True
+        if path_matches(root + "/", pattern) or path_matches(root, pattern):
+            return True
+    return False
+
+
+def resolve_slice_affected_stacks(
+    root: Path, change_id: str, gates_doc: dict
+) -> list[dict]:
+    """Resolve stacks covered by the Change Implementation Slice paths.
+
+    Fallback for reopened Changes whose changed-file diff is empty (for example
+    when ``implementation-base.json`` was refreshed), so the slice's Owned and
+    Integration paths still identify the stacks that must be tested/smoked.
+    """
+    paths = slice_paths(root, change_id)
+    if not paths:
+        return []
+    stacks = gates_doc.get("stacks", []) if isinstance(gates_doc, dict) else []
+    if not isinstance(stacks, list):
+        return []
+    affected: list[dict] = []
+    for stack in stacks:
+        if not isinstance(stack, dict):
+            continue
+        stack_root = str(stack.get("root", ""))
+        if any(_slice_path_touches_stack(path, stack_root) for path in paths):
+            affected.append(stack)
+    return affected
+
+
 def resolve_affected_stacks(
     root: Path, change_id: str, gates_doc: dict
 ) -> tuple[list[dict], list[str], list[str]]:

@@ -547,6 +547,238 @@ class VerifyBeforeCompletionTests(unittest.TestCase):
         self.assertEqual(smoke_ev["verdict"], "FAIL")
         self.assertEqual(smoke_ev["results"][0]["exit_code"], 1)
 
+    def test_empty_changed_files_falls_back_to_slice_paths_for_tests_and_smoke(self) -> None:
+        change_id = "reopened-slice"
+        self._write(f"openspec/changes/{change_id}/proposal.md", "# Proposal\n")
+        self._write(
+            f"openspec/changes/{change_id}/design.md",
+            "# Design\n\n"
+            "## Design Decisions\n\n"
+            "### Implementation Slice\n"
+            "- Primary capability: orders\n"
+            "- Owner module: order\n"
+            "- Owned paths: backend/**\n"
+            "- Integration paths:\n"
+            "  - frontend/index.ts — entry; task 1.1\n",
+        )
+        # Reopened Stage 08 case: refreshed base with an empty changed-path list.
+        self._write_json(
+            f"openspec/changes/{change_id}/design/evidence/implementation-diff.json",
+            {"changed_paths": []},
+        )
+
+        def test_cmd(marker: str) -> str:
+            return py_cmd(
+                f"from pathlib import Path; Path({marker!r}).parent.mkdir(parents=True, exist_ok=True); "
+                f"Path({marker!r}).write_text('test', encoding='utf-8'); print('tests ran')"
+            )
+
+        def smoke_cmd(marker: str, text: str) -> str:
+            return py_cmd(
+                f"from pathlib import Path; Path({marker!r}).parent.mkdir(parents=True, exist_ok=True); "
+                f"Path({marker!r}).write_text('smoke', encoding='utf-8'); print({text!r})"
+            )
+
+        gates = make_gates_doc(
+            [
+                make_stack(
+                    "backend",
+                    "backend",
+                    test={"command": test_cmd("test_ran.txt"), "timeout_seconds": 60},
+                    smoke={"command": smoke_cmd("smoke_ran.txt", "backend smoke ok")},
+                ),
+                make_stack(
+                    "frontend",
+                    "frontend",
+                    language="typescript",
+                    platform="web",
+                    test={"command": test_cmd("test_ran.txt"), "timeout_seconds": 60},
+                    smoke={"command": smoke_cmd("smoke_ran.txt", "frontend smoke ok")},
+                ),
+                make_stack(
+                    "mobile",
+                    "mobile",
+                    language="typescript",
+                    platform="app",
+                    test={"command": test_cmd("must_not_run.txt"), "timeout_seconds": 60},
+                    smoke={"command": smoke_cmd("must_not_smoke.txt", "mobile smoke")},
+                ),
+            ]
+        )
+        self._write_json("docs/architecture/quality-gates.json", gates)
+        self._write_json(
+            "docs/architecture/code-layout.json",
+            {"strategy": "footprint", "roots": {"backend": "backend", "frontend": "frontend", "mobile": "mobile"}},
+        )
+        self._write("backend/keep.py", "# backend\n")
+        self._write("frontend/keep.ts", "export const keep = true;\n")
+        self._write("mobile/keep.ts", "export const keep = true;\n")
+        self._git("add", ".")
+        self._git("commit", "-m", "setup fallback")
+
+        # Empty implementation-diff.json hides workspace changes; slice paths must drive resolution.
+        self._write("backend/service.py", "def changed():\n    return True\n")
+
+        proc = self._run_verify(change_id, "--skip-static")
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"expected 0, got {proc.returncode}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+        self.assertIn("resolved stacks from Implementation Slice paths", proc.stdout)
+        self.assertTrue((self.root / "backend" / "test_ran.txt").is_file())
+        self.assertTrue((self.root / "backend" / "smoke_ran.txt").is_file())
+        self.assertTrue((self.root / "frontend" / "test_ran.txt").is_file())
+        self.assertTrue((self.root / "frontend" / "smoke_ran.txt").is_file())
+        self.assertFalse((self.root / "mobile" / "must_not_run.txt").exists())
+        self.assertFalse((self.root / "mobile" / "must_not_smoke.txt").exists())
+
+        smoke_ev_path = (
+            self.root / "openspec" / "changes" / change_id / "design" / "evidence" / "smoke-check.json"
+        )
+        self.assertTrue(smoke_ev_path.is_file(), "smoke-check.json was not generated via fallback")
+        smoke_ev = json.loads(smoke_ev_path.read_text(encoding="utf-8"))
+        self.assertEqual(smoke_ev["schema_version"], "1.0")
+        self.assertEqual(smoke_ev["change_id"], change_id)
+        self.assertEqual(smoke_ev["verdict"], "PASS")
+        self.assertEqual([r["stack_id"] for r in smoke_ev["results"]], ["backend", "frontend"])
+        for res in smoke_ev["results"]:
+            log_file = self.root / res["log"]
+            self.assertTrue(log_file.is_file(), f"missing smoke log: {res['log']}")
+            self.assertIn(f"{res['stack_id']} smoke ok", log_file.read_text(encoding="utf-8"))
+
+    def test_unresolvable_affected_stacks_fails_closed_unless_skipped_or_selected(self) -> None:
+        change_id = "no-stacks"
+        self._write(f"openspec/changes/{change_id}/proposal.md", "# Proposal\n")
+        self._write_json(
+            f"openspec/changes/{change_id}/design/evidence/implementation-diff.json",
+            {"changed_paths": []},
+        )
+        gates = make_gates_doc(
+            [
+                make_stack(
+                    "backend",
+                    "backend",
+                    test={
+                        "command": py_cmd(
+                            "from pathlib import Path; Path('explicit_ran.txt').write_text('1', encoding='utf-8')"
+                        )
+                    },
+                    smoke={
+                        "command": py_cmd(
+                            "from pathlib import Path; Path('explicit_smoke.txt').write_text('1', encoding='utf-8'); print('smoke ok')"
+                        )
+                    },
+                )
+            ]
+        )
+        self._write_json("docs/architecture/quality-gates.json", gates)
+        self._write("backend/keep.py", "# backend\n")
+        self._git("add", ".")
+        self._git("commit", "-m", "setup no stacks")
+
+        proc = self._run_verify(change_id, "--skip-static")
+        self.assertNotEqual(proc.returncode, 0, "unresolvable stacks must fail closed")
+        combined = proc.stdout + "\n" + proc.stderr
+        self.assertIn("could not determine affected stacks", combined)
+        self.assertIn("--all-stacks", combined)
+
+        proc_skip = self._run_verify(
+            change_id, "--skip-static", "--skip-tests", "--skip-smoke"
+        )
+        self.assertEqual(
+            proc_skip.returncode,
+            0,
+            f"explicit skips should pass\nSTDOUT:\n{proc_skip.stdout}\nSTDERR:\n{proc_skip.stderr}",
+        )
+
+        proc_all = self._run_verify(change_id, "--skip-static", "--all-stacks")
+        self.assertEqual(
+            proc_all.returncode,
+            0,
+            f"--all-stacks should run selected stack\nSTDOUT:\n{proc_all.stdout}\nSTDERR:\n{proc_all.stderr}",
+        )
+        self.assertTrue((self.root / "backend" / "explicit_ran.txt").is_file())
+        self.assertTrue((self.root / "backend" / "explicit_smoke.txt").is_file())
+
+        proc_unknown = self._run_verify(change_id, "--skip-static", "--stack", "missing")
+        self.assertEqual(proc_unknown.returncode, 2)
+        self.assertIn("unknown stack id", proc_unknown.stderr)
+
+        proc_conflict = self._run_verify(
+            change_id, "--skip-static", "--all-stacks", "--stack", "backend"
+        )
+        self.assertEqual(proc_conflict.returncode, 2)
+        self.assertIn("--all-stacks cannot be combined with --stack", proc_conflict.stderr)
+
+        # Empty stacks array with --all-stacks reports a clear configuration error.
+        self._write_json("docs/architecture/quality-gates.json", make_gates_doc([]))
+        proc_empty = self._run_verify(change_id, "--skip-static", "--all-stacks")
+        self.assertEqual(proc_empty.returncode, 2)
+        self.assertIn("defines no stacks", proc_empty.stderr)
+
+    def test_smoke_only_regenerates_evidence_without_tests_or_static(self) -> None:
+        change_id = "smoke-only"
+        self._write(f"openspec/changes/{change_id}/proposal.md", "# Proposal\n")
+        gates = make_gates_doc(
+            [
+                make_stack(
+                    "backend",
+                    "backend",
+                    test={
+                        "command": py_cmd(
+                            "from pathlib import Path; Path('test_should_not_run.txt').write_text('1', encoding='utf-8')"
+                        )
+                    },
+                    smoke={
+                        "command": py_cmd(
+                            "from pathlib import Path; Path('smoke_ran.txt').write_text('1', encoding='utf-8'); print('smoke-only ok')"
+                        )
+                    },
+                )
+            ]
+        )
+        # Make static tools fail if smoke-only accidentally invokes them.
+        for tool in gates["stacks"][0]["tools"]:
+            tool["command"] = py_cmd("import sys; print('static should not run'); sys.exit(1)")
+        self._write_json("docs/architecture/quality-gates.json", gates)
+        self._write("backend/config.json", "{}\n")
+        self._git("add", ".")
+        self._git("commit", "-m", "setup smoke-only")
+        self._write("backend/app.py", "print('changed')\n")
+
+        proc = self._run_verify(change_id, "--smoke-only")
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"expected 0, got {proc.returncode}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+        self.assertTrue((self.root / "backend" / "smoke_ran.txt").is_file())
+        self.assertFalse((self.root / "backend" / "test_should_not_run.txt").exists())
+        evidence_dir = self.root / "openspec" / "changes" / change_id / "design" / "evidence"
+        self.assertFalse((evidence_dir / "static-analysis.json").exists())
+        self.assertFalse((evidence_dir / "test-execution-check.json").exists())
+
+        smoke_ev_path = evidence_dir / "smoke-check.json"
+        self.assertTrue(smoke_ev_path.is_file(), "smoke-only did not write smoke-check.json")
+        smoke_ev = json.loads(smoke_ev_path.read_text(encoding="utf-8"))
+        self.assertEqual(smoke_ev["schema_version"], "1.0")
+        self.assertEqual(smoke_ev["change_id"], change_id)
+        self.assertEqual(smoke_ev["verdict"], "PASS")
+        self.assertEqual([r["stack_id"] for r in smoke_ev["results"]], ["backend"])
+        log_path = self.root / smoke_ev["results"][0]["log"]
+        self.assertEqual(
+            smoke_ev["results"][0]["log"],
+            f"openspec/changes/{change_id}/design/evidence/smoke-logs/backend.log",
+        )
+        self.assertTrue(log_path.is_file())
+        self.assertIn("smoke-only ok", log_path.read_text(encoding="utf-8"))
+
+        # Explicit flag conflict is rejected.
+        proc_conflict = self._run_verify(change_id, "--smoke-only", "--skip-smoke")
+        self.assertEqual(proc_conflict.returncode, 2)
+        self.assertIn("--smoke-only", proc_conflict.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

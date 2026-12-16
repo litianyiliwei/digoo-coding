@@ -6,7 +6,7 @@
     {
       "path": ".claude/hooks/stage-boundary-guard.py",
       "install": ".claude/hooks/stage-boundary-guard.py",
-      "sha256": "5ccdaa190a15b03ff298399e739c27aef4d3494d010f56dafdf8379d755def6a",
+      "sha256": "5cac50f963ee87626b66a13b010a8d0b5c6083cec2bebc6146c212e78619c91c",
       "class": "toolkit",
       "vendor": true
     },
@@ -398,14 +398,14 @@
     {
       "path": "scripts/README-zh.md",
       "install": "scripts/README-zh.md",
-      "sha256": "2cf5c2d6f1bb8aa1b1e6072fbd97a60f786ecb3caf929240b14ac5995b3fb513",
+      "sha256": "55516ea2d5fb7fae7e8d4152b2d62fbff24ff02acdcfbcf8e021bdc9238b0b48",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "scripts/README.md",
       "install": "scripts/README.md",
-      "sha256": "d8aef822137ed3ff03c6aec366fd651403022b99f65b256da215f3d34db9d8f8",
+      "sha256": "9df5fe443a20e82c75b6d7af973edd5cd78117350af158cf97d80e72429a6755",
       "class": "toolkit",
       "vendor": true
     },
@@ -433,7 +433,7 @@
     {
       "path": "scripts/check-api-io-mapping.py",
       "install": "scripts/check-api-io-mapping.py",
-      "sha256": "77617ecd331be7a3ab6f1c1e050475f6362c310ede09c33430e718c85f1aa63f",
+      "sha256": "379495d1c24435c55d7fbba971acf9af46d6f7c5c552222effbc4732151859a1",
       "class": "toolkit",
       "vendor": true
     },
@@ -713,7 +713,7 @@
     {
       "path": "scripts/gate_common.py",
       "install": "scripts/gate_common.py",
-      "sha256": "2a1b102e4e0b47c6a87298d6771b95e80924ec30bb3a08a4e7e5c323bf45f3b3",
+      "sha256": "a77909022a865a3ac72285db1d73894fdd551d798d365f41599a95ddfb1e4432",
       "class": "toolkit",
       "vendor": true
     },
@@ -832,7 +832,7 @@
     {
       "path": "scripts/test-api-io-mapping.py",
       "install": "scripts/test-api-io-mapping.py",
-      "sha256": "b67d7e293625bc269b32c5f0e0f02a06e8cc89b127a6975cbd7ae18431d0ab02",
+      "sha256": "dca22673ce259bd72f41a1c010d1d5a49681080fb4ad0f5ce095c637736d5fc2",
       "class": "toolkit",
       "vendor": true
     },
@@ -944,7 +944,7 @@
     {
       "path": "scripts/test-gate-common.py",
       "install": "scripts/test-gate-common.py",
-      "sha256": "5fa88cc2d095c3f82d4bbcc3a91ef8278ee6682ba393426449244ea499d24a16",
+      "sha256": "4da7c29009dc7110da7bd46f146af586463cab50047e490bcd5adb1436546b23",
       "class": "toolkit",
       "vendor": true
     },
@@ -1063,7 +1063,7 @@
     {
       "path": "scripts/test-stage-guard.py",
       "install": "scripts/test-stage-guard.py",
-      "sha256": "848fb863a33bad5a31c09f803e18f59c24013917982e86cf1b9426f0c3769e53",
+      "sha256": "6f5b21a8b9ec5367beda219baea90ba1da474f23b642dc8c2dfe76f9d4db6fbe",
       "class": "toolkit",
       "vendor": true
     },
@@ -1133,7 +1133,7 @@
     {
       "path": "scripts/test-verify-before-completion.py",
       "install": "scripts/test-verify-before-completion.py",
-      "sha256": "97bbca875053b60e7a24b00440c5d2f9bdc9cc124b25fc402d26f378478005d0",
+      "sha256": "c4efa498fe326d9327550007c45137a14e3a26d638f68ba95c56fd2e87345876",
       "class": "toolkit",
       "vendor": true
     },
@@ -1175,7 +1175,7 @@
     {
       "path": "scripts/verify-before-completion.py",
       "install": "scripts/verify-before-completion.py",
-      "sha256": "25312d13366e3d302c56de94f1e081cca4b79d258614e3955cef87acf8c9a306",
+      "sha256": "d82a378892a0f5ab62ce105fc9b4cb72b5892d6656bc8facea71854e3788301c",
       "class": "toolkit",
       "vendor": true
     },

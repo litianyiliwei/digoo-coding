@@ -49,7 +49,7 @@ x-api-scope: defined
 """
 
 
-def test_unclosed_join_table_fails_strict_and_warns_default():
+def test_unclosed_join_table_fails_default_and_strict():
     mapping = [
         "listOrganizations,1,IO-DB-ORG-TREE,Y,TX-READ,map error,TEST-006,,,read orgs",
         "addOrganizationMembers,1,IO-DB-ORG-MEMBER-UPSERT,Y,TX-WRITE,map error,TEST-006,,,bind members",
@@ -64,9 +64,14 @@ def test_unclosed_join_table_fails_strict_and_warns_default():
     assert "IO-DB-ORG-MEMBER-UPSERT" in res_strict.stdout, res_strict.stdout
     assert "addOrganizationMembers" in res_strict.stdout, res_strict.stdout
 
-    res_warn = run_checker(ORG_OPENAPI, mapping, catalog, strict=False)
-    assert res_warn.returncode == 0, f"expected warning-only pass in default mode: {res_warn.stdout}"
-    assert "WARN:" in res_warn.stdout and "system_org_member" in res_warn.stdout, res_warn.stdout
+    # Standalone default invocation must agree with check-design-assets.sh --strict.
+    res_default = run_checker(ORG_OPENAPI, mapping, catalog, strict=False)
+    assert res_default.returncode == 1, (
+        f"expected default failure (consistent with --strict), got {res_default.returncode}: "
+        f"{res_default.stdout}"
+    )
+    assert "ERROR:" in res_default.stdout and "system_org_member" in res_default.stdout, res_default.stdout
+    assert res_default.returncode == res_strict.returncode
 
 
 def test_closed_join_table_passes_strict():
@@ -133,13 +138,22 @@ def test_write_only_and_read_in_opt_out_justifications():
     res_ri = run_checker(ORG_OPENAPI, mapping, catalog_ri, strict=True)
     assert res_ri.returncode == 0, f"expected valid read-in opt-out to pass: {res_ri.stdout}"
 
-    # Placeholder justification must fail strict
+    res_ri_default = run_checker(ORG_OPENAPI, mapping, catalog_ri, strict=False)
+    assert res_ri_default.returncode == 0, (
+        f"expected valid read-in opt-out to pass in default mode: {res_ri_default.stdout}"
+    )
+
+    # Placeholder justification must fail strict and default.
     catalog_bad = [
         "IO-DB-ORG-TREE,DB,system_organization,select tree by enterprise,enterpriseId,OrgRows,read committed,3000,none,read-only,err,none,TEST-006,",
         "IO-DB-ORG-MEMBER-UPSERT,DB,system_org_member,bind members,MemberWrite,rows,single transaction,3000,none,unique org+user,err,audit,TEST-006,write-only: TODO",
     ]
     res_bad = run_checker(ORG_OPENAPI, mapping, catalog_bad, strict=True)
     assert res_bad.returncode == 1, f"expected placeholder write-only to fail: {res_bad.stdout}"
+    res_bad_default = run_checker(ORG_OPENAPI, mapping, catalog_bad, strict=False)
+    assert res_bad_default.returncode == 1, (
+        f"expected placeholder write-only to fail in default mode: {res_bad_default.stdout}"
+    )
 
 
 def test_non_db_writes_not_falsely_flagged():
@@ -168,7 +182,7 @@ x-api-scope: defined
 
 def main():
     tests = [
-        test_unclosed_join_table_fails_strict_and_warns_default,
+        test_unclosed_join_table_fails_default_and_strict,
         test_closed_join_table_passes_strict,
         test_composite_multi_table_read_closes_both_tables,
         test_write_only_and_read_in_opt_out_justifications,
