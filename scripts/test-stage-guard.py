@@ -64,6 +64,35 @@ def lane(current: str, completed: list[str], pending: list | None = None) -> dic
     }
 
 
+def run_hook_reason(root: Path, state: dict, path: str) -> str:
+    (root / "workflow-state.json").write_text(json.dumps(state), encoding="utf-8")
+    payload = {"tool_name": "Write", "tool_input": {"file_path": path}, "cwd": str(root)}
+    result = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), capture_output=True, text=True)
+    try:
+        return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+    except Exception:
+        return result.stdout
+
+
+def v2_state(project_current: str, project_completed: list[str], changes: dict,
+             project_pending: list | None = None) -> dict:
+    return {
+        "state_schema_version": "2.0",
+        "project_name": "test",
+        "project": {
+            "current_step": project_current,
+            "completed_steps": project_completed,
+            "skipped_steps": [],
+            "pending_approvals": project_pending or [],
+            "blocked_items": [],
+        },
+        "changes": changes,
+        "completed_changes": [],
+        "abandoned_changes": [],
+        "implementation_lease": None,
+    }
+
+
 def make_root() -> Path:
     root = Path(tempfile.mkdtemp())
     process = root / "process"
@@ -136,6 +165,56 @@ def main() -> int:
             failures.append("corrupt state: expected deny (fail-closed), got allow")
     finally:
         shutil.rmtree(root, ignore_errors=True)
+    if failures:
+        print("STAGE_GUARD_FAILED")
+        for failure in failures:
+            print(" - " + failure)
+        return 1
+    # Pending-review denials must point to the reopen flow (editing the reviewed
+    # artifact is blocked, so re-running request-review is not enough).
+    pending_reason_cases = [
+        (
+            "v2 change lane reopen command",
+            v2_state("PROJECT_COMPLETE", base,
+                     {"chg-a": lane("07-detailed-design",
+                                    ["05-feature-requirements", "06-figma-design-review"],
+                                    pending=[{"step_id": "07-detailed-design", "change_id": "chg-a"}])}),
+            "openspec/changes/chg-a/design.md",
+            ["workflow.py reopen", "--step 07-detailed-design", "--change-id chg-a", "--reason"],
+        ),
+        (
+            "v2 project lane reopen command",
+            v2_state("02-requirements-analysis", ["01-project-bootstrap"],
+                     {}, project_pending=[{"step_id": "02-requirements-analysis"}]),
+            "docs/product/workflows.md",
+            ["workflow.py reopen", "--step 02-requirements-analysis", "--reason"],
+        ),
+        (
+            "v1 change stage reopen command",
+            {
+                "project_name": "test",
+                "active_change_id": "demo-change",
+                "completed_steps": base,
+                "current_step": "05-feature-requirements",
+                "pending_approvals": [{"step_id": "05-feature-requirements"}],
+                "blocked_items": [],
+                "last_completed_outputs": [],
+            },
+            "openspec/changes/demo-change/proposal.md",
+            ["workflow.py reopen", "--step 05-feature-requirements", "--change-id demo-change", "--reason"],
+        ),
+    ]
+    for label, state, path, expected_tokens in pending_reason_cases:
+        root = make_root()
+        try:
+            reason = run_hook_reason(root, state, path)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        missing = [token for token in expected_tokens if token not in reason]
+        if missing:
+            failures.append(f"{label}: reason lacks {missing}: {reason}")
+        if "先修改并重新运行" in reason:
+            failures.append(f"{label}: reason still suggests editing while denied: {reason}")
     if failures:
         print("STAGE_GUARD_FAILED")
         for failure in failures:

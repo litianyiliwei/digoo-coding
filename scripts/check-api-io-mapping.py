@@ -175,7 +175,14 @@ def main():
     ap.add_argument("openapi")
     ap.add_argument("mapping")
     ap.add_argument("catalog")
-    ap.add_argument("--strict", action="store_true", help="reject placeholders, missing evidence fields and unused catalog rows")
+    ap.add_argument(
+        "--strict",
+        action="store_true",
+        help=(
+            "reject placeholders, missing evidence fields and unused catalog rows; "
+            "DB read-after-write closure is enforced in both default and strict modes"
+        ),
+    )
     args = ap.parse_args()
     errors, warnings = [], []
     operation_ids, api_scope = parse_operation_ids(Path(args.openapi), errors)
@@ -265,8 +272,12 @@ def main():
         msg = "Catalog I/O operation(s) not referenced by any API mapping: " + ", ".join(unused)
         (errors if args.strict else warnings).append(msg)
 
+    # Read-after-write closure is a correctness rule: enforce it in both default
+    # and --strict modes so standalone CLI and check-design-assets.sh --strict
+    # produce the same exit code. --strict additionally rejects placeholders,
+    # missing evidence fields and unreferenced catalog rows.
     for msg in find_unclosed_db_writes(catalog_by_id, mappings, referenced_io):
-        (errors if args.strict else warnings).append(msg)
+        errors.append(msg)
 
     if args.strict:
         for line, row in enumerate(mappings, 2):

@@ -5,8 +5,11 @@ Usage:
   python scripts/verify-before-completion.py <change-id>
     [--openapi <file>] [--test-dir <dir>]...
     [--skip-tests] [--skip-smoke] [--skip-static]
+    [--stack <id>]... [--all-stacks]
     [--static-output <path>] [--static-identity <name>]
     [--root <path>]
+  python scripts/verify-before-completion.py <change-id> --smoke-only
+    [--stack <id>]... [--all-stacks] [--root <path>]
 """
 from __future__ import annotations
 
@@ -149,6 +152,8 @@ def _run_test_dir(test_dir: Path) -> int:
 
 
 def verify(args: argparse.Namespace) -> int:
+    if getattr(args, "smoke_only", False):
+        return run_smoke_only(args)
     base = args.root.resolve() if args.root is not None else ROOT
     change_id = args.change_id
 
@@ -218,31 +223,23 @@ def verify(args: argparse.Namespace) -> int:
                 return 2
 
     # Resolve affected stacks when quality-gates.json is present
-    gates_path = base / "docs" / "architecture" / "quality-gates.json"
-    has_gates = gates_path.is_file()
-    gates_doc: dict | None = None
+    gates_doc, gates_error = _load_gates_doc(base)
+    if gates_error is not None:
+        return gates_error
+    has_gates = gates_doc is not None
     affected_stacks: list[dict] = []
     if has_gates:
-        try:
-            parsed = json.loads(gates_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            print(f"ERROR: failed to read {gates_path}: {exc}", file=sys.stderr)
-            return 2
-        if not isinstance(parsed, dict):
-            print(f"ERROR: {gates_path} must contain a JSON object", file=sys.stderr)
-            return 2
-        gates_doc = parsed
-        affected_stacks, uncovered_layout_roots, _changed_files = (
-            gate_common.resolve_affected_stacks(base, change_id, gates_doc)
+        affected_stacks, stack_error = _resolve_stacks_for_run(
+            base, change_id, gates_doc, args
         )
-        if uncovered_layout_roots:
-            roots_str = ", ".join(uncovered_layout_roots)
-            print(
-                f"ERROR: changed files fall under code-layout.json root(s) not covered by "
-                f"docs/architecture/quality-gates.json: {roots_str}",
-                file=sys.stderr,
-            )
-            return 1
+        if stack_error is not None:
+            return stack_error
+    elif getattr(args, "all_stacks", False) or getattr(args, "stack", None):
+        print(
+            "ERROR: --all-stacks/--stack require docs/architecture/quality-gates.json",
+            file=sys.stderr,
+        )
+        return 2
 
     # 5. Tests & test execution closure
     if args.skip_tests:
@@ -262,6 +259,14 @@ def verify(args: argparse.Namespace) -> int:
             if rc != 0:
                 return rc
     else:
+        if not affected_stacks:
+            print(
+                "ERROR: could not determine affected stacks from changed files or the Change "
+                "Implementation Slice paths; select stacks with --stack <id> or --all-stacks, "
+                "or explicitly pass --skip-tests/--skip-smoke.",
+                file=sys.stderr,
+            )
+            return 2
         covered_dirs: set[Path] = set()
         if affected_stacks:
             for stack in affected_stacks:
@@ -309,14 +314,6 @@ def verify(args: argparse.Namespace) -> int:
                 rc = _run_test_dir(td)
                 if rc != 0:
                     return rc
-        elif args.test_dir:
-            for raw_dir in args.test_dir:
-                td = (base / raw_dir).resolve()
-                rc = _run_test_dir(td)
-                if rc != 0:
-                    return rc
-        else:
-            print("INFO: no affected stacks detected and no --test-dir provided; skipping stack tests.")
 
         test_cases_csv = base / "openspec" / "changes" / change_id / "design" / "test-cases.csv"
         has_report_format = any(
@@ -346,75 +343,23 @@ def verify(args: argparse.Namespace) -> int:
             "WARNING: smoke checks explicitly skipped by --skip-smoke. Do not treat this run as full verification."
         )
     elif has_gates:
-        smoke_stacks = [
-            stack
-            for stack in affected_stacks
-            if isinstance(stack.get("smoke"), dict)
-            and isinstance(stack["smoke"].get("command"), str)
-            and stack["smoke"]["command"].strip()
-        ]
-        if smoke_stacks:
-            evidence_dir = base / "openspec" / "changes" / change_id / "design" / "evidence"
-            smoke_logs_dir = evidence_dir / "smoke-logs"
-            smoke_logs_dir.mkdir(parents=True, exist_ok=True)
-            smoke_results: list[dict] = []
-            for stack in smoke_stacks:
-                stack_id = str(stack.get("id") or "stack")
-                stack_root_rel = str(stack.get("root") or ".").replace("\\", "/")
-                stack_dir = (base / stack_root_rel).resolve()
-                smoke_cfg = stack["smoke"]
-                smoke_cmd = smoke_cfg["command"].strip()
-                timeout = _positive_int(
-                    smoke_cfg.get("timeout_seconds"), DEFAULT_SMOKE_TIMEOUT_SECONDS
-                )
-                rc, out, timed_out = _run_shell_command(
-                    smoke_cmd, stack_dir, timeout=timeout, capture=True
-                )
-                log_path = smoke_logs_dir / f"{stack_id}.log"
-                log_path.write_text(out, encoding="utf-8")
-                entry: dict = {
-                    "stack_id": stack_id,
-                    "command": smoke_cmd,
-                    "cwd": stack_root_rel,
-                    "exit_code": rc,
-                    "log": _to_posix_rel(log_path, base),
-                }
-                if timed_out:
-                    entry["timed_out"] = True
-                smoke_results.append(entry)
-
-            smoke_verdict = "PASS" if all(r["exit_code"] == 0 for r in smoke_results) else "FAIL"
-            smoke_payload = {
-                "schema_version": "1.0",
-                "change_id": change_id,
-                "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-                "results": smoke_results,
-                "verdict": smoke_verdict,
-            }
-            smoke_out = evidence_dir / "smoke-check.json"
-            smoke_out.parent.mkdir(parents=True, exist_ok=True)
-            smoke_out.write_text(
-                json.dumps(smoke_payload, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
+        if not affected_stacks:
+            print(
+                "ERROR: could not determine affected stacks from changed files or the Change "
+                "Implementation Slice paths; cannot run smoke checks. Select stacks with "
+                "--stack <id> or --all-stacks, or explicitly pass --skip-smoke.",
+                file=sys.stderr,
             )
-            if smoke_verdict != "PASS":
-                print(
-                    f"ERROR: smoke check failed; see {_to_posix_rel(smoke_out, base)}",
-                    file=sys.stderr,
-                )
-                return 1
-        elif _is_cross_stack_change(affected_stacks, _ui_is_declared(base, change_id)):
-            policy = gates_doc.get("policy") if isinstance(gates_doc, dict) and isinstance(gates_doc.get("policy"), dict) else {}
-            require_cross_smoke = bool(getattr(args, "require_smoke", False) or policy.get("require_cross_stack_smoke"))
-            msg = (
-                "cross-stack Change (backend + frontend) has no smoke.command configured in "
-                "docs/architecture/quality-gates.json; real end-to-end auth/routing integration "
-                "was NOT verified."
-            )
-            if require_cross_smoke:
-                print(f"ERROR: {msg}", file=sys.stderr)
-                return 1
-            print(f"WARNING: {msg}")
+            return 2
+        rc, _smoke_ran = _run_smoke_checks(
+            base,
+            change_id,
+            affected_stacks,
+            gates_doc,
+            bool(getattr(args, "require_smoke", False)),
+        )
+        if rc != 0:
+            return rc
 
     # 7. UI wiring gate (when UI is declared for this Change)
     if _ui_is_declared(base, change_id):
@@ -509,6 +454,220 @@ def verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_gates_doc(base: Path) -> tuple[dict | None, int | None]:
+    gates_path = base / "docs" / "architecture" / "quality-gates.json"
+    if not gates_path.is_file():
+        return None, None
+    try:
+        parsed = json.loads(gates_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"ERROR: failed to read {gates_path}: {exc}", file=sys.stderr)
+        return None, 2
+    if not isinstance(parsed, dict):
+        print(f"ERROR: {gates_path} must contain a JSON object", file=sys.stderr)
+        return None, 2
+    return parsed, None
+
+
+def _select_explicit_stacks(
+    gates_doc: dict, args: argparse.Namespace
+) -> tuple[list[dict] | None, bool]:
+    stacks = [
+        stack for stack in (gates_doc.get("stacks") or []) if isinstance(stack, dict)
+    ]
+    if getattr(args, "all_stacks", False):
+        return stacks, True
+    requested = list(getattr(args, "stack", None) or [])
+    if not requested:
+        return None, True
+    by_id = {
+        str(stack.get("id")): stack
+        for stack in stacks
+        if stack.get("id") is not None
+    }
+    selected: list[dict] = []
+    for stack_id in requested:
+        if stack_id not in by_id:
+            available = ", ".join(sorted(by_id)) or "(none)"
+            print(
+                f"ERROR: unknown stack id {stack_id!r}; available stacks in "
+                f"docs/architecture/quality-gates.json: {available}",
+                file=sys.stderr,
+            )
+            return None, False
+        if by_id[stack_id] not in selected:
+            selected.append(by_id[stack_id])
+    return selected, True
+
+
+def _resolve_stacks_for_run(
+    base: Path, change_id: str, gates_doc: dict, args: argparse.Namespace
+) -> tuple[list[dict], int | None]:
+    affected_stacks, uncovered_layout_roots, _changed_files = (
+        gate_common.resolve_affected_stacks(base, change_id, gates_doc)
+    )
+    if uncovered_layout_roots:
+        roots_str = ", ".join(uncovered_layout_roots)
+        print(
+            f"ERROR: changed files fall under code-layout.json root(s) not covered by "
+            f"docs/architecture/quality-gates.json: {roots_str}",
+            file=sys.stderr,
+        )
+        return [], 1
+    explicit, ok = _select_explicit_stacks(gates_doc, args)
+    if not ok:
+        return [], 2
+    if explicit is not None:
+        return explicit, None
+    if not affected_stacks:
+        fallback = gate_common.resolve_slice_affected_stacks(base, change_id, gates_doc)
+        if fallback:
+            ids = ", ".join(
+                str(stack.get("id") or stack.get("root") or "unknown")
+                for stack in fallback
+            )
+            print(
+                "INFO: no affected stacks detected from changed files; "
+                f"resolved stacks from Implementation Slice paths: {ids}"
+            )
+            affected_stacks = fallback
+    return affected_stacks, None
+
+
+def _run_smoke_checks(
+    base: Path,
+    change_id: str,
+    affected_stacks: list[dict],
+    gates_doc: dict,
+    require_smoke: bool,
+) -> tuple[int, bool]:
+    """Run configured smoke commands for affected stacks and write smoke-check.json.
+
+    Returns ``(exit_code, smoke_ran)``.
+    """
+    smoke_stacks = [
+        stack
+        for stack in affected_stacks
+        if isinstance(stack.get("smoke"), dict)
+        and isinstance(stack["smoke"].get("command"), str)
+        and stack["smoke"]["command"].strip()
+    ]
+    if smoke_stacks:
+        evidence_dir = base / "openspec" / "changes" / change_id / "design" / "evidence"
+        smoke_logs_dir = evidence_dir / "smoke-logs"
+        smoke_logs_dir.mkdir(parents=True, exist_ok=True)
+        smoke_results: list[dict] = []
+        for stack in smoke_stacks:
+            stack_id = str(stack.get("id") or "stack")
+            stack_root_rel = str(stack.get("root") or ".").replace("\\", "/")
+            stack_dir = (base / stack_root_rel).resolve()
+            smoke_cfg = stack["smoke"]
+            smoke_cmd = smoke_cfg["command"].strip()
+            timeout = _positive_int(
+                smoke_cfg.get("timeout_seconds"), DEFAULT_SMOKE_TIMEOUT_SECONDS
+            )
+            rc, out, timed_out = _run_shell_command(
+                smoke_cmd, stack_dir, timeout=timeout, capture=True
+            )
+            log_path = smoke_logs_dir / f"{stack_id}.log"
+            log_path.write_text(out, encoding="utf-8")
+            entry: dict = {
+                "stack_id": stack_id,
+                "command": smoke_cmd,
+                "cwd": stack_root_rel,
+                "exit_code": rc,
+                "log": _to_posix_rel(log_path, base),
+            }
+            if timed_out:
+                entry["timed_out"] = True
+            smoke_results.append(entry)
+
+        smoke_verdict = "PASS" if all(r["exit_code"] == 0 for r in smoke_results) else "FAIL"
+        smoke_payload = {
+            "schema_version": "1.0",
+            "change_id": change_id,
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "results": smoke_results,
+            "verdict": smoke_verdict,
+        }
+        smoke_out = evidence_dir / "smoke-check.json"
+        smoke_out.parent.mkdir(parents=True, exist_ok=True)
+        smoke_out.write_text(
+            json.dumps(smoke_payload, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        if smoke_verdict != "PASS":
+            print(
+                f"ERROR: smoke check failed; see {_to_posix_rel(smoke_out, base)}",
+                file=sys.stderr,
+            )
+            return 1, True
+        return 0, True
+    if _is_cross_stack_change(affected_stacks, _ui_is_declared(base, change_id)):
+        policy = gates_doc.get("policy") if isinstance(gates_doc, dict) and isinstance(gates_doc.get("policy"), dict) else {}
+        require_cross_smoke = bool(require_smoke or policy.get("require_cross_stack_smoke"))
+        msg = (
+            "cross-stack Change (backend + frontend) has no smoke.command configured in "
+            "docs/architecture/quality-gates.json; real end-to-end auth/routing integration "
+            "was NOT verified."
+        )
+        if require_cross_smoke:
+            print(f"ERROR: {msg}", file=sys.stderr)
+            return 1, False
+        print(f"WARNING: {msg}")
+    return 0, False
+
+
+def run_smoke_only(args: argparse.Namespace) -> int:
+    base = args.root.resolve() if args.root is not None else ROOT
+    change_id = args.change_id
+    if args.skip_smoke:
+        print("ERROR: --smoke-only cannot be combined with --skip-smoke", file=sys.stderr)
+        return 2
+    gates_doc, gates_error = _load_gates_doc(base)
+    if gates_error is not None:
+        return gates_error
+    if gates_doc is None:
+        print(
+            "ERROR: --smoke-only requires docs/architecture/quality-gates.json",
+            file=sys.stderr,
+        )
+        return 2
+    affected_stacks, stack_error = _resolve_stacks_for_run(
+        base, change_id, gates_doc, args
+    )
+    if stack_error is not None:
+        return stack_error
+    if not affected_stacks:
+        print(
+            "ERROR: could not determine affected stacks from changed files or the Change "
+            "Implementation Slice paths; select stacks with --stack <id> or --all-stacks.",
+            file=sys.stderr,
+        )
+        return 2
+    rc, ran = _run_smoke_checks(
+        base,
+        change_id,
+        affected_stacks,
+        gates_doc,
+        bool(getattr(args, "require_smoke", False)),
+    )
+    if rc != 0:
+        return rc
+    if not ran:
+        print(
+            "ERROR: no smoke.command configured for the affected stack(s) in "
+            "docs/architecture/quality-gates.json; smoke-check.json was not written.",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        "Smoke checks regenerated openspec/changes/"
+        f"{change_id}/design/evidence/smoke-check.json."
+    )
+    return 0
+
+
 def _is_cross_stack_change(affected_stacks: list[dict], ui_declared: bool) -> bool:
     """Return True when the Change spans both a backend stack and a frontend/UI stack."""
     frontend_langs = {"typescript", "javascript"}
@@ -540,6 +699,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--skip-tests", action="store_true", help="explicitly skip tests")
     parser.add_argument("--skip-smoke", action="store_true", help="explicitly skip smoke checks")
+    parser.add_argument(
+        "--smoke-only",
+        action="store_true",
+        help="run only configured smoke checks and regenerate design/evidence/smoke-check.json",
+    )
+    parser.add_argument(
+        "--all-stacks",
+        action="store_true",
+        help="explicitly select every stack in docs/architecture/quality-gates.json for tests/smoke",
+    )
+    parser.add_argument(
+        "--stack",
+        action="append",
+        default=[],
+        metavar="STACK_ID",
+        help="explicitly select a stack id from docs/architecture/quality-gates.json (repeatable)",
+    )
     parser.add_argument(
         "--require-smoke",
         action="store_true",
