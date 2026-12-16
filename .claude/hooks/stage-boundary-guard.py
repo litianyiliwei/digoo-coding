@@ -71,8 +71,11 @@ def declared_outputs(row, cid):
     return paths
 
 
-def _lane_check(rel, current, completed, pending_steps, stage_ids, cid, by_step, volatile):
+def _lane_check(rel, current, completed, pending_steps, stage_ids, cid, by_step, volatile,
+                reopen_step=None, reopen_cid=None):
     """Return a deny reason for one lane, or None when the write is allowed."""
+    target_step = reopen_step or current
+    target_cid = cid if reopen_step is None else reopen_cid
     if current not in stage_ids:
         current_index = len(stage_ids)
     else:
@@ -97,7 +100,7 @@ def _lane_check(rel, current, completed, pending_steps, stage_ids, cid, by_step,
             waiting = ', '.join(str(x) for x in sorted(pending_steps))
             return (f'阶段 {current} 处于待评审（{waiting}），禁止写入后续阶段产物：{rel}。'
                     ' 请先等待用户评审当前阶段；如需修改当前阶段产物，请先运行 '
-                    f'{reopen_command(current, cid)} 撤回评审（reopen），'
+                    f'{reopen_command(target_step, target_cid)} 撤回评审（reopen），'
                     '修改完成后重新运行 workflow.py request-review 提交评审。')
         return (f'阶段 {current} 尚未完成或尚未推进，禁止提前写入后续阶段产物：{rel}。'
                 ' 请先完成当前阶段并运行 workflow.py request-review，结束回合等待用户评审。')
@@ -114,7 +117,7 @@ def _lane_check(rel, current, completed, pending_steps, stage_ids, cid, by_step,
     if current in pending_steps:
         if any(matches(path) for path in outputs(current) if path not in volatile):
             return (f'阶段 {current} 正在等待用户评审，{rel} 已进入评审范围；'
-                    f'如需修改，请先运行 {reopen_command(current, cid)} 撤回评审（reopen），'
+                    f'如需修改，请先运行 {reopen_command(target_step, target_cid)} 撤回评审（reopen），'
                     '修改完成后重新运行 workflow.py request-review 提交评审。')
     return None
 
@@ -156,14 +159,21 @@ def check_v2(state, rel, by_step, volatile):
                                  project_pending, project_steps, None, by_step, volatile)
         else:
             lane = lanes[cid]
-            pending = {x.get('step_id') if isinstance(x, dict) else x
-                       for x in (lane.get('pending_approvals') or [])} | project_pending
-            if project_pending:
+            lane_pending = {x.get('step_id') if isinstance(x, dict) else x
+                            for x in (lane.get('pending_approvals') or [])}
+            pending = lane_pending | project_pending
+            reopen_step = None
+            reopen_cid = cid
+            if project_pending and lane.get('current_step') not in lane_pending:
                 # A project-lane review freezes every change lane's current
                 # artifacts, because the project prefix is not settled yet.
                 pending.add(lane.get('current_step'))
+                proj_cur = project.get('current_step')
+                reopen_step = proj_cur if proj_cur in project_pending else sorted(project_pending)[0]
+                reopen_cid = None
             reason = _lane_check(rel, lane.get('current_step'), set(lane.get('completed_steps') or []),
-                                 pending, change_steps, cid, by_step, volatile)
+                                 pending, change_steps, cid, by_step, volatile,
+                                 reopen_step=reopen_step, reopen_cid=reopen_cid)
         if reason is None:
             return 0
         reasons.append(reason)

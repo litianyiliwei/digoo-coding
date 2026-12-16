@@ -705,6 +705,18 @@ class VerifyBeforeCompletionTests(unittest.TestCase):
         self.assertEqual(proc_unknown.returncode, 2)
         self.assertIn("unknown stack id", proc_unknown.stderr)
 
+        proc_conflict = self._run_verify(
+            change_id, "--skip-static", "--all-stacks", "--stack", "backend"
+        )
+        self.assertEqual(proc_conflict.returncode, 2)
+        self.assertIn("--all-stacks cannot be combined with --stack", proc_conflict.stderr)
+
+        # Empty stacks array with --all-stacks reports a clear configuration error.
+        self._write_json("docs/architecture/quality-gates.json", make_gates_doc([]))
+        proc_empty = self._run_verify(change_id, "--skip-static", "--all-stacks")
+        self.assertEqual(proc_empty.returncode, 2)
+        self.assertIn("defines no stacks", proc_empty.stderr)
+
     def test_smoke_only_regenerates_evidence_without_tests_or_static(self) -> None:
         change_id = "smoke-only"
         self._write(f"openspec/changes/{change_id}/proposal.md", "# Proposal\n")

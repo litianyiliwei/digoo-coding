@@ -268,52 +268,51 @@ def verify(args: argparse.Namespace) -> int:
             )
             return 2
         covered_dirs: set[Path] = set()
-        if affected_stacks:
-            for stack in affected_stacks:
-                stack_id = str(stack.get("id") or stack.get("root") or "unknown")
-                stack_root_rel = str(stack.get("root") or ".")
-                stack_dir = (base / stack_root_rel).resolve()
-                covered_dirs.add(stack_dir)
-                test_cfg = stack.get("test")
-                if (
-                    isinstance(test_cfg, dict)
-                    and isinstance(test_cfg.get("command"), str)
-                    and test_cfg["command"].strip()
-                ):
-                    timeout = _positive_int(
-                        test_cfg.get("timeout_seconds"), DEFAULT_TEST_TIMEOUT_SECONDS
+        for stack in affected_stacks:
+            stack_id = str(stack.get("id") or stack.get("root") or "unknown")
+            stack_root_rel = str(stack.get("root") or ".")
+            stack_dir = (base / stack_root_rel).resolve()
+            covered_dirs.add(stack_dir)
+            test_cfg = stack.get("test")
+            if (
+                isinstance(test_cfg, dict)
+                and isinstance(test_cfg.get("command"), str)
+                and test_cfg["command"].strip()
+            ):
+                timeout = _positive_int(
+                    test_cfg.get("timeout_seconds"), DEFAULT_TEST_TIMEOUT_SECONDS
+                )
+                rc, _out, timed_out = _run_shell_command(
+                    test_cfg["command"].strip(), stack_dir, timeout=timeout, capture=False
+                )
+                if timed_out:
+                    print(
+                        f"ERROR: test command for affected stack {stack_id!r} timed out after {timeout}s",
+                        file=sys.stderr,
                     )
-                    rc, _out, timed_out = _run_shell_command(
-                        test_cfg["command"].strip(), stack_dir, timeout=timeout, capture=False
-                    )
-                    if timed_out:
-                        print(
-                            f"ERROR: test command for affected stack {stack_id!r} timed out after {timeout}s",
-                            file=sys.stderr,
-                        )
-                        return 1
-                    if rc != 0:
-                        print(
-                            f"ERROR: test command failed for affected stack {stack_id!r} (exit {rc})",
-                            file=sys.stderr,
-                        )
-                        return rc
-                else:
-                    rc = _run_test_dir(stack_dir)
-                    if rc != 0:
-                        print(
-                            f"ERROR: affected stack {stack_id!r} ({stack_root_rel}) has no test.command "
-                            f"and fallback test execution failed",
-                            file=sys.stderr,
-                        )
-                        return 1
-            for raw_dir in args.test_dir:
-                td = (base / raw_dir).resolve()
-                if td in covered_dirs:
-                    continue
-                rc = _run_test_dir(td)
+                    return 1
                 if rc != 0:
+                    print(
+                        f"ERROR: test command failed for affected stack {stack_id!r} (exit {rc})",
+                        file=sys.stderr,
+                    )
                     return rc
+            else:
+                rc = _run_test_dir(stack_dir)
+                if rc != 0:
+                    print(
+                        f"ERROR: affected stack {stack_id!r} ({stack_root_rel}) has no test.command "
+                        f"and fallback test execution failed",
+                        file=sys.stderr,
+                    )
+                    return 1
+        for raw_dir in args.test_dir:
+            td = (base / raw_dir).resolve()
+            if td in covered_dirs:
+                continue
+            rc = _run_test_dir(td)
+            if rc != 0:
+                return rc
 
         test_cases_csv = base / "openspec" / "changes" / change_id / "design" / "test-cases.csv"
         has_report_format = any(
@@ -475,9 +474,22 @@ def _select_explicit_stacks(
     stacks = [
         stack for stack in (gates_doc.get("stacks") or []) if isinstance(stack, dict)
     ]
-    if getattr(args, "all_stacks", False):
-        return stacks, True
+    all_stacks = bool(getattr(args, "all_stacks", False))
     requested = list(getattr(args, "stack", None) or [])
+    if all_stacks and requested:
+        print(
+            "ERROR: --all-stacks cannot be combined with --stack",
+            file=sys.stderr,
+        )
+        return None, False
+    if all_stacks:
+        if not stacks:
+            print(
+                "ERROR: --all-stacks requested, but docs/architecture/quality-gates.json defines no stacks",
+                file=sys.stderr,
+            )
+            return None, False
+        return stacks, True
     if not requested:
         return None, True
     by_id = {

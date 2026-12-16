@@ -190,6 +190,14 @@ def main() -> int:
             ["workflow.py reopen", "--step 02-requirements-analysis", "--reason"],
         ),
         (
+            "v2 change lane frozen by project-lane pending review",
+            v2_state("04-proposal-planning", ["01-project-bootstrap", "02-requirements-analysis", "03-project-architecture-baseline"],
+                     {"chg-a": lane("05-feature-requirements", [])},
+                     project_pending=[{"step_id": "04-proposal-planning"}]),
+            "openspec/changes/chg-a/proposal.md",
+            ["workflow.py reopen", "--step 04-proposal-planning", "--reason"],
+        ),
+        (
             "v1 change stage reopen command",
             {
                 "project_name": "test",
@@ -215,12 +223,14 @@ def main() -> int:
             failures.append(f"{label}: reason lacks {missing}: {reason}")
         if "先修改并重新运行" in reason:
             failures.append(f"{label}: reason still suggests editing while denied: {reason}")
+        if "--change-id" not in " ".join(expected_tokens) and "--change-id" in reason:
+            failures.append(f"{label}: project-lane reopen must not include --change-id: {reason}")
     if failures:
         print("STAGE_GUARD_FAILED")
         for failure in failures:
             print(" - " + failure)
         return 1
-    print(f"STAGE_GUARD_PASSED ({len(cases) + len(v2_cases)} cases)")
+    print(f"STAGE_GUARD_PASSED ({len(cases) + len(v2_cases) + len(pending_reason_cases)} cases)")
     return 0
 
 

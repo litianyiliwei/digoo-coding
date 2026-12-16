@@ -752,6 +752,23 @@ Nothing.
         )
         self.assertEqual(["backend-java"], [s["id"] for s in affected])
 
+        # Non-glob parent directory prefix covers nested stack roots without
+        # matching sibling partial names.
+        self.write(
+            "openspec/changes/parent-dir/design.md",
+            "### Implementation Slice\n- Owned paths: platform/; other-pre\n",
+        )
+        gates_parent = {
+            "stacks": [
+                {"id": "backend-java", "root": "platform/server"},
+                {"id": "other-prefix", "root": "other-prefix/app"},
+            ]
+        }
+        affected_parent = self.gm.resolve_slice_affected_stacks(
+            self.root, "parent-dir", gates_parent
+        )
+        self.assertEqual(["backend-java"], [s["id"] for s in affected_parent])
+
         # No design.md / no slice block -> no fallback matches.
         self.assertEqual(
             [], self.gm.resolve_slice_affected_stacks(self.root, "missing", gates_doc)

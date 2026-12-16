@@ -680,7 +680,7 @@ def _slice_path_touches_stack(slice_path: str, stack_root: str) -> bool:
         return False
     if not root or root == ".":
         return True
-    if _path_under_root(pattern, root):
+    if _path_under_root(pattern, root) or _path_under_root(root, pattern):
         return True
     if re.search(r"[*?\[]", pattern):
         prefix = re.split(r"[*?\[]", pattern, 1)[0].rstrip("/")
