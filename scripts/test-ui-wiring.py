@@ -1644,6 +1644,91 @@ async function openForm() {
             result = run_checker(root)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_detects_dropped_form_fields_and_inline_placeholder_toast(self):
+        header = (
+            "page_id,platform,element_id,figma_node_id,element_type,label,event,"
+            "action_type,route,route_params,operation_id,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        rows = (
+            "PAGE-014,web,grp-ok,,button,保存,click,api,,,saveGroup,confirmDialog,TEST-012,,,,\n"
+        )
+        api_ts = "export async function saveGroup(body: Record<string, unknown>) { return body; }\n"
+        bad_vue = """<template>
+  <input v-model="groupForm.name" />
+  <select v-model="groupForm.type"><option value="A">A</option></select>
+  <textarea v-model="groupForm.memo"></textarea>
+  <button @click="confirmDialog">保存</button>
+  <a @click.prevent="ElMessage.info('请在添加成员弹窗中调整小组成员')">移出</a>
+</template>
+<script setup lang="ts">
+import { reactive } from 'vue';
+import { saveGroup } from '../api/group';
+const groupForm = reactive({ id: 1, name: '', type: 'A', memo: '' });
+async function confirmDialog() {
+  const res = await saveGroup({ id: groupForm.id, name: groupForm.name });
+  return res;
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=header + rows,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/group.ts": api_ts,
+                    "web/src/views/GroupView.vue": bad_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads(
+                (root / f"openspec/changes/{CHANGE}/design/evidence/ui-wiring-check.json")
+                .read_text(encoding="utf-8")
+            )
+            kinds = {a.get("kind") for a in report["anti_patterns"]}
+            self.assertIn("dropped_form_field", kinds)
+            self.assertIn("inline_placeholder_toast", kinds)
+            dropped = [a for a in report["anti_patterns"] if a.get("kind") == "dropped_form_field"][0]
+            self.assertEqual(sorted(dropped["dropped_fields"]), ["memo", "type"])
+
+        good_vue = """<template>
+  <input v-model="groupForm.name" />
+  <select v-model="groupForm.type"><option value="A">A</option></select>
+  <textarea v-model="groupForm.memo"></textarea>
+  <button @click="confirmDialog">保存</button>
+</template>
+<script setup lang="ts">
+import { reactive } from 'vue';
+import { saveGroup } from '../api/group';
+const groupForm = reactive({ id: 1, name: '', type: 'A', memo: '' });
+async function confirmDialog() {
+  const res = await saveGroup({
+    id: groupForm.id,
+    name: groupForm.name,
+    type: groupForm.type,
+    memo: groupForm.memo,
+  });
+  return res;
+}
+</script>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_change(
+                root,
+                actions=header + rows,
+                quality_gates=QUALITY_GATES_WEB,
+                files={
+                    "web/src/api/group.ts": api_ts,
+                    "web/src/views/GroupView.vue": good_vue,
+                },
+            )
+            result = run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

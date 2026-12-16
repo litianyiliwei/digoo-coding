@@ -1409,13 +1409,16 @@ def find_empty_modal_containers(stripped_files: dict[str, str]) -> list[dict]:
 
 
 def find_inline_fake_success_toasts(stripped_files: dict[str, str]) -> list[dict]:
-    """Flag inline template handlers that emit a success toast without calling any API/action function."""
+    """Flag inline template handlers that emit a toast without calling any real action/API function."""
     findings: list[dict] = []
     inline_evt_re = re.compile(
-        r"""(?:@click|@tap|@confirm|@submit|v-on:click)\s*=\s*(?:"([^"]+)"|'([^']+)')"""
+        r"""(?:@click|@tap|@confirm|@submit|v-on:click)(?:\.[A-Za-z0-9_-]+)*\s*=\s*(?:"([^"]+)"|'([^']+)')"""
     )
     success_toast_re = re.compile(
         r"\b(?:ElMessage\.success|message\.success|Toast\.success|uni\.showToast)\s*\("
+    )
+    info_toast_re = re.compile(
+        r"\b(?:ElMessage\.(?:info|warning)|message\.(?:info|warning)|Toast\.(?:info|warning))\s*\("
     )
     func_call_re = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\(")
     ignored_calls = {
@@ -1433,21 +1436,123 @@ def find_inline_fake_success_toasts(stripped_files: dict[str, str]) -> list[dict
         tpl_offset = tpl_m.start(1)
         for m in inline_evt_re.finditer(tpl):
             expr = (m.group(1) or m.group(2) or "").strip()
-            if not success_toast_re.search(expr):
+            is_success = bool(success_toast_re.search(expr))
+            is_info = bool(info_toast_re.search(expr))
+            if not is_success and not is_info:
                 continue
             calls = [
                 c for c in func_call_re.findall(expr)
                 if c not in ignored_calls and c not in JS_KEYWORDS
             ]
-            if not calls:
+            # Allow info/warning toasts if paired with real state mutation (e.g. `foo = bar`)
+            has_state_assign = bool(re.search(r"(?<![=!<>])=(?!=)", expr))
+            if not calls and (is_success or not has_state_assign):
                 line_no = text.count("\n", 0, tpl_offset + m.start()) + 1
+                kind = "inline_fake_success_toast" if is_success else "inline_placeholder_toast"
+                label = "success toast" if is_success else "placeholder info/warning toast"
                 findings.append({
-                    "kind": "inline_fake_success_toast",
+                    "kind": kind,
                     "file": rel,
                     "line": line_no,
                     "message": (
-                        f"{rel}:{line_no}: inline event handler shows a success toast "
+                        f"{rel}:{line_no}: inline event handler shows a {label} "
                         "without calling any real action/API function"
+                    ),
+                })
+    return findings
+
+
+def find_dropped_form_fields(
+    stripped_files: dict[str, str],
+    all_func_defs: dict[str, list[dict]],
+    api_files: dict[str, str],
+) -> list[dict]:
+    """Flag v-model form fields bound in <template> that are silently omitted when submitting to a mutation API."""
+    findings: list[dict] = []
+    api_names = collect_api_function_names(api_files)
+    mutation_names = {name for name in api_names if is_mutation_api_name(name)}
+    if not mutation_names:
+        return findings
+
+    vmodel_field_re = re.compile(
+        r"""\bv-model(?:\.[A-Za-z0-9_-]+)*\s*=\s*["']([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)["']"""
+    )
+    client_only_fields = {
+        "confirmPassword", "passwordConfirm", "rePassword", "agree", "agreed",
+        "agreement", "captchaChecked", "rememberMe",
+    }
+
+    for rel, text in sorted(stripped_files.items()):
+        if Path(rel).suffix.lower() not in UI_COMPONENT_EXTENSIONS:
+            continue
+        tpl_m = SFC_TEMPLATE_RE.search(text)
+        scr_m = SFC_SCRIPT_RE.search(text)
+        if not tpl_m or not scr_m:
+            continue
+        tpl = tpl_m.group(1)
+        tpl_offset = tpl_m.start(1)
+
+        # Collect form object -> {field: line_no} from template v-model bindings
+        form_fields: dict[str, dict[str, int]] = {}
+        for m in vmodel_field_re.finditer(tpl):
+            obj_name, field_name = m.group(1), m.group(2)
+            if field_name in client_only_fields:
+                continue
+            line_no = text.count("\n", 0, tpl_offset + m.start()) + 1
+            form_fields.setdefault(obj_name, {}).setdefault(field_name, line_no)
+
+        if not form_fields:
+            continue
+
+        file_funcs = all_func_defs.get(rel, [])
+        if not file_funcs:
+            continue
+
+        # Identify functions in this file that call a mutation API
+        mutation_funcs: list[dict] = []
+        for fn in file_funcs:
+            body = fn.get("body", "")
+            if any(re.search(rf"\b{re.escape(mname)}\s*\(", body) for mname in mutation_names):
+                mutation_funcs.append(fn)
+
+        if not mutation_funcs:
+            continue
+
+        for obj_name, fields_map in sorted(form_fields.items()):
+            if len(fields_map) < 2:
+                continue
+            # Find mutation functions that reference this form object
+            relevant_bodies = [
+                fn.get("body", "")
+                for fn in mutation_funcs
+                if re.search(rf"\b{re.escape(obj_name)}\b", fn.get("body", ""))
+            ]
+            if not relevant_bodies:
+                continue
+            combined = "\n".join(relevant_bodies)
+            # If the form object is spread or passed whole (e.g., `...form`, `save(form)`, `Object.assign(..., form)`), all fields are sent
+            if re.search(rf"\.\.\.\s*{re.escape(obj_name)}\b", combined):
+                continue
+            if re.search(rf"\(\s*{re.escape(obj_name)}(?:\.value)?\s*(?:,|\))", combined):
+                continue
+            # Otherwise check each v-model bound field is referenced in the submit handler(s)
+            dropped = [
+                (fname, lno)
+                for fname, lno in fields_map.items()
+                if not re.search(rf"\b{re.escape(obj_name)}(?:\.value)?\.{re.escape(fname)}\b", combined)
+            ]
+            if dropped:
+                dropped_names = ", ".join(f"{obj_name}.{f}" for f, _ in dropped)
+                first_line = dropped[0][1]
+                findings.append({
+                    "kind": "dropped_form_field",
+                    "file": rel,
+                    "line": first_line,
+                    "form_object": obj_name,
+                    "dropped_fields": [f for f, _ in dropped],
+                    "message": (
+                        f"{rel}:{first_line}: form object {obj_name!r} binds editable v-model field(s) "
+                        f"[{dropped_names}] in <template> that are never included in any mutation API submit handler"
                     ),
                 })
     return findings
@@ -2052,6 +2157,7 @@ def main() -> int:
     anti_patterns.extend(find_unbound_csv_handlers(actions, stripped_files, all_func_defs))
     anti_patterns.extend(find_empty_modal_containers(stripped_files))
     anti_patterns.extend(find_inline_fake_success_toasts(stripped_files))
+    anti_patterns.extend(find_dropped_form_fields(stripped_files, all_func_defs, api_files))
     anti_patterns.extend(find_handler_api_mismatches(actions, all_func_defs, api_files, openapi_paths))
     anti_patterns.extend(find_local_action_mutation_calls(actions, all_func_defs, api_files))
     anti_patterns.extend(find_noop_harness_shims(root, source_roots))

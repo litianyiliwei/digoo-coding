@@ -567,6 +567,79 @@ paths:
             result = run_checker(Path(tmp), strict=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_request_fields_cross_checked_against_openapi(self):
+        header = (
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,"
+            "route,route_params,operation_id,request_fields,response_fields,options_source,feedback,handler,test_id,"
+            "confirmation,approver,confirmed_at,notes\n"
+        )
+        openapi_with_req = """openapi: 3.1.0
+info:
+  title: Demo
+  version: 1.0.0
+paths:
+  /groups:
+    post:
+      operationId: saveGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: integer
+                name:
+                  type: string
+                type:
+                  type: string
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      name:
+                        type: string
+                      type:
+                        type: string
+"""
+        actions_ok = header + (
+            "PAGE-001,PAGE-001-E06,3:17,button,登录,click,navigate,/dashboard,NONE,,,,,"
+            "success:跳转首页,handleLogin,TEST-001,N/A,,,登录跳转\n"
+            "PAGE-002,PAGE-002-E10,5:10,button,保存,click,api,,,saveGroup,id; name; type,data.id; data.name; data.type,,"
+            "success:保存成功,confirmDialog,TEST-002,N/A,,,保存分组\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            write_change(Path(tmp), actions=actions_ok, openapi=openapi_with_req)
+            result = run_checker(Path(tmp), strict=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        # Undeclared request field (e.g. memo missing from GroupRequest) fails
+        actions_bad = actions_ok.replace("id; name; type", "id; name; type; memo")
+        with tempfile.TemporaryDirectory() as tmp:
+            write_change(Path(tmp), actions=actions_bad, openapi=openapi_with_req)
+            result = run_checker(Path(tmp), strict=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("memo", result.stdout)
+            self.assertIn("requestBody schema", result.stdout)
+
+        # Blank request_fields when column exists and OpenAPI declares requestBody fails in strict mode
+        actions_blank = actions_ok.replace("id; name; type", "")
+        with tempfile.TemporaryDirectory() as tmp:
+            write_change(Path(tmp), actions=actions_blank, openapi=openapi_with_req)
+            result = run_checker(Path(tmp), strict=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("request_fields", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

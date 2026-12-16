@@ -144,6 +144,21 @@ def openapi_response_fields(path: Path) -> dict[str, tuple[set[str], set[str]]]:
         return {}
 
 
+def openapi_request_fields(path: Path) -> dict[str, tuple[set[str], set[str]]]:
+    helper_path = Path(__file__).resolve().with_name("check-openapi-schema.py")
+    if not helper_path.is_file():
+        return {}
+    spec = importlib.util.spec_from_file_location("_check_openapi_schema", helper_path)
+    if spec is None or spec.loader is None:
+        return {}
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        return module.extract_operation_request_fields(path)
+    except Exception:
+        return {}
+
+
 def parse_response_field_tokens(raw: str) -> list[str]:
     tokens: list[str] = []
     for part in re.split(r"[;|,]", raw or ""):
@@ -272,7 +287,9 @@ def main() -> int:
         fail(f"FAIL: {exc}")
     if not actions:
         fail("FAIL: UI Change must inventory at least one functional control in design/ui-actions.csv")
-    has_response_fields_col = "response_fields" in load_csv_columns(actions_path)
+    action_cols = load_csv_columns(actions_path)
+    has_response_fields_col = "response_fields" in action_cols
+    has_request_fields_col = "request_fields" in action_cols
 
     errors: list[str] = []
     warnings: list[str] = []
@@ -290,10 +307,12 @@ def main() -> int:
     operation_ids: set[str] = set()
     api_scope_none = False
     op_response_fields: dict[str, tuple[set[str], set[str]]] = {}
+    op_request_fields: dict[str, tuple[set[str], set[str]]] = {}
     if openapi.is_file():
         operation_ids, api_scope_none = openapi_operation_ids(openapi)
         if not api_scope_none:
             op_response_fields = openapi_response_fields(openapi)
+            op_request_fields = openapi_request_fields(openapi)
 
     test_cases_path = base / "test-cases.csv"
     test_cases_text = (
@@ -492,6 +511,35 @@ def main() -> int:
                                 errors.append(
                                     f"{where}: response_fields references {token!r} which is not declared "
                                     f"in OpenAPI 2xx response schema for operation_id {operation_id!r} "
+                                    f"(declared: {sample or 'none'})"
+                                )
+                req_fields_raw = row.get("request_fields", "")
+                req_full_paths, req_leaf_names = op_request_fields.get(operation_id, (set(), set()))
+                if has_placeholder(req_fields_raw):
+                    errors.append(
+                        f"{where}: request_fields contains a placeholder; list submitted OpenAPI "
+                        "requestBody field paths (e.g. id; name; type; leader; memo) or NONE"
+                    )
+                elif not req_fields_raw:
+                    if has_request_fields_col and (req_full_paths or req_leaf_names):
+                        msg = (
+                            f"{where}: api action calls {operation_id!r} which declares a JSON requestBody "
+                            "in api/openapi.yaml; list submitted fields in `request_fields` (or NONE)"
+                        )
+                        (errors if args.strict else warnings).append(msg)
+                elif req_fields_raw.lower() not in (NONE_PARAMS | {"n/a"}):
+                    if not req_full_paths and not req_leaf_names:
+                        errors.append(
+                            f"{where}: request_fields {req_fields_raw!r} cannot be verified because "
+                            f"operation_id {operation_id!r} declares no field-level JSON requestBody schema in api/openapi.yaml"
+                        )
+                    else:
+                        for token in parse_response_field_tokens(req_fields_raw):
+                            if token not in req_full_paths and token not in req_leaf_names:
+                                sample = ", ".join(sorted(req_full_paths)[:8])
+                                errors.append(
+                                    f"{where}: request_fields references {token!r} which is not declared "
+                                    f"in OpenAPI requestBody schema for operation_id {operation_id!r} "
                                     f"(declared: {sample or 'none'})"
                                 )
 

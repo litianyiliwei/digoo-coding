@@ -559,6 +559,65 @@ class FigmaLayoutMockTests(unittest.TestCase):
         with self.assertRaises(MOD.Blocked):
             MOD.parse_auth_payload(json.dumps({"localStorage": ["bad"]}))
 
+    def test_activate_row_trigger_opens_and_dismisses_modals(self) -> None:
+        events: list[str] = []
+
+        class _FakeLocator:
+            def __init__(self, selector: str, present: bool) -> None:
+                self._selector = selector
+                self._present = present
+
+            @property
+            def first(self):
+                return self
+
+            def count(self) -> int:
+                return 1 if self._present else 0
+
+            def click(self) -> None:
+                events.append(f"click:{self._selector}")
+
+        class _FakeKeyboard:
+            def press(self, key: str) -> None:
+                events.append(f"key:{key}")
+
+        class _FakePage:
+            def __init__(self, existing: set[str]) -> None:
+                self._existing = existing
+                self.keyboard = _FakeKeyboard()
+
+            def locator(self, sel: str):
+                return _FakeLocator(sel, sel in self._existing)
+
+            def wait_for_timeout(self, ms: int) -> None:
+                events.append(f"wait:{ms}")
+
+        page = _FakePage({"#gm-add", "#mask-add .x", "#gm-edit"})
+        # Open modal via trigger_selector
+        act, dis, err = MOD.activate_row_trigger(page, "#gm-add", "#mask-add .x", "", "")
+        self.assertIsNone(err)
+        self.assertEqual(act, "#gm-add")
+        self.assertEqual(dis, "#mask-add .x")
+        self.assertEqual(events, ["click:#gm-add", "wait:150"])
+
+        # Same trigger stays open without re-clicking
+        events.clear()
+        act, dis, err = MOD.activate_row_trigger(page, "#gm-add", "#mask-add .x", act, dis)
+        self.assertIsNone(err)
+        self.assertEqual(events, [])
+
+        # Switching to another modal dismisses previous modal first
+        act, dis, err = MOD.activate_row_trigger(page, "#gm-edit", "", act, dis)
+        self.assertIsNone(err)
+        self.assertEqual(act, "#gm-edit")
+        self.assertEqual(events, ["click:#mask-add .x", "wait:100", "click:#gm-edit", "wait:150"])
+
+        # Missing trigger fails cleanly
+        events.clear()
+        act, dis, err = MOD.activate_row_trigger(page, "#missing-btn", "", "", "")
+        self.assertIsNotNone(err)
+        self.assertIn("#missing-btn", err)
+
 
 if __name__ == "__main__":
     unittest.main()
