@@ -41,7 +41,7 @@
     {
       "path": ".claude/skills/detailed-design/SKILL.md",
       "install": ".claude/skills/detailed-design/SKILL.md",
-      "sha256": "8bf8d865357c72e1e40d8498aa0b6a0e442202452d32383275ce5cd30d9c5241",
+      "sha256": "67a26862ffa80d5c5518eeb43f5d1264843738b15a316de43ec934b93ef8075a",
       "class": "toolkit",
       "vendor": true
     },
@@ -83,7 +83,7 @@
     {
       "path": ".claude/skills/implementation-orchestrator/SKILL.md",
       "install": ".claude/skills/implementation-orchestrator/SKILL.md",
-      "sha256": "c743b407b7d170002d4fb46292193fccd4f746748f9f3aa2fefb4d7184edf96d",
+      "sha256": "efa3655024c0f4a04d2df93ac2b12b4ea2c66c76f574f0f60c3aa069cab5d4a3",
       "class": "toolkit",
       "vendor": true
     },
@@ -97,7 +97,7 @@
     {
       "path": ".claude/skills/independent-verifier/SKILL.md",
       "install": ".claude/skills/independent-verifier/SKILL.md",
-      "sha256": "4766dcc237c0a5bf81d01d607b77fa3a77d08bc1e5de23384e160baa6daeed03",
+      "sha256": "1a20defd71e445eaa924c1e151e0f7fbfd09d2884a826db53b496b5e70f22355",
       "class": "toolkit",
       "vendor": true
     },
@@ -452,6 +452,13 @@
       "vendor": true
     },
     {
+      "path": "scripts/check-backend-wiring.py",
+      "install": "scripts/check-backend-wiring.py",
+      "sha256": "7c75396e1efb90a80787acb7d491e9929fa3a091978cf113ce215e75a62e880e",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
       "path": "scripts/check-baseline-impact.py",
       "install": "scripts/check-baseline-impact.py",
       "sha256": "2aa4198e2f4f23e6e5e4f39cb256d91aed3de5fa2008905b382d32b048b0aad9",
@@ -517,7 +524,7 @@
     {
       "path": "scripts/check-figma-layout.py",
       "install": "scripts/check-figma-layout.py",
-      "sha256": "d1b8cca1e2bd77d6ee94183ced998342da05154f82e532c68c9904e930afd600",
+      "sha256": "41f174f6513849a2b2810d41a6425e7381361f548f1c8c99604d3504c9f478bb",
       "class": "toolkit",
       "vendor": true
     },
@@ -559,7 +566,7 @@
     {
       "path": "scripts/check-openapi-schema.py",
       "install": "scripts/check-openapi-schema.py",
-      "sha256": "72c8b3618cfd57bc4d2805fb07c53ae2186991318e7a2751e558252c21756a7e",
+      "sha256": "9b3ce7af24a86f5ee37fb70290e4c06467d7004be0d306212fc184e2e614859e",
       "class": "toolkit",
       "vendor": true
     },
@@ -657,7 +664,7 @@
     {
       "path": "scripts/check-test-cases.py",
       "install": "scripts/check-test-cases.py",
-      "sha256": "952950e88f7d5711499673e4195968cf11aa0d99bbb898fbef424e78d0357cf0",
+      "sha256": "37f6dbc522e872530c15bfc3801e88fdc528f17f384f18644aab5be75506bcda",
       "class": "toolkit",
       "vendor": true
     },
@@ -685,14 +692,14 @@
     {
       "path": "scripts/check-ui-actions.py",
       "install": "scripts/check-ui-actions.py",
-      "sha256": "680d02edb659cf3120c0e902e7b4390c33da269b6df0f92fe5e1e819280ede29",
+      "sha256": "eea6f9d802eb1741ee18aeafc5a28213a9e46b8908a6646228d5018ca865e3be",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "scripts/check-ui-wiring.py",
       "install": "scripts/check-ui-wiring.py",
-      "sha256": "cd61e22105f0c319346e4cb204a5e422337f7e3b5ed0d49dd2da08fa1e43cdc1",
+      "sha256": "ad6fadd24dbe0003926e310c8d44993c1290e529b4d0339e2321501ec3cca360",
       "class": "toolkit",
       "vendor": true
     },
@@ -851,6 +858,13 @@
       "vendor": true
     },
     {
+      "path": "scripts/test-backend-wiring.py",
+      "install": "scripts/test-backend-wiring.py",
+      "sha256": "c66fe8d241b0a761358e4cdbde46df9fc4cadde5abf83a0f95a41a789e5fd377",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
       "path": "scripts/test-baseline-governance.py",
       "install": "scripts/test-baseline-governance.py",
       "sha256": "21d237749dffbe768fef8ebcaf406e9d27f23fa60aa6f66a6e5cca7059b08db4",
@@ -937,7 +951,7 @@
     {
       "path": "scripts/test-figma-layout-mock.py",
       "install": "scripts/test-figma-layout-mock.py",
-      "sha256": "74171fba53785f158a51168656745c52bc5ab53e92a9fa082f3dad67944a1446",
+      "sha256": "3d5cd6b47d9d195406635d75dd9baabfc97c41e4a75fddd4c49ea85e0e57b019",
       "class": "toolkit",
       "vendor": true
     },
@@ -1082,6 +1096,13 @@
       "vendor": true
     },
     {
+      "path": "scripts/test-test-cases.py",
+      "install": "scripts/test-test-cases.py",
+      "sha256": "f5dc2f58c5342afed06fe87dc7a638502bec078bea0b5a6e50159952dc668f21",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
       "path": "scripts/test-test-execution.py",
       "install": "scripts/test-test-execution.py",
       "sha256": "6e983e51356ee9fd6ec59fb9206df2492135f4ff64da5ede76729e0844614ed0",
@@ -1105,14 +1126,14 @@
     {
       "path": "scripts/test-ui-actions.py",
       "install": "scripts/test-ui-actions.py",
-      "sha256": "61e9902023de69085c5a83c2e46f57ebcf8dc990a74e35378ed71508ca0a6189",
+      "sha256": "bd9889b723c55761f86b169c646c230afc3c4e4e81ba560f8cbc423b462b3116",
       "class": "toolkit",
       "vendor": true
     },
     {
       "path": "scripts/test-ui-wiring.py",
       "install": "scripts/test-ui-wiring.py",
-      "sha256": "ad0235be9c4889611065a6b3514e1d458f0ca0bc0258638dd9aeb4dd149dfcb9",
+      "sha256": "48593b58eb28380dfb38f82b574449c8e55e7a411ac591cfb08f60769079dda2",
       "class": "toolkit",
       "vendor": true
     },

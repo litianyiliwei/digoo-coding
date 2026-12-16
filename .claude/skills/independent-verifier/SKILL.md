@@ -30,6 +30,7 @@ Act as an independent, read-only Verifier in a separate context from the Builder
    - Write `openspec/changes/<change-id>/design/evidence/independent-verification-report.md` (≤ 150 lines; reference-style summary of Verdict `PASS`/`FAIL`/`BLOCKED`, AC/test results, findings, and non-executed items).
    - Verdict rules: any failed AC/test, unapproved UI deviation, missing evidence, or footprint/static failure must be `FAIL` or `BLOCKED` (never `PASS`).
 7. **Stage-End Gates**:
+   - Independently rerun `python scripts/check-ui-wiring.py --change <change-id> --independent ...` (when UI is involved), `python scripts/check-backend-wiring.py --change <change-id>` (when HTTP APIs exist), and `check-figma-layout.py` (including modal `trigger_selector` assertions) plus Edit → Reload Round-Trip smoke verification for core CRUD pages.
    - `python scripts/check-independent-verification.py --report openspec/changes/<change-id>/design/evidence/independent-verification-report.md --evidence openspec/changes/<change-id>/design/evidence/independent-verification.json`
    - `python scripts/check-output-context.py --stage 09 --change <change-id>`
    - `python scripts/check-method-evidence.py --step 09-independent-verification --evidence workflow/evidence/<change-id>/09-independent-verification.json`

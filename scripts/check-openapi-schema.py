@@ -620,6 +620,39 @@ def extract_operation_response_fields(path: Path) -> dict[str, tuple[set[str], s
     return result
 
 
+def extract_operation_request_fields(path: Path) -> dict[str, tuple[set[str], set[str]]]:
+    """Return ``{operation_id: (normalized_paths, leaf_names)}`` from JSON requestBody schemas."""
+    doc = load_openapi(path)
+    result: dict[str, tuple[set[str], set[str]]] = {}
+    paths = doc.get("paths")
+    if not isinstance(paths, dict):
+        return result
+    for path_item in paths.values():
+        if not isinstance(path_item, dict):
+            continue
+        for method, operation in path_item.items():
+            if str(method).lower() not in HTTP_METHODS or not isinstance(operation, dict):
+                continue
+            op_id = str(operation.get("operationId") or "").strip()
+            if not op_id:
+                continue
+            full_paths: set[str] = set()
+            leaf_names: set[str] = set()
+            req_body = operation.get("requestBody")
+            if isinstance(req_body, dict) and isinstance(req_body.get("$ref"), str):
+                req_body = _resolve_ref(doc, req_body["$ref"])
+            if isinstance(req_body, dict):
+                content = req_body.get("content")
+                if isinstance(content, dict):
+                    for media_type, media_obj in content.items():
+                        if not isinstance(media_obj, dict):
+                            continue
+                        if _is_json_media(str(media_type)):
+                            _collect_schema_fields(doc, media_obj.get("schema"), "", full_paths, leaf_names)
+            result[op_id] = (full_paths, leaf_names)
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("openapi", nargs="?", help="Path to openapi.yaml or openapi.json")

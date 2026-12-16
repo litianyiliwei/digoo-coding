@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 """Validate the Change test-case matrix: AC/page/API/IO coverage and TEST IDs."""
 from pathlib import Path
-import csv, re, sys
+import csv, importlib.util, re, sys
 
 ROOT = Path(__file__).resolve().parents[1]
 args = sys.argv[1:]
 strict = '--strict' in args
 change = None
+if '--root' in args:
+    ridx = args.index('--root')
+    if ridx + 1 >= len(args):
+        print('Usage: check-test-cases.py --change <change-id> [--root <dir>] [--strict]', file=sys.stderr)
+        sys.exit(2)
+    ROOT = Path(args[ridx + 1]).resolve()
+    args = args[:ridx] + args[ridx + 2:]
 if '--change' in args:
     idx = args.index('--change')
     if idx + 1 >= len(args):
@@ -133,6 +140,52 @@ for row in rows:
     covered_apis.update(split_ids(row.get('api_ids')))
 for op in sorted(operation_ids - covered_apis):
     errors.append(f'API coverage: operationId {op} has no test case/api_ids entry')
+
+# CRUD round-trip coverage: resources with both GET (read) and POST/PUT/PATCH (write with JSON body)
+# should have at least one test case verifying edit/save -> reload/re-read field persistence.
+if OPENAPI.is_file() and operation_ids:
+    helper_path = Path(__file__).resolve().with_name('check-openapi-schema.py')
+    if helper_path.is_file():
+        try:
+            spec = importlib.util.spec_from_file_location('_check_openapi_schema', helper_path)
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                doc = mod.load_openapi(OPENAPI)
+                paths_obj = doc.get('paths') if isinstance(doc, dict) else None
+                if isinstance(paths_obj, dict):
+                    edit_re = re.compile(r'编辑|修改|更新|保存|edit|update|save|modify', re.I)
+                    reload_re = re.compile(r'回显|重新读取|再次读取|再次查询|再次\s*GET|刷新|重新加载|一致|reload|re-read|refetch|round-trip|persist', re.I)
+                    for path_str, path_item in sorted(paths_obj.items()):
+                        if not isinstance(path_item, dict):
+                            continue
+                        get_op = path_item.get('get')
+                        if not isinstance(get_op, dict) or not get_op.get('operationId'):
+                            continue
+                        read_op = str(get_op['operationId']).strip()
+                        for wmethod in ('post', 'put', 'patch'):
+                            wop = path_item.get(wmethod)
+                            if not isinstance(wop, dict) or not wop.get('operationId'):
+                                continue
+                            if not isinstance(wop.get('requestBody'), dict):
+                                continue
+                            write_op = str(wop['operationId']).strip()
+                            has_roundtrip = False
+                            for row in rows:
+                                row_apis = set(split_ids(row.get('api_ids')))
+                                if read_op in row_apis and write_op in row_apis:
+                                    text_blob = f"{row.get('steps', '')}\n{row.get('expected', '')}\n{row.get('notes', '')}"
+                                    if edit_re.search(text_blob) and reload_re.search(text_blob):
+                                        has_roundtrip = True
+                                        break
+                            if not has_roundtrip:
+                                warnings.append(
+                                    f"CRUD round-trip coverage: resource {path_str!r} has both read ({read_op}) "
+                                    f"and write ({write_op}), but no test case verifies edit -> reload field persistence "
+                                    "(include edit/update + reload/re-read assertion in steps/expected)"
+                                )
+        except Exception:
+            pass
 
 # IO coverage: every IO in io-catalog.csv must be referenced by at least one test case.
 io_ids = set()

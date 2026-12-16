@@ -249,6 +249,50 @@ def check_route_redirect(expected_route: str, actual_url: str) -> str | None:
     return None
 
 
+def _normalize_optional_selector(raw: str | None) -> str:
+    val = str(raw or "").strip()
+    if not val or val.upper() in ("N/A", "NONE", "-"):
+        return ""
+    return val
+
+
+def activate_row_trigger(
+    page,
+    trigger_selector: str,
+    dismiss_selector: str,
+    active_trigger: str,
+    active_dismiss: str,
+) -> tuple[str, str, str | None]:
+    """Transition interactive state (e.g. open/close modal or drawer) before asserting a row.
+
+    Returns ``(new_active_trigger, new_active_dismiss, error_message)``.
+    """
+    next_trigger = _normalize_optional_selector(trigger_selector)
+    next_dismiss = _normalize_optional_selector(dismiss_selector)
+    if next_trigger == active_trigger:
+        return active_trigger, next_dismiss or active_dismiss, None
+
+    if active_trigger:
+        if active_dismiss:
+            dloc = page.locator(active_dismiss).first
+            if dloc.count() > 0:
+                dloc.click()
+        elif hasattr(page, "keyboard") and hasattr(page.keyboard, "press"):
+            page.keyboard.press("Escape")
+        if hasattr(page, "wait_for_timeout"):
+            page.wait_for_timeout(100)
+
+    if next_trigger:
+        tloc = page.locator(next_trigger).first
+        if tloc.count() == 0:
+            return "", "", f"trigger_selector not found: {next_trigger!r}"
+        tloc.click()
+        if hasattr(page, "wait_for_timeout"):
+            page.wait_for_timeout(150)
+
+    return next_trigger, next_dismiss, None
+
+
 def parse_auth_payload(raw_json: str) -> dict:
     """Parse generic auth-command JSON output ({localStorage, sessionStorage, extraHTTPHeaders})."""
     try:
@@ -528,10 +572,14 @@ def main():
                 if redirect_issue:
                     page_result["redirect_issue"] = redirect_issue
                     result["result"] = "FAIL"
+                active_trigger = ""
+                active_dismiss = ""
                 for row in rows:
                     element_id = row["element_id"]
                     tol = num(row["tolerance_px"], "tolerance_px", pid)
                     selector = row["dom_selector"]
+                    trigger_sel = _normalize_optional_selector(row.get("trigger_selector"))
+                    dismiss_sel = _normalize_optional_selector(row.get("dismiss_selector"))
                     expected = {
                         "x": num(row["x"], "x", pid),
                         "y": num(row["y"], "y", pid),
@@ -549,6 +597,21 @@ def main():
                         "result": "PASS",
                         "issues": [],
                     }
+                    if trigger_sel:
+                        element["trigger_selector"] = trigger_sel
+                    active_trigger, active_dismiss, trigger_err = activate_row_trigger(
+                        page, trigger_sel, dismiss_sel, active_trigger, active_dismiss
+                    )
+                    if trigger_err:
+                        element["result"] = "FAIL"
+                        element["issues"].append(trigger_err)
+                        page_result["missing_elements"].append(element_id)
+                        page_result["mismatches"].append(
+                            {"element_id": element_id, "issues": element["issues"]}
+                        )
+                        page_result["result"] = "FAIL"
+                        page_result["elements"].append(element)
+                        continue
                     loc = page.locator(selector).first
                     if loc.count() == 0:
                         element["result"] = "FAIL"
