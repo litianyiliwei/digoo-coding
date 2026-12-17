@@ -10,11 +10,14 @@ runtime fidelity is checked by scripts/check-figma-layout.py.
 
 Stage 06 accepts the HTML-first design source with an explicit provenance:
 
-* `Design-to-HTML` + `User-provided HTML` — stakeholders supply the design HTML.
+* `Design-to-HTML` + `User-provided HTML` — stakeholders supply raw HTML (single file,
+  exported directory, or `.zip` archive) which AI normalizes into `design/ui-html/`.
 * `Design-to-HTML` + `AI-authored from requirements` — AI authors the HTML.
-* `Design-to-HTML` + `Figma-to-HTML` — AI reads an approved Figma file through
-  Figma MCP and converts it to HTML; the HTML remains the review deliverable.
-* `Figma` — a direct Figma file read through Figma MCP (legacy Changes only).
+* `Design-to-HTML` + `Design-MCP-to-HTML` (or legacy `Figma-to-HTML`) — AI reads an
+  approved design file through a design-tool MCP (Figma, Pencil, MasterGo, or other
+  MCP) and converts it to HTML; the HTML remains the review deliverable.
+* `Design MCP (direct)` (or legacy `Figma`) — a direct design file read through a
+  design-tool MCP without `design/ui-html/`.
 
 The file names (`figma-audit.md`, `figma-code/`, `figma-layout.csv`) are
 historical and are shared by both sources so downstream stages keep one
@@ -445,7 +448,10 @@ if re.search(r"^- (?:设计来源状态|Design source status)[:：]\s*N/A\s*$", 
     sys.exit(0)
 
 HTML_TERM = re.compile(r"Design-to-HTML|design\s*to\s*html|HTML\s*设计稿|设计转\s*HTML", re.I)
-FIGMA_TERM = re.compile(r"Figma\s*MCP|Manual\s+Figma|人工\s*Figma|Figma\s+design", re.I)
+MCP_DIRECT_TERM = re.compile(
+    r"Design\s*MCP|设计工具\s*MCP|Figma\s*MCP|Manual\s+Figma|人工\s*Figma|Figma\s+design|Pencil\s*MCP|MasterGo\s*MCP",
+    re.I,
+)
 source_line = re.search(
     r"^- (?:设计来源|Design source(?: selection)?)[:：]\s*(.+)$",
     source_section,
@@ -453,26 +459,56 @@ source_line = re.search(
 )
 source_value = source_line.group(1) if source_line else ""
 html_source = bool(HTML_TERM.search(source_value))
-figma_source = bool(FIGMA_TERM.search(source_value))
+mcp_direct_source = bool(MCP_DIRECT_TERM.search(source_value))
 if not source_line:
     html_source = bool(HTML_TERM.search(source_section))
-    figma_source = bool(FIGMA_TERM.search(source_section))
+    mcp_direct_source = bool(MCP_DIRECT_TERM.search(source_section))
 
 # HTML provenance: the design source is HTML, but the HTML itself may be
 # supplied by the user, authored by AI from requirements, or produced by
-# converting an approved Figma file (Figma-to-HTML).
+# converting an approved design file via a design-tool MCP (Design-MCP-to-HTML / Figma-to-HTML).
 PROVENANCE_LINE = re.search(
     r"^- (?:HTML 来源|HTML provenance)[:：]\s*(.+)$",
     source_section,
     re.M | re.I,
 )
-PROVENANCE_FIGMA = re.compile(r"Figma-to-HTML|figma\s*to\s*html|Figma\s*转\s*HTML|Figma\s*转码", re.I)
+PROVENANCE_MCP = re.compile(
+    r"Design-MCP-to-HTML|MCP-to-HTML|Figma-to-HTML|figma\s*to\s*html|Pencil-to-HTML|MasterGo-to-HTML|"
+    r"Figma\s*转\s*HTML|Figma\s*转码|设计\s*MCP\s*转\s*HTML|MCP\s*转\s*HTML",
+    re.I,
+)
 PROVENANCE_USER = re.compile(r"User-provided|用户直接提供|用户提供|user\s*supplied", re.I)
 PROVENANCE_AI = re.compile(r"AI-authored|AI\s*生成|AI\s*编写|from requirements|需求生成", re.I)
 provenance_value = PROVENANCE_LINE.group(1) if PROVENANCE_LINE else ""
-provenance_figma = bool(PROVENANCE_FIGMA.search(provenance_value))
+provenance_mcp = bool(PROVENANCE_MCP.search(provenance_value))
 provenance_user = bool(PROVENANCE_USER.search(provenance_value))
 provenance_ai = bool(PROVENANCE_AI.search(provenance_value))
+
+# Design tool & source input (multi-tool MCP support: Figma, Pencil, MasterGo, or custom).
+header_block = text[:text.find("\n## ")] if "\n## " in text else text
+tool_match = re.search(r"^- (?:设计工具|Design tool)[:：]\s*(.+)$", source_section, re.M | re.I) or re.search(
+    r"^- (?:设计工具|Design tool)[:：]\s*(.+)$", header_block, re.M | re.I
+)
+design_tool_raw = tool_match.group(1).strip().strip("`").strip() if tool_match else ""
+if _is_placeholder_text(design_tool_raw):
+    design_tool_raw = ""
+if not design_tool_raw:
+    if re.search(r"figma", provenance_value, re.I) or (mcp_direct_source and re.search(r"figma", source_value or source_section, re.I)):
+        design_tool_raw = "Figma"
+    elif re.search(r"pencil", provenance_value, re.I) or (mcp_direct_source and re.search(r"pencil", source_value, re.I)):
+        design_tool_raw = "Pencil"
+    elif re.search(r"mastergo", provenance_value, re.I) or (mcp_direct_source and re.search(r"mastergo", source_value, re.I)):
+        design_tool_raw = "MasterGo"
+design_tool = design_tool_raw.casefold()
+is_figma_tool = design_tool == "figma"
+
+source_input_match = (
+    re.search(r"^- (?:设计源输入|Design source input|Figma 输入|Figma input(?:\s*\([^)]*\))?)[:：]\s*(.+)$", source_section, re.M | re.I)
+    or re.search(r"^- (?:设计源输入|Design source input|Figma 输入|Figma input(?:\s*\([^)]*\))?)[:：]\s*(.+)$", header_block, re.M | re.I)
+)
+design_source_input = source_input_match.group(1).strip().strip("`").strip() if source_input_match else ""
+if _is_placeholder_text(design_source_input):
+    design_source_input = ""
 
 errors, warnings = [], []
 # Advisory findings are recommendations only: printed, never failing (even under --strict).
@@ -507,13 +543,13 @@ for zh, en in required_sections + source_sections:
     if zh not in text and en not in text:
         errors.append(f"missing section: {zh} / {en}")
 
-if not html_source and not figma_source:
+if not html_source and not mcp_direct_source:
     errors.append(
-        "Design Source and Selection must state Figma MCP AI automatic design, Manual Figma design, or Design-to-HTML"
+        "Design Source and Selection must state Design-to-HTML or Design MCP (direct) (or legacy Figma MCP / Manual Figma)"
     )
-if html_source and figma_source:
+if html_source and mcp_direct_source:
     errors.append(
-        "Design Source and Selection must select exactly one design source (Figma or Design-to-HTML), not both"
+        "Design Source and Selection must select exactly one design source (Design-to-HTML or Design MCP), not both"
     )
 if not re.search(r"^- (?:设计来源状态|Design source status)[:：]\s*APPROVED\s*$", source_section, re.M):
     errors.append("Design Source and Selection must mark '- 设计来源状态：APPROVED' / '- Design source status: APPROVED' before stage 06 starts")
@@ -522,26 +558,37 @@ if html_source and require_framework:
     if not provenance_value.strip():
         errors.append(
             "Design Source and Selection must declare '- HTML provenance: User-provided HTML | "
-            "AI-authored from requirements | Figma-to-HTML (AI conversion)'"
+            "AI-authored from requirements | Design-MCP-to-HTML' (legacy Figma-to-HTML also accepted)"
         )
-    elif sum((provenance_user, provenance_ai, provenance_figma)) != 1:
+    elif sum((provenance_user, provenance_ai, provenance_mcp)) != 1:
         errors.append(
             "HTML provenance must select exactly one of User-provided HTML, "
-            "AI-authored from requirements, or Figma-to-HTML (AI conversion)"
+            "AI-authored from requirements, or Design-MCP-to-HTML (or legacy Figma-to-HTML)"
         )
+    elif provenance_mcp and not design_tool:
+        errors.append(
+            "Design-MCP-to-HTML provenance requires '- Design tool: <Figma | Pencil | MasterGo | ...>' under Design Source and Selection"
+        )
+if mcp_direct_source and require_framework and not design_tool:
+    errors.append(
+        "Design MCP (direct) requires '- Design tool: <Figma | Pencil | MasterGo | ...>' under Design Source and Selection"
+    )
 
-required_inputs = [("需求与 AC", "requirements and AC"), ("设计规范", "design conventions")]
+required_inputs = [("需求与 AC", ("需求与 AC", "requirements and AC")), ("设计规范", ("设计规范", "design conventions"))]
 if html_source:
-    required_inputs.append(("HTML 设计稿", "HTML design"))
+    required_inputs.append(("HTML 设计稿", ("HTML 设计稿", "HTML design")))
 else:
-    required_inputs.append(("Figma MCP", "Figma MCP"))
+    mcp_aliases = ["Design MCP", "设计工具 MCP", "Figma MCP"]
+    if design_tool_raw:
+        mcp_aliases.append(f"{design_tool_raw} MCP")
+    required_inputs.append(("Design MCP", tuple(mcp_aliases)))
 input_section = section_any(text, *INPUT_SEC)
 if not input_section:
     errors.append(f"missing section: {INPUT_SEC[0]} / {INPUT_SEC[1]}")
 else:
     missing_inputs = [
-        zh for zh, en in required_inputs
-        if zh not in input_section and en.lower() not in input_section.lower()
+        label for label, aliases in required_inputs
+        if not any(alias.lower() in input_section.lower() for alias in aliases)
     ]
     if missing_inputs:
         errors.append("Design Inputs and Style References table is missing: " + ", ".join(missing_inputs))
@@ -565,11 +612,22 @@ if require_framework:
             )
 
 # --- Design source identity records ---
-if figma_source or provenance_figma:
-    figma_refs = re.findall(r"https://(?:www\.)?figma\.com/[^\s)）]*|node-id=[A-Za-z0-9:%-]+|fileKey[=:][A-Za-z0-9]+", text, re.I)
-    figma_refs += re.findall(r"FIGMA-[A-Za-z0-9-]+", text)
-    if not figma_refs:
-        errors.append("Figma 文件未登记：至少登记真实 Figma 链接、node-id、fileKey 或 FIGMA-ID")
+if mcp_direct_source or provenance_mcp:
+    if is_figma_tool:
+        figma_refs = re.findall(r"https://(?:www\.)?figma\.com/[^\s)）]*|node-id=[A-Za-z0-9:%-]+|fileKey[=:][A-Za-z0-9]+", text, re.I)
+        figma_refs += re.findall(r"FIGMA-[A-Za-z0-9-]+", text)
+        if not figma_refs and not design_source_input:
+            errors.append("Figma 文件未登记：至少登记真实 Figma 链接、node-id、fileKey 或 FIGMA-ID")
+    else:
+        generic_refs = re.findall(
+            r"https?://[^\s)）]+|[^\s`\"']+\.pen\b|fileId[=:][A-Za-z0-9_-]+|layerId[=:][A-Za-z0-9:_-]+|node-id=[A-Za-z0-9:%_-]+",
+            text,
+            re.I,
+        )
+        if not design_source_input and not generic_refs:
+            errors.append(
+                f"设计源未登记 ({design_tool_raw or 'Design MCP'})：请通过 '- Design source input:' 登记真实设计文件链接、本地路径（如 .pen）或节点标识"
+            )
 
 # --- Token actual values ---
 token_section = section_any(text, *TOKEN_SEC)
@@ -670,8 +728,18 @@ for pid in pages:
         if re.search(r"(?:src|href)\s*=\s*[\"']https?://|@import\s+url\(\s*[\"']?https?://|url\(\s*[\"']?https?://", html_text, re.I):
             errors.append(f"{pid}: {ref} must be self-contained; remove external network dependencies")
     else:
-        if not re.search(r"\d+\s*:\s*\d+", " ".join(row)):
-            errors.append(f"{pid}: missing real Figma node id")
+        if is_figma_tool:
+            if not re.search(r"\d+\s*:\s*\d+", " ".join(row)):
+                errors.append(f"{pid}: missing real Figma node id")
+        else:
+            ref_idx = header_index(page_header, "source ref") if page_header else -1
+            if ref_idx < 0 and page_header:
+                ref_idx = header_index(page_header, "node")
+            if ref_idx < 0 and page_header:
+                ref_idx = header_index(page_header, "节点")
+            ref_val = cell_at(row, ref_idx) if ref_idx >= 0 else (row[2] if len(row) > 2 else "")
+            if _is_placeholder_text(ref_val):
+                errors.append(f"{pid}: missing real {design_tool_raw or 'Design MCP'} node/frame reference")
 
 if html_source:
     if not HTML_README.is_file():
@@ -953,16 +1021,18 @@ if html_source:
         errors.append(
             "HTML Read Records need at least one successful render/measure record for the HTML design files"
         )
-    if provenance_figma:
+    if provenance_mcp:
+        tool_pattern = re.escape(design_tool) if design_tool else r"mcp"
         conversion = [
             cells for cells in records
-            if re.search(r"figma", " ".join(cells), re.I)
-            and re.search(r"convert|transcod|转换|转码|html", " ".join(cells), re.I)
+            if re.search(rf"{tool_pattern}|mcp|figma|pencil|mastergo", " ".join(cells), re.I)
+            and re.search(r"convert|transcod|转换|转码|html|read|读取", " ".join(cells), re.I)
             and re.search(r"成功|success|passed|pass", " ".join(cells), re.I)
         ]
         if not conversion:
+            label = f"{design_tool_raw}-to-HTML" if design_tool_raw else "Design-MCP-to-HTML"
             errors.append(
-                "Figma-to-HTML provenance requires a successful Figma read/conversion record "
+                f"{label} provenance requires a successful MCP read/conversion record "
                 "under HTML Read Records"
             )
 
@@ -973,9 +1043,12 @@ if not lite_skip_code:
     if html_source:
         if "ui-html/" not in code_section and "HTML" not in code_section:
             errors.append("## Design Code must record that target-framework design code was transcribed from the HTML design documents")
-    else:
+    elif is_figma_tool:
         if "get_design_context" not in code_section:
             errors.append("## Design Code must reference get_design_context")
+    else:
+        if "mcp" not in code_section.lower() and (not design_tool or design_tool not in code_section.lower()):
+            errors.append(f"## Design Code must record transcription from {design_tool_raw or 'Design MCP'} read output")
     if require_framework:
         m_framework = re.search(r"^- (?:目标框架|Target framework)[:：]\s*\S", code_section, re.M)
         m_ext = re.search(r"^- (?:设计代码扩展名|Design code extension)[:：]\s*(\.(?:vue|tsx|jsx))\s*$", code_section, re.M)
@@ -983,7 +1056,7 @@ if not lite_skip_code:
             errors.append("## 设计代码 / ## Design Code must declare '- 目标框架：...' / '- Target framework: ...' (technology-decisions.md)")
         if not m_ext:
             errors.append("## 设计代码 / ## Design Code must declare '- 设计代码扩展名：.vue/.tsx/.jsx' / '- Design code extension: .vue/.tsx/.jsx'")
-        if not html_source and "figma-design-to-code" not in code_section:
+        if not html_source and is_figma_tool and "figma-design-to-code" not in code_section:
             errors.append("## 设计代码 must record the official figma-design-to-code Skill usage")
         if m_framework:
             framework = code_section[m_framework.start():].splitlines()[0]
@@ -1042,16 +1115,32 @@ if asset_names:
 if not html_source:
     mcp_text = section_any(text, *MCP_SEC)
     mcp_rows = table_rows(mcp_text, skip_first=("工具/命令", "Tool/Command", "Tool"))
-    tools = re.findall(r"(get_design_context|get_metadata|get_variable_defs|get_screenshot|use_figma|figma\s*mcp)", mcp_text, re.I)
-    if not tools:
-        errors.append("MCP 读取记录缺少真实 Figma MCP 工具调用")
-    for required_tool in ("get_metadata", "get_variable_defs"):
-        if not any(
-            required_tool in " ".join(r).lower()
+    if is_figma_tool:
+        tools = re.findall(r"(get_design_context|get_metadata|get_variable_defs|get_screenshot|use_figma|figma\s*mcp)", mcp_text, re.I)
+        if not tools:
+            errors.append("MCP 读取记录缺少真实 Figma MCP 工具调用")
+        for required_tool in ("get_metadata", "get_variable_defs"):
+            if not any(
+                required_tool in " ".join(r).lower()
+                and any(k in " ".join(r).lower() for k in ("成功", "success", "passed", "pass"))
+                for r in mcp_rows
+            ):
+                errors.append(f"MCP Read Records lack a successful {required_tool} call; node geometry must come from a real read")
+    else:
+        tool_pattern = re.escape(design_tool) if design_tool else r"mcp"
+        successful_mcp = [
+            r for r in mcp_rows
+            if len(r) >= 2
+            and not _is_placeholder_text(r[0])
+            and not _is_placeholder_text(r[1])
+            and re.search(rf"{tool_pattern}|mcp", " ".join(r), re.I)
             and any(k in " ".join(r).lower() for k in ("成功", "success", "passed", "pass"))
-            for r in mcp_rows
-        ):
-            errors.append(f"MCP Read Records lack a successful {required_tool} call; node geometry must come from a real read")
+        ]
+        if not successful_mcp:
+            errors.append(
+                f"MCP Read Records lack a successful {design_tool_raw or 'Design MCP'} read call; "
+                "nodes and tokens must come from a real MCP read"
+            )
 
 # --- UI review ---
 ui_section = section_any(text, *UI_SEC)
@@ -1100,7 +1189,9 @@ for a in advisories:
 if errors or (strict and warnings):
     print(f"UI design contract check failed: {len(errors)} error(s), {len(warnings)} warning(s).")
     sys.exit(1)
-source_label = "Design-to-HTML" if html_source else "Figma"
+source_label = "Design-to-HTML" if html_source else (
+    f"Design MCP ({design_tool_raw})" if design_tool_raw and not is_figma_tool else "Figma"
+)
 consistency_suffix = f", consistency={consistency_conclusion}" if consistency_conclusion else ""
 print(f"UI design contract passed ({source_label}): {len(pages)} PAGE(s), {len(color_rows)} color token(s), "
       f"{len(type_rows)} text style(s), {len(code_text_by_page)} design-code file(s), "

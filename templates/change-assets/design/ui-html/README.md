@@ -1,6 +1,6 @@
 # HTML UI Design Documents
 
-- Change ID: `<change-id>` | Provenance: `<User-provided HTML | AI-authored from requirements | Figma-to-HTML>`
+- Change ID: `<change-id>` | Provenance: `<User-provided HTML | AI-authored from requirements | Design-MCP-to-HTML>` | Design tool: `<Figma | Pencil | MasterGo | other | N/A>`
 - Review entry: `index.html` | Tokens: `tokens.css` (authoritative summary & reviews live in `../figma-audit.md`)
 
 ## Page Index

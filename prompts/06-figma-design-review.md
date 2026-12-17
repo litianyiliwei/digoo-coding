@@ -1,7 +1,7 @@
-# Prompt 06: UI Design and Review (HTML-First, Figma Optional)
+# Prompt 06: UI Design and Review (HTML-First, Multi-Tool MCP & User HTML)
 
 - Stage: `06-figma-design-review` | Skill: `.claude/skills/figma-design-review/SKILL.md`
-- Change ID & UI source: `<change-id; User-provided HTML | AI-authored | Figma-to-HTML | N/A (no UI)>`
+- Change ID & UI source: `<change-id; User-provided HTML (file/dir/zip) | AI-authored | Design-MCP-to-HTML (Figma/Pencil/MasterGo/...) | N/A (no UI)>`
 
 ## Entry
 1. No-UI Change: `python scripts/workflow.py skip-stage --step 06-figma-design-review --change-id <change-id> --reason "<reason>"`

@@ -1,5 +1,5 @@
 {
-  "version": "2.10.0",
+  "version": "2.11.0",
   "state_schema": "2.0",
   "migrations": [],
   "files": [
@@ -69,14 +69,21 @@
     {
       "path": ".claude/skills/figma-design-review/SKILL.md",
       "install": ".claude/skills/figma-design-review/SKILL.md",
-      "sha256": "1bbae2b31cbbc2b32b3246ae37f8a877b4d9e0f1008be2bb4633d0551b8eaa90",
+      "sha256": "7cff72f92933feab9573f7e99a1b952d54a45f9f2c2f987db9b3e7959ea0eeef",
       "class": "toolkit",
       "vendor": true
     },
     {
-      "path": ".claude/skills/figma-design-review/references/figma-source.md",
-      "install": ".claude/skills/figma-design-review/references/figma-source.md",
-      "sha256": "7e79563d2e1f02439a0ff9879c33d5315cbc35f854939884b849e8ecd8d212f2",
+      "path": ".claude/skills/figma-design-review/references/design-mcp-sources.md",
+      "install": ".claude/skills/figma-design-review/references/design-mcp-sources.md",
+      "sha256": "bc4ead95a95f778c1c0a13ba304037b2821b314f3a6609b004112215f35ac367",
+      "class": "toolkit",
+      "vendor": true
+    },
+    {
+      "path": ".claude/skills/figma-design-review/references/user-html-ingest.md",
+      "install": ".claude/skills/figma-design-review/references/user-html-ingest.md",
+      "sha256": "d91fb8e0a06437ff51f572083f055821db0581a45d42752f5be5b7c344ce29bd",
       "class": "toolkit",
       "vendor": true
     },
@@ -251,7 +258,7 @@
     {
       "path": "process/STAGE-IO-OVERVIEW.md",
       "install": "process/STAGE-IO-OVERVIEW.md",
-      "sha256": "a4e69f0e8904dfc4e37be3dd432b1a97cd21d67ca5b311787bbcdb2bd107a9ac",
+      "sha256": "96ea96c2be6932b14f24dfdce11bd6fa4f0c77a0fe8219df436f2d79515858c6",
       "class": "generated",
       "vendor": true
     },
@@ -265,7 +272,7 @@
     {
       "path": "process/STEP-ARTIFACT-CONTRACTS.json",
       "install": "process/STEP-ARTIFACT-CONTRACTS.json",
-      "sha256": "fda491477c5652a8e046b39c05f6fdd1b17ce900f39c2461504088623c0b8b4f",
+      "sha256": "3b62aef1112258c53321591ac529fe328da4087384da1d10f7d12250a10b646d",
       "class": "toolkit",
       "vendor": true
     },
@@ -307,7 +314,7 @@
     {
       "path": "process/TOOLKIT-CHANGELOG.md",
       "install": "process/TOOLKIT-CHANGELOG.md",
-      "sha256": "be251ecf1bbccdcc2a675b0a4c46263f94a4b174f6f6df422d5dbe72f702379c",
+      "sha256": "11c5a706235b38424c2b38e46dc7e7f660af777993c9fe46920e342687081a49",
       "class": "toolkit",
       "vendor": true
     },
@@ -377,7 +384,7 @@
     {
       "path": "prompts/06-figma-design-review.md",
       "install": "prompts/06-figma-design-review.md",
-      "sha256": "83545e0d268c74ef63a462cc30e6ba5cd487ffea05fc22f46270d19cd7766185",
+      "sha256": "d0320b150ebd6e23a61a9b61f32bc662bad24c19403af66c4359a2ec3d88549f",
       "class": "toolkit",
       "vendor": true
     },
@@ -538,7 +545,7 @@
     {
       "path": "scripts/check-figma-audit.py",
       "install": "scripts/check-figma-audit.py",
-      "sha256": "5d949bad725d719d70f3221cdf35f37025b836d3f59f7fc1ac85c00acb87287f",
+      "sha256": "577645e8ecf3af52d731616c5b663e4376420a2f7c4e82c1b0c234c523835a02",
       "class": "toolkit",
       "vendor": true
     },
@@ -972,7 +979,7 @@
     {
       "path": "scripts/test-figma-coverage.py",
       "install": "scripts/test-figma-coverage.py",
-      "sha256": "28faa9c022473f18c716d516d5a3ce99d68d968e12c1a561c3dfcf71c8a3ee81",
+      "sha256": "09a83c8a4d9e104b4f8c44d110b482d90f251b26da187e04964515d5b23b63a9",
       "class": "toolkit",
       "vendor": true
     },
@@ -1301,7 +1308,7 @@
     {
       "path": "templates/change-assets/design/figma-audit.md",
       "install": "templates/change-assets/design/figma-audit.md",
-      "sha256": "a88f12d2b67f9699f5ebabb656353df67fecdf426be1a305f2ccb8ba3c909f1e",
+      "sha256": "2f4de27afbc1331eeee9895298f60d7a03ebd91dd49fe4740aedc768c2f6d4b2",
       "class": "toolkit",
       "vendor": true
     },
@@ -1378,7 +1385,7 @@
     {
       "path": "templates/change-assets/design/ui-html/README.md",
       "install": "templates/change-assets/design/ui-html/README.md",
-      "sha256": "b0e2207295bba3e2028f84751ae0d4fa743ed3e67102d7a5dad80d43e2906ec7",
+      "sha256": "2dbbfbbff16b47b3a30e29add701695eaea89bf7556c1f548346513277850464",
       "class": "toolkit",
       "vendor": true
     },

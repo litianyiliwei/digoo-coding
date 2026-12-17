@@ -337,12 +337,175 @@ def main() -> int:
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
+    # Case 9: Design-MCP-to-HTML with Pencil (.pen)
+    root = Path(tempfile.mkdtemp())
+    try:
+        pencil_audit = AUDIT.replace(
+            "- HTML provenance: AI-authored from requirements",
+            "- HTML provenance: Design-MCP-to-HTML\n- Design tool: Pencil\n- Design source input: design-files/app.pen (frame-login-web)",
+        ).replace(
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-11-25 | Success |",
+            "| Pencil MCP read + HTML convert | `design-files/app.pen#frame-login-web` | converted to `ui-html/web/PAGE-001.html` | 2026-12-17 | Success |\n"
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-12-17 | Success |",
+        )
+        build_fixture(root, audit=pencil_audit)
+        code, output = run(root)
+        if code != 0:
+            failures.append("Pencil Design-MCP-to-HTML: expected pass, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 10: Design-MCP-to-HTML with MasterGo
+    root = Path(tempfile.mkdtemp())
+    try:
+        mastergo_audit = AUDIT.replace(
+            "- HTML provenance: AI-authored from requirements",
+            "- HTML provenance: Design-MCP-to-HTML\n- Design tool: MasterGo\n- Design source input: https://mastergo.com/file/123456?layer_id=88:12",
+        ).replace(
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-11-25 | Success |",
+            "| MasterGo MCP get_dsl + HTML convert | `fileId=123456 layerId=88:12` | converted to `ui-html/web/PAGE-001.html` | 2026-12-17 | Success |\n"
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-12-17 | Success |",
+        )
+        build_fixture(root, audit=mastergo_audit)
+        code, output = run(root)
+        if code != 0:
+            failures.append("MasterGo Design-MCP-to-HTML: expected pass, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 11: Design-MCP-to-HTML with generic custom design tool (Pixso)
+    root = Path(tempfile.mkdtemp())
+    try:
+        pixso_audit = AUDIT.replace(
+            "- HTML provenance: AI-authored from requirements",
+            "- HTML provenance: Design-MCP-to-HTML\n- Design tool: Pixso\n- Design source input: https://pixso.cn/app/design/abc999",
+        ).replace(
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-11-25 | Success |",
+            "| Pixso MCP read + convert to HTML | `https://pixso.cn/app/design/abc999` | converted to `ui-html/web/PAGE-001.html` | 2026-12-17 | Success |\n"
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-12-17 | Success |",
+        )
+        build_fixture(root, audit=pixso_audit)
+        code, output = run(root)
+        if code != 0:
+            failures.append("Generic Pixso Design-MCP-to-HTML: expected pass, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 12: Design-MCP-to-HTML missing Design tool -> FAIL
+    root = Path(tempfile.mkdtemp())
+    try:
+        missing_tool_audit = AUDIT.replace(
+            "- HTML provenance: AI-authored from requirements",
+            "- HTML provenance: Design-MCP-to-HTML\n- Design source input: design-files/app.pen",
+        ).replace(
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-11-25 | Success |",
+            "| MCP read + HTML convert | `design-files/app.pen` | converted to `ui-html/web/PAGE-001.html` | 2026-12-17 | Success |\n"
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-12-17 | Success |",
+        )
+        build_fixture(root, audit=missing_tool_audit)
+        code, output = run(root)
+        if code == 0 or "Design tool" not in output:
+            failures.append("Design-MCP-to-HTML missing Design tool: expected failure, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 13: Design-MCP-to-HTML missing MCP read/conversion record -> FAIL
+    root = Path(tempfile.mkdtemp())
+    try:
+        missing_conv_audit = AUDIT.replace(
+            "- HTML provenance: AI-authored from requirements",
+            "- HTML provenance: Design-MCP-to-HTML\n- Design tool: Pencil\n- Design source input: design-files/app.pen",
+        )
+        build_fixture(root, audit=missing_conv_audit)
+        code, output = run(root)
+        if code == 0 or "read/conversion" not in output.lower():
+            failures.append("Design-MCP-to-HTML missing conversion record: expected failure, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 14: Legacy Figma-to-HTML without explicit Design tool -> PASS (backward compatible)
+    root = Path(tempfile.mkdtemp())
+    try:
+        legacy_figma_audit = AUDIT.replace(
+            "- HTML provenance: AI-authored from requirements",
+            "- HTML provenance: Figma-to-HTML (AI conversion)\n- Figma input: https://www.figma.com/design/abc123/Login?node-id=1-2",
+        ).replace(
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-11-25 | Success |",
+            "| Figma MCP convert to HTML | `fileKey=abc123` | converted to `ui-html/web/PAGE-001.html` | 2026-12-17 | Success |\n"
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-12-17 | Success |",
+        )
+        build_fixture(root, audit=legacy_figma_audit)
+        code, output = run(root)
+        if code != 0:
+            failures.append("Legacy Figma-to-HTML: expected pass, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 15: Direct Design MCP (non-Figma: Pencil) without ui-html/ -> PASS
+    root = Path(tempfile.mkdtemp())
+    try:
+        direct_pencil_audit = (
+            AUDIT.replace(
+                "- Design source: Design-to-HTML\n- HTML provenance: AI-authored from requirements",
+                "- Design source: Design MCP (direct)\n- Design tool: Pencil\n- Design source input: design-files/app.pen (frame-login-web)",
+            )
+            .replace(
+                "| HTML design | design/ui-html/index.html | READ |",
+                "| Design MCP | Pencil MCP (`design-files/app.pen`) | READ |",
+            )
+            .replace(
+                "| PAGE-001 Login (web) | web | `ui-html/web/PAGE-001.html` | 1440×900 | default |",
+                "| PAGE-001 Login (web) | web | `frame-login-web` | 1440×900 | default |",
+            )
+            .replace(
+                "## HTML Design Docs\n\n- `design/ui-html/index.html`, `design/ui-html/web/PAGE-001.html`\n\n"
+                "## HTML Read Records\n\n"
+                "| Step/command | Target | Actual result | Time | Status |\n"
+                "|---|---|---|---|---|\n"
+                "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-11-25 | Success |",
+                "## MCP Read Records\n\n"
+                "| Tool/Command | Target | Actual result | Time | Status |\n"
+                "|---|---|---|---|---|\n"
+                "| Pencil MCP batch_get | `design-files/app.pen#frame-login-web` | nodes and geometry read | 2026-12-17 | Success |\n"
+                "| Pencil MCP get_variables | `design-files/app.pen` | color and spacing tokens read | 2026-12-17 | Success |",
+            )
+            .replace(
+                "- Source: `figma-code/README.md`; transcribed from `ui-html/`.",
+                "- Source: `figma-code/README.md`; transcribed from Pencil MCP read output.",
+            )
+        )
+        build_fixture(root, audit=direct_pencil_audit)
+        shutil.rmtree(root / "openspec/changes/demo/design/ui-html")
+        code, output = run(root)
+        if code != 0:
+            failures.append("Direct Pencil MCP: expected pass, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # Case 16: User-provided HTML normalized from archive -> PASS
+    root = Path(tempfile.mkdtemp())
+    try:
+        user_html_audit = AUDIT.replace(
+            "- HTML provenance: AI-authored from requirements",
+            "- HTML provenance: User-provided HTML\n- Design tool: N/A\n- Design source input: raw-exports/login-prototype.zip",
+        ).replace(
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-11-25 | Success |",
+            "| User HTML normalize | `raw-exports/login-prototype.zip` | unpacked & normalized to `ui-html/web/PAGE-001.html` with tokens & data-node-id | 2026-12-17 | Success |\n"
+            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-12-17 | Success |",
+        )
+        build_fixture(root, audit=user_html_audit)
+        code, output = run(root)
+        if code != 0:
+            failures.append("User-provided HTML normalized: expected pass, got exit %d: %s" % (code, output))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
     if failures:
         print("FIGMA_COVERAGE_FAILED")
         for failure in failures:
             print(" - " + failure)
         return 1
-    print("FIGMA_COVERAGE_PASSED (8 cases)")
+    print("FIGMA_COVERAGE_PASSED (16 cases)")
     return 0
 
 

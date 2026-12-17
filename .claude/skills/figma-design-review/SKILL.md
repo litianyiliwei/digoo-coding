@@ -1,16 +1,17 @@
 ---
 name: figma-design-review
-description: Author and review HTML-first (Figma optional) UI design documents, optional target-framework code/assertions, and the UI design contract.
+description: Author and review HTML-first UI design documents (supporting User-provided HTML auto-normalization, AI-authored HTML, and multi-tool design MCPs such as Figma, Pencil, and MasterGo), optional target-framework code/assertions, and the UI design contract.
 ---
 
-# Stage 06: UI Design and Review (HTML-First, Figma Optional)
+# Stage 06: UI Design and Review (HTML-First, Multi-Tool MCP & User HTML Supported)
 
 ## Role
 Establish the frozen per-platform PAGE set, self-contained HTML design documents (`design/ui-html/`), single UI contract (`design/figma-audit.md`), and 6-dimension consistency check (`workflow/evidence/<change-id>/06-figma-ui-review.md`). In `lite` profile (default), pre-transcribed static `design/figma-code/` and pixel-coordinate `design/figma-layout.csv` are **optional** (`design/ui-html/` + `tokens.css` is the visual truth; Stage 08 builds real components directly).
 
 ## Guidance & Conditional References
 - Derive UI structure and states directly from approved `design/user-stories.md` and `docs/architecture/frontend-conventions.md` (`ASSUMED: <basis>` when clear; ask only for genuine interaction ambiguity).
-- Load `.claude/skills/figma-design-review/references/figma-source.md` **only** when `Figma-to-HTML` or legacy direct Figma is explicitly chosen; confirm the target Figma URL/`fileKey` before reading via MCP.
+- Load `.claude/skills/figma-design-review/references/design-mcp-sources.md` **only** when `Design-MCP-to-HTML` (Figma, Pencil, MasterGo, or another design-tool MCP; legacy `Figma-to-HTML` also supported) or `Design MCP (direct)` is chosen; confirm the target design tool and file/URL/path before reading via MCP.
+- Load `.claude/skills/figma-design-review/references/user-html-ingest.md` **only** when the user supplies HTML directly (`User-provided HTML`: single `.html`, exported prototype directory, or `.zip` archive) to auto-normalize it into `design/ui-html/`.
 
 ## Execution Flow
 
@@ -20,8 +21,8 @@ Establish the frozen per-platform PAGE set, self-contained HTML design documents
 ### Path B: UI Change (HTML-First Default)
 1. **Entry**: Run `workflow.py check-entry --step 06-figma-design-review --change-id <change-id>` and `agent-context.py --stage 06 --change <change-id>`. Read `- Target platforms:` from `design/user-stories.md` and `## Visual Conventions` from `docs/architecture/frontend-conventions.md`.
 2. **HTML Design Docs (`design/ui-html/`)**:
-   - If `design/ui-html/` does not exist (and no UI path/source was given): ask first whether an existing UI directory exists; back-office/admin UI may proceed directly to `AI-authored from requirements`; user-facing UI (App/mini-program/H5) asks whether to use Figma, HTML, or another channel.
-   - Record one explicit provenance (`User-provided HTML`, `AI-authored from requirements`, or `Figma-to-HTML`) and produce `README.md`, `index.html` (review entry), `tokens.css`, and one self-contained `<platform>/PAGE-00N.html` per PAGE per declared platform (with stable `data-node-id`, real copy, zero external network dependencies). Every declared platform needs ≥ 1 PAGE; PAGE IDs freeze here.
+   - If `design/ui-html/` does not exist (and no UI path/source was given): ask first whether the user has raw HTML (single file, directory, or `.zip`) or a design-tool MCP source (Figma, Pencil, MasterGo, etc.); back-office/admin UI may proceed directly to `AI-authored from requirements`; user-facing UI (App/mini-program/H5) confirms whether to use a design-tool MCP, User-provided HTML, or AI-authored HTML.
+   - Record one explicit provenance (`User-provided HTML`, `AI-authored from requirements`, or `Design-MCP-to-HTML` with `- Design tool: <Figma | Pencil | MasterGo | ...>`) and `- Design source input:`, and produce `README.md`, `index.html` (review entry), `tokens.css`, and one self-contained `<platform>/PAGE-00N.html` per PAGE per declared platform (with stable `data-node-id`, real copy, zero external network dependencies). Every declared platform needs ≥ 1 PAGE; PAGE IDs freeze here.
 3. **Optional Framework Code & Layout Assertions (`standard` profile only; optional in `lite`)**:
    - In `standard` profile (or when pixel-regression is explicitly requested): transcribe `design/figma-code/PAGE-00N.<ext>` + `README.md`, and measure `design/figma-layout.csv` per viewport (`route` may remain `PENDING` until Stage 07).
    - In `lite` profile: omit `figma-code/` and `figma-layout.csv` by default so Stage 08 implements idiomatic data-driven components directly from `design/ui-html/` and `tokens.css`.

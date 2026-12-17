@@ -2,8 +2,9 @@
 
 - Change ID: `<change-id>`
 - Design source: `Design-to-HTML`
-- HTML provenance: `AI-authored from requirements` (`User-provided HTML` | `AI-authored from requirements` | `Figma-to-HTML (AI conversion)`)
-- Figma input (only for Figma-to-HTML): `<real Figma link / fileKey / node ids>` or `N/A`
+- HTML provenance: `AI-authored from requirements` (`User-provided HTML` | `AI-authored from requirements` | `Design-MCP-to-HTML` [legacy `Figma-to-HTML` also accepted])
+- Design tool: `N/A` (`Figma` | `Pencil` | `MasterGo` | `<other MCP tool>` | `N/A`)
+- Design source input: `N/A` (`<Figma URL/fileKey | Pencil .pen path | MasterGo URL/fileId | user HTML file/dir/zip path>` or `N/A`)
 - Target platforms: `<web; app; android>` (must match `design/user-stories.md` and `proposal.md`)
 - Review entry: `design/ui-html/index.html`
 - Machine contract: `design/figma-code/` (one target-framework file per PAGE) and `design/figma-layout.csv`
@@ -16,17 +17,21 @@
 - Design source status: PENDING (change to `APPROVED` after design review; `N/A` + `- Reason for no UI:` for no-UI Changes)
 - Design source: `Design-to-HTML`
 - HTML provenance: `AI-authored from requirements`
+- Design tool: `N/A`
+- Design source input: `N/A`
 - Source selected/supplied by, date: `<name or role / YYYY-MM-DD>`
 - Target platforms: `<web; app; android>`
 
 | Item | Content |
 |---|---|
 | Design source | Design-to-HTML |
-| HTML provenance | `<User-provided HTML / AI-authored from requirements / Figma-to-HTML (AI conversion)>` |
+| HTML provenance | `<User-provided HTML / AI-authored from requirements / Design-MCP-to-HTML>` |
+| Design tool | `<Figma / Pencil / MasterGo / other MCP / N/A>` |
+| Design source input | `<Figma URL/fileKey / Pencil .pen path / MasterGo URL/fileId / user HTML path / N/A>` |
 | Selector/date | `<name or role / YYYY-MM-DD>` |
 | PAGE list | `<PAGE-001…PAGE-00N>` (frozen in Stage 06) |
 | Platform coverage | `<web: PAGE-001…; app: PAGE-00N…>` (≥ 1 PAGE per declared platform) |
-| Source version | `<HTML snapshot commit/time or Figma version/lastModified>` |
+| Source version | `<HTML snapshot commit/time or design file version/lastModified>` |
 | Notes | `<key constraints or deviations>` |
 
 ## Design Inputs and Style References
@@ -35,7 +40,7 @@
 |---|---|---|
 | Requirements and AC | `openspec/changes/<change-id>/proposal.md`, `design/user-stories.md` | READ |
 | HTML design docs | `design/ui-html/index.html`, `design/ui-html/<platform>/PAGE-00N.html` | READ |
-| Figma MCP (optional) | `<Figma link/fileKey or N/A>` | READ / N/A |
+| Design MCP (optional) | `<Figma / Pencil / MasterGo / other MCP ref or N/A>` | READ / N/A |
 | Design conventions | `docs/architecture/frontend-conventions.md` (`## Visual Conventions`), `technology-decisions.md` | READ |
 
 ## Design Tokens (Actual Values)
@@ -84,7 +89,7 @@
 ## HTML Design Docs
 
 - Review entry: `design/ui-html/index.html`
-- Provenance: `<AI-authored from requirements / User-provided HTML / Figma-to-HTML (AI conversion)>`
+- Provenance: `<AI-authored from requirements / User-provided HTML / Design-MCP-to-HTML>`
 - README: `design/ui-html/README.md`
 - Tokens: `design/ui-html/tokens.css` (and/or embedded CSS custom properties)
 - Page files: `design/ui-html/<platform>/PAGE-00N.html` (self-contained, real copy, `data-node-id`)
@@ -92,7 +97,7 @@
 
 ## HTML Read Records
 
-> Replace rows with real executed commands/targets/results/times (delete and use `## MCP Read Records` only for legacy direct Figma).
+> Replace rows with real executed commands/targets/results/times (include MCP read/conversion rows for `Design-MCP-to-HTML`, or normalization rows for `User-provided HTML`; delete and use `## MCP Read Records` only for `Design MCP (direct)`).
 
 | Step/command | Target | Actual result | Time | Status |
 |---|---|---|---|---|
