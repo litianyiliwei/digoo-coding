@@ -120,6 +120,7 @@ if (( STRICT )); then ui_actions_args+=(--strict); fi
 
 if [[ -f "$OPENAPI" && $API_SCOPE_NONE -eq 0 ]]; then
   "$PYTHON" "$ROOT/scripts/check-openapi-schema.py" "$OPENAPI"
+  "$PYTHON" "$ROOT/scripts/check-field-consistency.py" --change "$CHANGE_ID" --root "$ROOT" --design-only
   if [[ "$GOV_PROFILE" != "lite" || ( -f "$API_MAP" && -f "$IO_CATALOG" ) ]]; then
     io_args=("$OPENAPI" "$API_MAP" "$IO_CATALOG")
     if (( STRICT )); then io_args+=(--strict); fi

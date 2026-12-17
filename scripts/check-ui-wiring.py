@@ -43,8 +43,8 @@ COMMON_FALLBACK_ROOTS = (
 
 REQUIRED_CSV_COLUMNS = [
     "page_id", "element_id", "element_type", "action_type",
-    "route", "operation_id", "handler",
 ]
+LEGACY_TARGET_COLUMNS = ("route", "operation_id")
 
 UI_PLATFORMS = {"web", "app", "h5", "mini-program"}
 UI_LANGUAGES = {"typescript", "javascript"}
@@ -395,13 +395,27 @@ def load_ui_actions(path: Path) -> list[dict[str, str]]:
         reader = csv.DictReader(handle)
         fields = set(reader.fieldnames or [])
         missing = [col for col in REQUIRED_CSV_COLUMNS if col not in fields]
+        is_compact = "target" in fields
+        if not is_compact:
+            for col in LEGACY_TARGET_COLUMNS:
+                if col not in fields:
+                    missing.append(col)
         if missing:
             raise ValueError(f"ui-actions.csv missing columns: {', '.join(missing)}")
-        return [
-            {normalize(k): normalize(v) for k, v in row.items() if k is not None}
-            for row in reader
-            if any(normalize(v) for v in row.values())
-        ]
+        rows = []
+        for row in reader:
+            if not any(normalize(v) for v in row.values()):
+                continue
+            item = {normalize(k): normalize(v) for k, v in row.items() if k is not None}
+            if is_compact:
+                atype = item.get("action_type", "").lower()
+                target = item.get("target", "").strip()
+                if atype == "api" and not item.get("operation_id") and target not in {"", "-", "N/A", "NONE"}:
+                    item["operation_id"] = target
+                elif atype == "navigate" and not item.get("route") and target not in {"", "-", "N/A", "NONE"}:
+                    item["route"] = target.split("?", 1)[0].strip()
+            rows.append(item)
+        return rows
 
 
 def load_openapi_paths(openapi_path: Path) -> dict[str, str]:

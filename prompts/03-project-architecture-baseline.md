@@ -8,8 +8,8 @@
 1. `python scripts/workflow.py check-entry --step 03-project-architecture-baseline`
 2. `python scripts/agent-context.py --stage 03`
 
-Follow `.claude/skills/project-architecture-baseline/SKILL.md`.
+Follow `.claude/skills/project-architecture-baseline/SKILL.md` (`lite` default uses consolidated `templates/project-baseline/lite/*`; `standard` uses split `templates/project-baseline/*`).
 
 ## Mandatory Deliverable Handoff
-- Run stage gates (`check-required-files.py --strict`, `check-architecture-baseline.py --strict`, `check-quality-gates.py --root . --strict`, `baseline-governance.py audit --require-frozen`), generate evidence (`gen-stage-evidence.py --step 03-project-architecture-baseline`), run `workflow.py request-review`, render handoff via `render-handoff.py`, and end the turn.
+- Run `python scripts/check-stage.py --step 03` (with `--require-frozen` after owner freeze approval), generate evidence (`gen-stage-evidence.py --step 03-project-architecture-baseline`), run `workflow.py request-review`, render handoff via `render-handoff.py`, and end the turn.
 - Run `workflow.py approve` and `transition` only after the user explicitly approves.

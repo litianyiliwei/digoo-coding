@@ -83,6 +83,7 @@ def build_skeleton(
 
     declared = _extract_declared_outputs(contract, step_num, effective_cid)
     outputs_list = []
+    added_consolidated: set[str] = set()
     for rel in declared:
         target = root / rel
         if rel.endswith("/"):
@@ -94,6 +95,22 @@ def build_skeleton(
                 "path": rel,
                 "status": "created",
                 "required": True,
+            })
+        elif gov_profile == "lite" and gm.lite_consolidated_replacement(rel, root):
+            rep = gm.lite_consolidated_replacement(rel, root)
+            assert rep is not None
+            if rep not in added_consolidated:
+                added_consolidated.add(rep)
+                outputs_list.append({
+                    "path": rep,
+                    "status": "created",
+                    "required": True,
+                })
+            outputs_list.append({
+                "path": rel,
+                "status": "n/a",
+                "required": False,
+                "waiver_reason": f"consolidated into {rep} under governance_profile=lite",
             })
         elif gov_profile == "lite" and gm.is_lite_optional_path(rel):
             outputs_list.append({

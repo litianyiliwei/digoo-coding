@@ -394,6 +394,21 @@ def verify(args: argparse.Namespace) -> int:
         if rc != 0:
             return rc
 
+        # 7c. Cross-layer DB <-> Backend <-> OpenAPI <-> Frontend field consistency gate
+        rc = _run(
+            [
+                sys.executable,
+                str(_resolve_script(base, "check-field-consistency.py")),
+                "--change",
+                change_id,
+                "--root",
+                str(base),
+            ],
+            base,
+        ).returncode
+        if rc != 0:
+            return rc
+
     # 8. Static analysis gates (when configured)
     if args.skip_static:
         print("WARNING: static analysis explicitly skipped")

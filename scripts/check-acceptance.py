@@ -127,29 +127,15 @@ if ui_change:
             if pid not in covered:
                 errors.append(f"UI acceptance missing PAGE: {pid}")
 
-    # The machine geometry evidence must exist and pass before human sign-off in standard mode;
-    # in lite mode, pixel layout check is optional and behavioral UI wiring PASS satisfies UI evidence.
+    # Machine UI geometry fidelity evidence MUST exist and PASS before human sign-off
+    # for every UI Change (both lite and standard profiles).
     indep_layout = base / "evidence/independent-figma-layout-check.json"
     layout_check = indep_layout if indep_layout.is_file() else (base / "evidence/figma-layout-check.json")
     if not layout_check.is_file():
-        if profile == "lite":
-            indep_wiring = base / "evidence/independent-ui-wiring-check.json"
-            wiring_check = indep_wiring if indep_wiring.is_file() else (base / "evidence/ui-wiring-check.json")
-            if not wiring_check.is_file():
-                errors.append(
-                    "UI acceptance in lite mode requires evidence/independent-ui-wiring-check.json "
-                    "(or evidence/ui-wiring-check.json) or figma-layout-check.json"
-                )
-            else:
-                try:
-                    wiring_ev = json.loads(wiring_check.read_text(encoding="utf-8"))
-                except json.JSONDecodeError as exc:
-                    errors.append(f"{wiring_check.name} is invalid JSON: {exc}")
-                    wiring_ev = {}
-                if wiring_ev and wiring_ev.get("verdict") != "PASS":
-                    errors.append(f"{wiring_check.name} verdict is not PASS")
-        else:
-            errors.append("UI acceptance requires evidence/independent-figma-layout-check.json (or evidence/figma-layout-check.json)")
+        errors.append(
+            "UI acceptance requires evidence/independent-figma-layout-check.json "
+            "(or evidence/figma-layout-check.json; mandatory in both lite and standard)"
+        )
     else:
         try:
             evidence = json.loads(layout_check.read_text(encoding="utf-8"))

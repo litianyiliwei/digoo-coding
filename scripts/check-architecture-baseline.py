@@ -59,7 +59,11 @@ def main() -> int:
 
     tech = root / "docs" / "architecture" / "technology-decisions.md"
     api = root / "docs" / "architecture" / "api-conventions.md"
+    if not api.is_file() and profile == "lite" and (root / "docs" / "architecture" / "conventions.md").is_file():
+        api = root / "docs" / "architecture" / "conventions.md"
     flows = root / "docs" / "architecture" / "data-flows.md"
+    if not flows.is_file() and profile == "lite" and (root / "docs" / "architecture" / "architecture.md").is_file():
+        flows = root / "docs" / "architecture" / "architecture.md"
     registry = root / "docs" / "architecture" / "constraint-registry.json"
 
     errors: list[str] = []
@@ -138,7 +142,7 @@ def main() -> int:
             constraints = [str(c.get("id", "")) for c in data.get("constraints", []) if c.get("id")]
         except json.JSONDecodeError as exc:
             errors.append(f"constraint-registry.json invalid JSON: {exc}")
-    else:
+    elif profile != "lite" or existing_active or third_active:
         errors.append(f"missing {registry}")
     if existing_active and not any(cid.upper().startswith("LEGACY-") for cid in constraints):
         errors.append("existing-system constraints missing: add LEGACY-* entries to constraint-registry.json")

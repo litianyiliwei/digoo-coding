@@ -68,7 +68,7 @@ SLICE_POSITIONS = {"entry", "behavior", "result"}
 AC_BUDGET = 12
 
 PLATFORM_SECTION_RE = re.compile(
-    r"^##\s+(?:[0-9]+\.\s*)?(Target Platforms and Client Forms|目标平台与客户端形态)\s*$",
+    r"^##\s+(?:[0-9]+\.\s*)?(Target Platforms(?:\s+and\s+Client\s+Forms)?|目标平台(?:与客户端形态)?)\s*$",
     re.I,
 )
 PROPOSAL_PLATFORM_HEADING_RE = re.compile(
@@ -130,22 +130,41 @@ def placeholders(lines, label):
 
 def project_context():
     profile = gm.get_governance_profile(ROOT)
-    workflows = read_lines(ROOT / 'docs/product/workflows.md')
-    objects = read_lines(ROOT / 'docs/product/data-objects.csv')
-    rd_path = ROOT / 'docs/product/rd-matrix.csv'
-    rd_optional_absent = (profile == 'lite' and not rd_path.is_file())
-    rd = [] if rd_optional_absent else read_lines(rd_path)
-    rules = read_lines(ROOT / 'docs/product/business-rules.md')
-    reqs = read_lines(ROOT / 'docs/product/requirements-analysis.md')
-    flows = report_duplicates(ids_from(workflows, r'^##\s+(FLOW-\d{3})\b'), 'workflows.md')
+    lite_reqs_path = ROOT / 'docs/product/requirements.md'
+    use_lite_consolidated = (profile == 'lite' and lite_reqs_path.is_file())
+    if use_lite_consolidated:
+        reqs = read_lines(lite_reqs_path)
+        workflows = reqs
+        rules = reqs
+        do_path = ROOT / 'docs/product/domain-model.csv'
+        if not do_path.is_file() and (ROOT / 'docs/product/data-objects.csv').is_file():
+            do_path = ROOT / 'docs/product/data-objects.csv'
+        objects = read_lines(do_path)
+        rd_path = ROOT / 'docs/product/rd-matrix.csv'
+        rd_optional_absent = not rd_path.is_file()
+        rd = [] if rd_optional_absent else read_lines(rd_path)
+        flow_label = 'requirements.md'
+        rule_label = 'requirements.md'
+    else:
+        workflows = read_lines(ROOT / 'docs/product/workflows.md')
+        do_path = ROOT / 'docs/product/data-objects.csv'
+        objects = read_lines(do_path)
+        rd_path = ROOT / 'docs/product/rd-matrix.csv'
+        rd_optional_absent = (profile == 'lite' and not rd_path.is_file())
+        rd = [] if rd_optional_absent else read_lines(rd_path)
+        rules = read_lines(ROOT / 'docs/product/business-rules.md')
+        reqs = read_lines(ROOT / 'docs/product/requirements-analysis.md')
+        flow_label = 'workflows.md'
+        rule_label = 'business-rules.md'
+    flows = report_duplicates(ids_from(workflows, r'^#{2,3}\s+(FLOW-\d{3})\b'), flow_label)
     nodes = ids_from(workflows, r'^\|\s*(NODE-\d{3}-\d{2})\s*\|')
-    node_ids = report_duplicates(nodes, 'workflows.md')
+    node_ids = report_duplicates(nodes, flow_label)
     node_flow = {}
     for nid, _ in nodes:
         node_flow[nid] = 'FLOW-' + nid.split('-')[1]
-    brs = report_duplicates(ids_from(rules, r'^\|\s*(BR-\d{3})\s*\|'), 'business-rules.md')
+    brs = report_duplicates(ids_from(rules, r'^\|\s*(BR-\d{3})\s*\|'), rule_label)
     ras = set(re.findall(r'RA-\d{3}', '\n'.join(reqs)))
-    do_rows = read_csv(ROOT / 'docs/product/data-objects.csv', [
+    do_rows = read_csv(do_path, [
         'data_object_id', 'data_object_name', 'definition', 'key_attributes',
         'owner_role', 'source_nodes', 'consumer_nodes', 'status'])
     rd_rows = [] if rd_optional_absent else read_csv(rd_path, [
@@ -169,9 +188,13 @@ def _platform_cell_index(header: list[str], needles: tuple[str, ...]) -> int:
 
 def _check_project_platforms() -> None:
     """Stage 02 must name which client platforms the project develops."""
+    profile = gm.get_governance_profile(ROOT)
     path = ROOT / "docs/product/requirements-analysis.md"
+    if profile == "lite" and (ROOT / "docs/product/requirements.md").is_file():
+        path = ROOT / "docs/product/requirements.md"
     if not path.is_file():
         return
+    label = path.name
     reqs = path.read_text(encoding="utf-8").splitlines()
     section = None
     for index, line in enumerate(reqs):
@@ -185,7 +208,7 @@ def _check_project_platforms() -> None:
             break
     if section is None:
         ERRORS.append(
-            "requirements-analysis.md: missing ## Target Platforms and Client Forms "
+            f"{label}: missing ## Target Platforms and Client Forms "
             "(目标平台与客户端形态); name web/h5/app/android/ios/harmonyos/mini-program/desktop/pda "
             "and whether each is in scope"
         )
@@ -196,9 +219,30 @@ def _check_project_platforms() -> None:
         for line in body
         if line.strip().startswith("|")
     ]
+    if not table and profile == "lite":
+        # Lite allows a concise `- In scope: web; app` declaration without 8 forced NO rows.
+        in_scope_re = re.compile(r"^-\s*(?:In scope|Target platforms|目标平台|开发平台)[:：]\s*(.+)$", re.I)
+        selected_lite: list[str] = []
+        for raw in body:
+            m = in_scope_re.match(raw.strip())
+            if not m:
+                continue
+            val = re.sub(r"<!--.*?-->", "", m.group(1)).strip()
+            known, unknown = gm.parse_platform_list(val)
+            for u in unknown:
+                ERRORS.append(f"{label}:{line_no}: unknown platform {u!r}; use {', '.join(sorted(gm.PLATFORMS))}")
+            for k in known:
+                if k not in selected_lite:
+                    selected_lite.append(k)
+        if not selected_lite:
+            ERRORS.append(
+                f"{label}:{line_no}: Target Platforms must declare at least one in-scope platform "
+                "(e.g. `- In scope: web; app` or a platform table)"
+            )
+        return
     if not table:
         ERRORS.append(
-            f"requirements-analysis.md:{line_no}: Target Platforms section needs a table "
+            f"{label}:{line_no}: Target Platforms section needs a table "
             "(Platform / In scope / Reason or notes)"
         )
         return
@@ -207,7 +251,7 @@ def _check_project_platforms() -> None:
     scope_index = _platform_cell_index(header, ("in scope", "scope", "开发", "范围"))
     if platform_index < 0 or scope_index < 0:
         ERRORS.append(
-            f"requirements-analysis.md:{line_no}: platform table needs Platform and "
+            f"{label}:{line_no}: platform table needs Platform and "
             "In scope (是否开发) columns"
         )
         return
@@ -222,13 +266,13 @@ def _check_project_platforms() -> None:
         platform = gm.normalize_platform(raw_platform)
         if not platform:
             ERRORS.append(
-                f"requirements-analysis.md: unknown platform {raw_platform!r}; use "
+                f"{label}: unknown platform {raw_platform!r}; use "
                 f"{', '.join(sorted(gm.PLATFORMS))}"
             )
             continue
         if platform in seen:
             ERRORS.append(
-                f"requirements-analysis.md: duplicate platform row {platform!r}"
+                f"{label}: duplicate platform row {platform!r}"
             )
             continue
         seen.add(platform)
@@ -245,17 +289,17 @@ def _check_project_platforms() -> None:
             ]
             if not notes:
                 ERRORS.append(
-                    f"requirements-analysis.md: platform {platform!r} is out of scope but "
+                    f"{label}: platform {platform!r} is out of scope but "
                     "has no reason/notes"
                 )
         else:
             ERRORS.append(
-                f"requirements-analysis.md: platform {platform!r} In scope value {scope!r} "
+                f"{label}: platform {platform!r} In scope value {scope!r} "
                 "must be YES/NO (是/否)"
             )
     if not selected:
         ERRORS.append(
-            "requirements-analysis.md: Target Platforms must select at least one platform "
+            f"{label}: Target Platforms must select at least one platform "
             "to develop (web/h5/app/android/ios/harmonyos/mini-program/desktop/pda)"
         )
 
@@ -381,9 +425,13 @@ def check_project():
         if not any(nid.startswith('NODE-' + flow.split('-')[1]) for nid in node_ids):
             ERRORS.append(f'workflows.md: {flow} has no node rows')
     # Node table must expose role / input object / output object columns.
-    header = [l for l in workflows if 'NODE ID' in l]
-    for need, en in (('执行角色', 'executing role'), ('输入数据对象', 'input data object'), ('输出数据对象', 'output data object')):
-        if not any(need in l or en.lower() in l.lower() for l in header):
+    header = [l for l in workflows if 'node id' in l.lower()]
+    for need, en, short in (
+        ('执行角色', 'executing role', 'role'),
+        ('输入数据对象', 'input data object', 'input do'),
+        ('输出数据对象', 'output data object', 'output do'),
+    ):
+        if not any((need in l or en in l.lower() or short in l.lower()) for l in header):
             ERRORS.append(f'workflows.md: node table header missing column: {need} / {en}')
     do_ids = report_duplicates([(r['data_object_id'].strip(), n) for n, r in enumerate(do_rows, 2) if r.get('data_object_id')], 'data-objects.csv')
     for r in do_rows:

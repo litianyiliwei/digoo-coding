@@ -534,9 +534,14 @@ def diff_document(
 
 
 def load_footprint_deltas(
-    change_id: str, root: Path | None = None
+    change_id: str, root: Path | None = None, *, require_approved: bool = True
 ) -> tuple[list[str], list[str]]:
-    """Load optional Reviewer-approved Stage 08 path deltas (never bypasses frozen/shared)."""
+    """Load optional Reviewer/Verifier-approved path deltas (never bypasses frozen/shared).
+
+    During Stage 08 (``require_approved=False``), entries explicitly marked
+    ``"status": "pending_review"`` are accepted with a reason so Stage 09's
+    unified Reviewer/Verifier can inspect and approve them before ``--verify``.
+    """
     path = _root(root) / DELTA_REL.format(change_id=change_id)
     if not path.is_file():
         return [], []
@@ -571,8 +576,12 @@ def load_footprint_deltas(
         reason = str(entry.get("reason") or "").strip()
         reviewer = str(entry.get("reviewer") or "").strip()
         approved_at = str(entry.get("approved_at") or "").strip()
+        status = str(entry.get("status") or "").strip().lower()
         if not reason or DELTA_PLACEHOLDER_RE.search(reason):
             errors.append(f"{label}: reason is required (non-placeholder)")
+            continue
+        if not require_approved and status == "pending_review":
+            prefixes.append(prefix)
             continue
         if not reviewer or DELTA_PLACEHOLDER_RE.search(reviewer):
             errors.append(f"{label}: reviewer approval is required (non-placeholder)")
@@ -656,7 +665,7 @@ def check_diff(
     if errors:
         return context, errors, None, []
 
-    delta_paths, delta_errors = load_footprint_deltas(change_id, base_root)
+    delta_paths, delta_errors = load_footprint_deltas(change_id, base_root, require_approved=verify)
     context["footprint_deltas"] = delta_paths
     errors.extend(delta_errors)
 

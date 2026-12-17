@@ -85,6 +85,7 @@ def norm_value(value, kind):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--change", required=True)
+    parser.add_argument("--root", default=None, help="Project root directory")
     parser.add_argument("--tokens", action="append", required=True,
                         help="Global token CSS file; repeatable")
     args = parser.parse_args()
@@ -92,50 +93,80 @@ def main():
     if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", args.change):
         print("Invalid change-id; use lowercase kebab-case.", file=sys.stderr)
         sys.exit(2)
-    base = ROOT / "openspec/changes" / args.change / "design"
+    root = Path(args.root).resolve() if args.root else ROOT
+    base = root / "openspec/changes" / args.change / "design"
     audit = base / "figma-audit.md"
-    if not audit.is_file():
-        print(f"BLOCKED: missing {audit.relative_to(ROOT)}", file=sys.stderr)
+    html_tokens = base / "ui-html" / "tokens.css"
+    if not audit.is_file() and not html_tokens.is_file():
+        print(f"BLOCKED: missing {audit.relative_to(root)} (and no design/ui-html/tokens.css)", file=sys.stderr)
         sys.exit(2)
-    token_paths = [Path(p) if Path(p).is_absolute() else ROOT / p for p in args.tokens]
+    token_paths = [Path(p) if Path(p).is_absolute() else root / p for p in args.tokens]
     missing_files = [str(p) for p in token_paths if not p.is_file()]
     if missing_files:
         print(f"BLOCKED: token file(s) not found: {', '.join(missing_files)}", file=sys.stderr)
         sys.exit(2)
 
-    text = audit.read_text(encoding="utf-8")
-    rows = table_rows(section_any(text, TOKEN_SECTION))
-    if not rows:
-        print(f"BLOCKED: {TOKEN_SECTION[0]} / {TOKEN_SECTION[1]} has no token rows", file=sys.stderr)
-        sys.exit(2)
-
+    text = audit.read_text(encoding="utf-8") if audit.is_file() else ""
+    rows = table_rows(section_any(text, TOKEN_SECTION)) if text else []
     values = parse_css(token_paths)
     errors = []
     checked = 0
-    for cells in rows:
-        if len(cells) < 4:
-            errors.append(f"token row is incomplete: {cells}")
-            continue
-        name, kind, actual, mapping = cells[0], cells[1].upper(), cells[2], cells[3]
-        var_names = re.findall(r"--[A-Za-z0-9_-]+", mapping)
-        if not var_names:
-            errors.append(f"{name}: no CSS variable mapping in {mapping!r}")
-            continue
-        for var in var_names:
+
+    if rows:
+        for cells in rows:
+            if len(cells) < 4:
+                errors.append(f"token row is incomplete: {cells}")
+                continue
+            name, kind, actual, mapping = cells[0], cells[1].upper(), cells[2], cells[3]
+            var_names = re.findall(r"--[A-Za-z0-9_-]+", mapping)
+            if not var_names:
+                errors.append(f"{name}: no CSS variable mapping in {mapping!r}")
+                continue
+            for var in var_names:
+                if var not in values:
+                    errors.append(f"{name}: CSS variable {var} is not defined in the token file(s)")
+                    continue
+                if kind not in ("COLOR", "NUMBER"):
+                    errors.append(f"{name}: unsupported token kind {kind}; extend the checker before using this token")
+                    continue
+                resolved = resolve(values[var], values)
+                expected = norm_value(actual, kind)
+                got = norm_value(resolved, kind)
+                checked += 1
+                if expected != got:
+                    errors.append(
+                        f"{name}: expected {expected!r} from the UI design contract, but {var} is {got!r}"
+                    )
+    elif html_tokens.is_file():
+        # SSOT mode (lite HTML-first): compare CSS custom properties directly from design/ui-html/tokens.css
+        expected_vars = parse_css([html_tokens])
+        if not expected_vars:
+            print(f"BLOCKED: {html_tokens.relative_to(root)} defines no CSS custom properties", file=sys.stderr)
+            sys.exit(2)
+        for var, raw_expected in sorted(expected_vars.items()):
+            resolved_expected = resolve(raw_expected, expected_vars)
+            is_color = bool(re.search(r"#[0-9a-fA-F]{3,8}\b", resolved_expected))
+            is_number = bool(re.fullmatch(r"\d+(?:\.\d+)?(?:px|rem|em)?", resolved_expected.strip()))
+            if not is_color and not is_number:
+                continue
+            kind = "COLOR" if is_color else "NUMBER"
             if var not in values:
-                errors.append(f"{name}: CSS variable {var} is not defined in the token file(s)")
+                errors.append(f"{var}: CSS variable from ui-html/tokens.css is missing in implemented token file(s)")
                 continue
-            if kind not in ("COLOR", "NUMBER"):
-                errors.append(f"{name}: unsupported token kind {kind}; extend the checker before using this token")
-                continue
-            resolved = resolve(values[var], values)
-            expected = norm_value(actual, kind)
-            got = norm_value(resolved, kind)
+            resolved_got = resolve(values[var], values)
+            exp_norm = norm_value(resolved_expected, kind)
+            got_norm = norm_value(resolved_got, kind)
             checked += 1
-            if expected != got:
+            if exp_norm != got_norm:
                 errors.append(
-                    f"{name}: expected {expected!r} from the UI design contract, but {var} is {got!r}"
+                    f"{var}: expected {exp_norm!r} from ui-html/tokens.css, but got {got_norm!r}"
                 )
+        if checked == 0 and not errors:
+            print(f"BLOCKED: {html_tokens.relative_to(root)} defines no color/px custom properties to verify", file=sys.stderr)
+            sys.exit(2)
+    else:
+        print(f"BLOCKED: {TOKEN_SECTION[0]} / {TOKEN_SECTION[1]} has no token rows", file=sys.stderr)
+        sys.exit(2)
 
     if errors:
         for err in errors:

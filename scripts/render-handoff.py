@@ -79,7 +79,7 @@ def render_report(
     packet = _load_json(base / "workflow" / "evidence" / ev_scope / f"{sid}-review.json") or {}
     manifest = _load_json(base / "docs" / "architecture" / "baseline-manifest.json") or {}
     profile = gm.get_governance_profile(base)
-    baseline_ver = str(manifest.get("version") or "N/A")
+    baseline_ver = str(manifest.get("overall_version") or manifest.get("version") or "N/A")
     baseline_status = str(manifest.get("status") or "N/A")
 
     outputs = evidence.get("outputs") or []

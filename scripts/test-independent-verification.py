@@ -647,6 +647,18 @@ class IndependentVerificationTests(unittest.TestCase):
             json.dumps({"change_id": CHANGE, "verdict": "PASS", "independent": False}),
             encoding="utf-8",
         )
+        layout_ev = ev_dir / "independent-figma-layout-check.json"
+        layout_ev.write_text(
+            json.dumps({
+                "change_id": CHANGE, "result": "PASS",
+                "pages": [{
+                    "page_id": "PAGE-001", "result": "PASS",
+                    "element_count": 3, "max_delta_px": 0.5, "tolerance_px": 2, "missing_elements": [],
+                }],
+            }),
+            encoding="utf-8",
+        )
+        self.report.write_text(REPORT_TEXT + "\n## UI Consistency Verification\n\nPAGE-001 PASS\n", encoding="utf-8")
         self.payload["verified_diff_sha256"] = diff_sha
         self.payload["static_checks"] = [{
             "stack_id": "frontend-web", "tool": "eslint", "command": "eslint .",
@@ -659,7 +671,13 @@ class IndependentVerificationTests(unittest.TestCase):
             "result": "PASS",
             "fingerprint_verified": True, "diff_sha256": diff_sha,
         }
+        self.payload["layout_checks"] = [{
+            "page_id": "PAGE-001", "figma_node": "n1", "asserted_elements": 3,
+            "max_delta_px": 0.5, "tolerance_px": 2, "missing_elements": [],
+            "result": "PASS", "evidence": str(layout_ev.relative_to(self.root).as_posix()), "differences": "None",
+        }]
         self.payload["test_runs"] = [
+            {"command": "python scripts/check-figma-layout.py --change demo", "exit_code": 0, "log": str(self.log)},
             {"command": "python scripts/check-design-tokens.py", "exit_code": 0, "log": str(self.log)},
             {"command": "npm test", "exit_code": 0, "log": str(self.log)},
         ]

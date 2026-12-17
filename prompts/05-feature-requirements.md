@@ -12,5 +12,5 @@
 Follow `.claude/skills/feature-requirements/SKILL.md` (do not create `design.md` here; compact `CHANGE_ONLY` `baseline-impact.md` card allowed in `lite`).
 
 ## Mandatory Deliverable Handoff
-- Run `check-requirements.py --change <change-id> --strict`, `openspec validate <change-id> --strict`, `check-baseline-impact.py <change-id>`, `baseline-governance.py check-change --change-id <change-id> --phase requirement`, generate evidence (`gen-stage-evidence.py`), run `workflow.py request-review`, render handoff via `render-handoff.py`, and end the turn.
+- Run `python scripts/check-stage.py --step 05 --change-id <change-id>`, generate evidence (`gen-stage-evidence.py`), run `workflow.py request-review`, render handoff via `render-handoff.py`, and end the turn.
 - Run `workflow.py approve` and `transition` only after the user explicitly approves.

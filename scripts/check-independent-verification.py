@@ -429,53 +429,51 @@ try:
 
     if ui_change:
         checks = d.get("layout_checks") or []
-        require_layout_checks = (profile != "lite") or bool(checks)
-        if require_layout_checks:
-            if "## UI 一致性验证" not in md and "## UI Consistency Verification" not in md:
-                errors.append("UI Change report missing section: ## UI Consistency Verification (UI 一致性验证)")
-            if not checks:
-                errors.append("UI Change requires layout_checks with per-PAGE runtime geometry evidence")
-            covered = set()
-            for ui in checks:
-                pid = ui.get("page_id")
-                covered.add(pid)
-                if not re.fullmatch(r"PAGE-\d{3}", str(pid or "")):
-                    errors.append(f"layout_check has invalid page_id: {pid!r}")
-                    continue
-                if not re.search(r"\d+\s*:\s*\d+|[A-Za-z_][A-Za-z0-9_.:-]+", str(ui.get("figma_node", ""))):
-                    errors.append(f"{pid}: layout_check missing design source reference (HTML data-node-id or Figma node)")
-                if not isinstance(ui.get("asserted_elements"), int) or ui["asserted_elements"] <= 0:
-                    errors.append(f"{pid}: asserted_elements must be a positive integer")
-                if not isinstance(ui.get("max_delta_px"), (int, float)):
-                    errors.append(f"{pid}: max_delta_px must be numeric")
-                if not isinstance(ui.get("tolerance_px"), (int, float)) or ui["tolerance_px"] <= 0:
-                    errors.append(f"{pid}: tolerance_px must be a positive number")
-                if ui.get("max_delta_px", 0) > ui.get("tolerance_px", 0):
-                    errors.append(f"{pid}: max_delta_px exceeds tolerance_px")
-                if ui.get("missing_elements"):
-                    errors.append(f"{pid}: missing asserted elements: {ui['missing_elements']}")
-                if ui.get("result") != "PASS":
-                    errors.append(f"UI check not PASS: {pid}")
-                if not str(ui.get("evidence", "")).strip():
-                    errors.append(f"UI check missing evidence: {pid}")
-                elif not resolve_artifact(ui.get("evidence", "")):
-                    errors.append(f"{pid}: layout evidence file not found: {ui.get('evidence')}")
-                elif "figma-layout-check" not in str(ui.get("evidence", "")):
-                    errors.append(f"{pid}: layout evidence must reference a figma-layout-check JSON file (08 or independent)")
-                differences = str(ui.get("differences", "")).strip()
-                if differences and differences.lower() not in {"-", "—", "无", "n/a", "none"}:
-                    if not ui.get("deviation_approved"):
-                        errors.append(f"{pid}: recorded differences require deviation_approved=true")
-                    if not str(ui.get("approved_by", "")).strip():
-                        errors.append(f"{pid}: approved deviation requires approved_by")
-            for pid in expected_pages:
-                if pid not in covered:
-                    errors.append(f"UI check missing PAGE: {pid}")
-            extra_pages = sorted(covered - set(expected_pages)) if expected_pages else []
-            if extra_pages:
-                errors.append("layout_checks reference PAGE(s) outside the frozen figma-audit PAGE list: " + ", ".join(extra_pages))
-            if not any("check-figma-layout.py" in str(t.get("command", "")) for t in d["test_runs"]):
-                errors.append("UI Change requires an independent check-figma-layout.py test run")
+        if "## UI 一致性验证" not in md and "## UI Consistency Verification" not in md:
+            errors.append("UI Change report missing section: ## UI Consistency Verification (UI 一致性验证)")
+        if not checks:
+            errors.append("UI Change requires layout_checks with per-PAGE runtime geometry evidence (mandatory in both lite and standard)")
+        covered = set()
+        for ui in checks:
+            pid = ui.get("page_id")
+            covered.add(pid)
+            if not re.fullmatch(r"PAGE-\d{3}", str(pid or "")):
+                errors.append(f"layout_check has invalid page_id: {pid!r}")
+                continue
+            if not re.search(r"\d+\s*:\s*\d+|[A-Za-z_][A-Za-z0-9_.:-]+", str(ui.get("figma_node", ""))):
+                errors.append(f"{pid}: layout_check missing design source reference (HTML data-node-id or Figma node)")
+            if not isinstance(ui.get("asserted_elements"), int) or ui["asserted_elements"] <= 0:
+                errors.append(f"{pid}: asserted_elements must be a positive integer")
+            if not isinstance(ui.get("max_delta_px"), (int, float)):
+                errors.append(f"{pid}: max_delta_px must be numeric")
+            if not isinstance(ui.get("tolerance_px"), (int, float)) or ui["tolerance_px"] <= 0:
+                errors.append(f"{pid}: tolerance_px must be a positive number")
+            if ui.get("max_delta_px", 0) > ui.get("tolerance_px", 0):
+                errors.append(f"{pid}: max_delta_px exceeds tolerance_px")
+            if ui.get("missing_elements"):
+                errors.append(f"{pid}: missing asserted elements: {ui['missing_elements']}")
+            if ui.get("result") != "PASS":
+                errors.append(f"UI check not PASS: {pid}")
+            if not str(ui.get("evidence", "")).strip():
+                errors.append(f"UI check missing evidence: {pid}")
+            elif not resolve_artifact(ui.get("evidence", "")):
+                errors.append(f"{pid}: layout evidence file not found: {ui.get('evidence')}")
+            elif "figma-layout-check" not in str(ui.get("evidence", "")):
+                errors.append(f"{pid}: layout evidence must reference a figma-layout-check JSON file (08 or independent)")
+            differences = str(ui.get("differences", "")).strip()
+            if differences and differences.lower() not in {"-", "—", "无", "n/a", "none"}:
+                if not ui.get("deviation_approved"):
+                    errors.append(f"{pid}: recorded differences require deviation_approved=true")
+                if not str(ui.get("approved_by", "")).strip():
+                    errors.append(f"{pid}: approved deviation requires approved_by")
+        for pid in expected_pages:
+            if pid not in covered:
+                errors.append(f"UI check missing PAGE: {pid}")
+        extra_pages = sorted(covered - set(expected_pages)) if expected_pages else []
+        if extra_pages:
+            errors.append("layout_checks reference PAGE(s) outside the frozen figma-audit PAGE list: " + ", ".join(extra_pages))
+        if not any("check-figma-layout.py" in str(t.get("command", "")) for t in d["test_runs"]):
+            errors.append("UI Change requires an independent check-figma-layout.py test run")
         if not any("check-design-tokens.py" in str(t.get("command", "")) for t in d["test_runs"]):
             errors.append("UI Change requires an independent check-design-tokens.py test run")
 
@@ -503,6 +501,36 @@ try:
                 errors.append(
                     "UI Change requires a passing check-ui-wiring.py test run"
                 )
+
+    # 1b. Cross-layer Field Consistency Check (DB <-> Backend <-> OpenAPI <-> Frontend)
+    fc_block = d.get("field_consistency_check")
+    if fc_block is not None:
+        if profile == "lite" and isinstance(fc_block, dict) and fc_block.get("fingerprint_verified") is True:
+            validate_fingerprint_reused_evidence(
+                fc_block, "field_consistency_check", change, verified_diff_sha, errors
+            )
+        else:
+            validate_independent_evidence(
+                fc_block, "field_consistency_check", change, errors
+            )
+            if not any("check-field-consistency.py" in _as_str(t.get("command")) for t in passing_runs):
+                errors.append(
+                    "field_consistency_check requires a passing check-field-consistency.py test run"
+                )
+    else:
+        for fc_name in ("independent-field-consistency-check.json", "field-consistency-check.json"):
+            fc_file = base / "evidence" / fc_name
+            if fc_file.is_file():
+                try:
+                    fc_doc = json.loads(fc_file.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    errors.append(f"{fc_name} is invalid JSON: {exc}")
+                else:
+                    if fc_doc.get("verdict") not in {"PASS", "N/A"}:
+                        errors.append(
+                            f"{fc_name} verdict is {fc_doc.get('verdict')!r} (must be PASS/N/A)"
+                        )
+                break
 
     # 2. Independent Test Execution Check & Affected-Stack Test Coverage
     affected_stacks = []

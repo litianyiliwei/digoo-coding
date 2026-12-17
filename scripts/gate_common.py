@@ -896,15 +896,52 @@ def extract_warnings(text: str) -> list[str]:
 LITE_OPTIONAL_ARTIFACTS = (
     "rd-matrix.csv",
     "reference-research.md",
+    "BASELINE-INDEX.md",
+    "id-conventions.md",
+    "change-sizing.md",
+    "acceptance-policy.md",
+    "glossary.md",
+    "decisions.md",
+    "assumptions.md",
+    "lessons.md",
+    "role-permission-matrix.csv",
+    "baseline-status.md",
+    "baseline-audit-report.md",
+    "adr/README.md",
+    "constraint-registry.json",
+    "06-figma-ui-review.md",
     "api-io-mapping.csv",
     "io-catalog.csv",
     "interface-catalog.csv",
     "traceability.csv",
     "figma-code/",
-    "figma-layout.csv",
-    "figma-layout-check.json",
-    "independent-figma-layout-check.json",
 )
+
+# In lite profile, consolidated baseline files may replace legacy split files.
+LITE_CONSOLIDATED_MAP: dict[str, str] = {
+    "docs/product/requirements-analysis.md": "docs/product/requirements.md",
+    "docs/product/workflows.md": "docs/product/requirements.md",
+    "docs/product/business-rules.md": "docs/product/requirements.md",
+    "docs/product/data-objects.csv": "docs/product/domain-model.csv",
+    "docs/architecture/system-context.md": "docs/architecture/architecture.md",
+    "docs/architecture/domain-boundaries.md": "docs/architecture/architecture.md",
+    "docs/architecture/containers-and-deployment.md": "docs/architecture/architecture.md",
+    "docs/architecture/data-flows.md": "docs/architecture/architecture.md",
+    "docs/architecture/logical-erd.md": "docs/architecture/architecture.md",
+    "docs/architecture/api-conventions.md": "docs/architecture/conventions.md",
+    "docs/architecture/frontend-conventions.md": "docs/architecture/conventions.md",
+    "docs/architecture/test-strategy.md": "docs/architecture/conventions.md",
+}
+
+
+def lite_consolidated_replacement(path: str, root: Path | None = None) -> str | None:
+    """Return the existing consolidated lite file path that supersedes ``path``, if any."""
+    norm = str(path or "").replace("\\", "/").strip().lstrip("./")
+    replacement = LITE_CONSOLIDATED_MAP.get(norm)
+    if not replacement:
+        return None
+    base = Path(root).resolve() if root is not None else ROOT
+    return replacement if (base / replacement).is_file() else None
 
 
 def is_lite_optional_path(path: str) -> bool:
@@ -960,27 +997,30 @@ LITE_OPTIONAL_GATES = (
     "check-interface-catalog.py",
     "check-traceability.py",
     "check-api-traceability.py",
-    "check-figma-layout.py",
     "check-method-evidence.py",
 )
 
 
 def get_governance_profile(root: Path | None = None) -> str:
-    """Return ``'lite'`` or ``'standard'`` from docs/architecture/baseline-manifest.json.
+    """Return ``'lite'`` or ``'standard'`` from baseline-manifest.json or workflow-state.json.
 
-    Defaults to ``'standard'`` when no manifest exists or the field is omitted so
-    legacy/standard test fixtures remain unchanged, while new projects bootstrapped
-    from templates/project-baseline/baseline-manifest.json default to ``'lite'``.
+    Resolution order:
+      1. ``docs/architecture/baseline-manifest.json`` (authoritative once Stage 03 creates it)
+      2. ``workflow-state.json`` (authoritative during Stages 01-02 before Stage 03 exists)
+      3. ``'standard'`` fallback when neither file declares ``governance_profile``, so
+         legacy/standard test fixtures remain backward compatible.
     """
     base = Path(root).resolve() if root is not None else ROOT
-    manifest = base / "docs" / "architecture" / "baseline-manifest.json"
-    if not manifest.is_file():
-        return "standard"
-    try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-    except Exception:
-        return "standard"
-    if not isinstance(data, dict):
-        return "standard"
-    val = str(data.get("governance_profile") or "standard").strip().lower()
-    return "lite" if val == "lite" else "standard"
+    for rel in ("docs/architecture/baseline-manifest.json", "workflow-state.json"):
+        candidate = base / rel
+        if not candidate.is_file():
+            continue
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if isinstance(data, dict) and data.get("governance_profile") is not None:
+            val = str(data.get("governance_profile") or "").strip().lower()
+            if val in ("lite", "standard"):
+                return val
+    return "standard"

@@ -89,14 +89,46 @@ def _output_primary_head(rendered: str) -> str:
     return rendered.split(' (', 1)[0].strip()
 
 
+def _lite_optional_matches(text: str) -> list[str]:
+    """Return LITE_OPTIONAL_ARTIFACTS entries matched on path/word boundaries (e.g. avoid matching decisions.md inside technology-decisions.md)."""
+    hits: list[str] = []
+    for opt in gm.LITE_OPTIONAL_ARTIFACTS:
+        if re.search(r'(?<![A-Za-z0-9_-])' + re.escape(opt) + r'(?![A-Za-z0-9_.-])', text):
+            hits.append(opt)
+    return hits
+
+
 def _is_lite_optional_output(rendered: str) -> bool:
     """Match LITE_OPTIONAL_ARTIFACTS only against the declared output path, not prose notes."""
     head = _output_primary_head(rendered)
-    return any(opt in head for opt in gm.LITE_OPTIONAL_ARTIFACTS)
+    return bool(_lite_optional_matches(head))
 
 
 def _is_lite_optional_token(token: str) -> bool:
-    return any(opt in token for opt in gm.LITE_OPTIONAL_ARTIFACTS)
+    return bool(_lite_optional_matches(token))
+
+
+LITE_CONSOLIDATED_SPLIT_FALLBACKS = {
+    'docs/product/requirements.md': (
+        'docs/product/requirements-analysis.md',
+        'docs/product/workflows.md',
+    ),
+    'docs/product/domain-model.csv': (
+        'docs/product/data-objects.csv',
+        'docs/product/role-permission-matrix.csv',
+    ),
+    'docs/architecture/architecture.md': (
+        'docs/architecture/system-context.md',
+        'docs/architecture/logical-erd.md',
+        'docs/architecture/data-flows.md',
+    ),
+    'docs/architecture/conventions.md': (
+        'docs/architecture/api-conventions.md',
+        'docs/architecture/frontend-conventions.md',
+        'docs/architecture/test-strategy.md',
+        'docs/architecture/technology-decisions.md',
+    ),
+}
 
 
 def load_stage(stage):
@@ -118,6 +150,8 @@ def check_path(raw, change_id):
     if '*' in token or token.startswith('openspec/specs'):
         return token, None
     target = ROOT / token
+    if token.endswith('/'):
+        return token, target.is_dir()
     return token, target.is_file()
 
 
@@ -160,11 +194,15 @@ def extract_id_slices(root: Path, raw_ids: str, change_id: str | None = None) ->
         return []
     id_patterns = [(tid, re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(tid) + r"(?![A-Za-z0-9_-])")) for tid in ids]
     candidates = [
+        "docs/product/requirements.md",
+        "docs/product/domain-model.csv",
         "docs/product/workflows.md",
         "docs/product/data-objects.csv",
         "docs/product/business-rules.md",
         "docs/product/role-permission-matrix.csv",
         "docs/product/open-questions.md",
+        "docs/architecture/architecture.md",
+        "docs/architecture/conventions.md",
         "docs/architecture/data-flows.md",
         "docs/architecture/logical-erd.md",
         "docs/architecture/constraint-registry.json",
@@ -242,6 +280,54 @@ def extract_id_slices(root: Path, raw_ids: str, change_id: str | None = None) ->
         if matched:
             results.append((rel, matched))
     return results
+
+
+def discover_change_ids(root: Path, change_id: str | None) -> list[str]:
+    """Auto-discover referenced baseline IDs (FLOW/NODE/DO/BR/ROLE) from active Change docs."""
+    if not change_id:
+        return []
+    change_dir = root / "openspec" / "changes" / change_id
+    sources = [
+        change_dir / "proposal.md",
+        change_dir / "design" / "user-stories.md",
+    ]
+    found: list[str] = []
+    seen: set[str] = set()
+    id_re = re.compile(r"\b(?:FLOW-\d{3}|NODE-\d{3}-\d{2}|DO-\d{3}|BR-\d{3}|ROLE-\d{3})\b")
+    for src in sources:
+        if not src.is_file():
+            continue
+        text = src.read_text(encoding="utf-8", errors="replace")
+        for match in id_re.findall(text):
+            if match not in seen:
+                seen.add(match)
+                found.append(match)
+                if len(found) >= 12:
+                    return found
+    return found
+
+
+def collect_active_lessons(root: Path, limit: int = 5) -> list[str]:
+    """Extract up to ``limit`` real LESSON-xxx entries from docs/product/lessons.md."""
+    path = root / "docs" / "product" / "lessons.md"
+    if not path.is_file():
+        return []
+    items: list[str] = []
+    placeholder_re = re.compile(r"\b(?:PENDING|TODO|TBD)\b|待补充|待填写", re.I)
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line.startswith("|") or "LESSON-" not in line:
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if not cells or not re.fullmatch(r"LESSON-\d{3,}", cells[0]):
+            continue
+        summary = " — ".join(c for c in cells[1:3] if c)
+        if not summary or placeholder_re.search(summary):
+            continue
+        items.append(f"`{cells[0]}` {summary}")
+        if len(items) >= limit:
+            break
+    return items
 
 
 def collect_stage_checklist(step):
@@ -454,18 +540,14 @@ def main():
     checklist_items = collect_stage_checklist(row['step'])
     if checklist_items:
         step_code = str(row['step']).zfill(2)
-        if show_checklist or full or len(checklist_items) <= 6:
-            print(f'## Stage Question Checklist ({step_code}-*; extracted from process/QUESTION-COVERAGE-CHECKLIST.md — open full file only for interview phrasing)')
+        if show_checklist or full:
+            print(f'## Stage Question Checklist ({step_code}-*; extracted from process/QUESTION-COVERAGE-CHECKLIST.md)')
             for item_id, topic, landing in checklist_items:
                 print(f'- `{item_id}` {topic} → {landing}')
+            print('')
         else:
-            preview = checklist_items[:4]
-            remaining = len(checklist_items) - len(preview)
-            print(f'## Stage Question Checklist ({step_code}-*; showing 4/{len(checklist_items)} — pass `--checklist` to expand all)')
-            for item_id, topic, landing in preview:
-                print(f'- `{item_id}` {topic} → {landing}')
-            print(f'- (+{remaining} more items; run `python scripts/agent-context.py --stage {step_code} --checklist` when conducting full elicitation)')
-        print('')
+            print(f'- Optional checklist ({step_code}-*): {len(checklist_items)} item(s) available via `python scripts/agent-context.py --stage {step_code} --checklist` (omitted by default).')
+            print('')
 
     if extract_ids:
         slices = extract_id_slices(ROOT, extract_ids, change_id)
@@ -478,6 +560,32 @@ def main():
                 for ml in matched_lines:
                     print(ml)
         print('')
+    elif change_id and str(row['step']).lstrip('0') in ('5', '6', '7'):
+        auto_ids = discover_change_ids(ROOT, change_id)
+        if auto_ids:
+            slices = extract_id_slices(ROOT, ','.join(auto_ids), change_id)
+            if slices:
+                print(f'## Auto-Extracted Baseline Slices ({", ".join(auto_ids)})')
+                emitted = 0
+                for rel, matched_lines in slices:
+                    if emitted >= 60:
+                        print('- ...(truncated; pass `--extract-ids` for targeted lookup)')
+                        break
+                    print(f'### `{rel}`')
+                    for ml in matched_lines:
+                        if emitted >= 60:
+                            break
+                        print(ml)
+                        emitted += 1
+                print('')
+
+    if str(row['step']).lstrip('0') in ('4', '5', '7', '8'):
+        lessons = collect_active_lessons(ROOT, limit=5)
+        if lessons:
+            print('## Active Lessons (from docs/product/lessons.md)')
+            for lesson in lessons:
+                print(f'- {lesson}')
+            print('')
 
     if profile:
         lean = profile.get('lean') or []
@@ -485,17 +593,31 @@ def main():
         print('## 0. Lean inputs (default reads, within budget)')
         for item in lean:
             rendered_in = str(item) if full else _strip_long_parens(str(item))
-            if gov_profile == 'lite' and _is_lite_optional_token(rendered_in):
-                # Annotate lite-optional files inline without dropping mixed groups.
-                opt_hits = [opt for opt in gm.LITE_OPTIONAL_ARTIFACTS if opt in rendered_in]
-                rendered_in += f' [lite-optional: {", ".join(opt_hits)}]'
+            if gov_profile == 'lite':
+                opt_hits = _lite_optional_matches(rendered_in)
+                if opt_hits:
+                    # Annotate lite-optional files inline without dropping mixed groups.
+                    rendered_in += f' [lite-optional: {", ".join(opt_hits)}]'
             print(f'- {rendered_in}')
-            optional = bool(re.search(r'\b(?:if|when) present\b|\bgenerated by\b', str(item), re.I))
+            optional = bool(
+                re.search(
+                    r'\b(?:if|when)\s+(?:present|applicable|configured|UI\s+is\s+involved|modifying|quality\s+gates|needed)\b|\bgenerated by\b|\boptional\b',
+                    str(item),
+                    re.I,
+                )
+            )
             for raw in PATH_RE.findall(str(item)):
                 token, exists = check_path(raw, change_id)
+                split_fallbacks = LITE_CONSOLIDATED_SPLIT_FALLBACKS.get(token, ())
+                satisfied_by_split = bool(split_fallbacks and any((ROOT / fb).is_file() for fb in split_fallbacks))
+                satisfied_by_consolidated = bool(
+                    gov_profile == 'lite' and gm.lite_consolidated_replacement(ROOT, token)
+                )
                 is_opt = optional or (gov_profile == 'lite' and _is_lite_optional_token(token))
                 if exists is False:
-                    if is_opt:
+                    if satisfied_by_split or satisfied_by_consolidated:
+                        print(f'  - `{token}` [OPTIONAL; alternate baseline layout present]')
+                    elif is_opt:
                         print(f'  - `{token}` [OPTIONAL; absent]')
                     else:
                         missing.append(token)
@@ -517,16 +639,12 @@ def main():
             for item in on_demand_items:
                 print(f'- {item}')
         elif on_demand_items:
-            print('- ' + '; '.join(str(x) for x in on_demand_items))
+            print(f'- {len(on_demand_items)} on-demand source(s) omitted by default; pass `--full` to list or `--extract-ids ID1,ID2` to slice.')
         print('')
         if full:
             print('## 2. Full contract inputs (for audit)')
             for item in row.get('inputs', []):
                 print(f'- {item}')
-            print('')
-        else:
-            print('## 2. Full contract inputs (audit-only; not read by default; add --full when needed)')
-            print(f'- {len(row.get("inputs", []))} items; read the lean/on-demand lists above by default.')
             print('')
     else:
         print('## 0. Resident reads (read first)')
@@ -561,20 +679,29 @@ def main():
 
     print('')
     print('## 4. Gates')
+    step_num = str(row.get('step', '')).zfill(2)
+    has_unified_gate = step_num in {f'{i:02d}' for i in range(1, 11)}
+    if has_unified_gate:
+        cmd = f'python scripts/check-stage.py --step {step_num}'
+        if int(step_num) >= 5:
+            cmd += f' --change-id {change_id or "<change-id>"}'
+        print(f'- Single-command gate: `{cmd}` (auto-honors profile/strategy/UI/API)')
     gate_text = row.get('gate', '—')
-    print(gate_text if full else _strip_long_parens(gate_text))
+    if full or not has_unified_gate:
+        print(gate_text if full else f'- Underlying checks: {_strip_long_parens(gate_text)}')
     if gov_profile == 'lite':
         skipped_here = [g for g in gm.LITE_OPTIONAL_GATES if g in gate_text]
         if skipped_here:
-            print(f'- Profile note: `governance_profile=lite` makes ceremony gate(s) optional ({", ".join(skipped_here)}); behavioral gates (tests, test-execution, ui-wiring, smoke, static, independent review) remain HARD.')
+            print(f'- Profile note: `governance_profile=lite` makes ceremony gate(s) optional ({", ".join(skipped_here)}); behavioral & UI-fidelity gates remain HARD.')
     if strategy in ('footprint', 'none') and ('check-capabilities.py' in gate_text or 'check-modules.py' in gate_text):
         print(f'- Strategy note: `code-layout.json` strategy is `{strategy}`; `check-capabilities.py` and `check-modules.py` emit SKIPPED and do not enforce module-package registries.')
     print('')
     print('## 5. Approval and next-stage inputs')
     approval_text = row.get("approval", "—")
     print(f'- Approval: {approval_text if full else _strip_long_parens(approval_text)}')
-    for item in row.get('next_inputs', []):
-        print(f'- {item if full else _strip_long_parens(item)}')
+    if full:
+        for item in row.get('next_inputs', []):
+            print(f'- {item}')
 
     if missing:
         print('')

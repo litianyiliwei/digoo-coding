@@ -111,8 +111,11 @@
 
 ### Domain Types and Methods
 - Core domain types, invariants, dedicated typed Request/Response DTO/VO classes matching `api/openapi.yaml` (no raw `Map<String, Object>` business payloads and no direct DB `*DO`/`*PO`/`*Entity` controller exposure), and service entry points.
-- **Field Inventory**: `<Entity | Field | Type | Nullable | Constraints | DB Column / Derived Source | API Path>` (every OpenAPI response field must bind to a persisted column, domain attribute, or explicit computed expression—never hardcoded placeholder literals)
-- **ID Vocabulary**: `<Entity | DB Column | OpenAPI Field | Frontend Field | Notes>`
+- **Field Inventory** (verified by `check-field-consistency.py --design-only`; every OpenAPI business field must bind to a real `table.column` or explicit `DERIVED(...)` / `REQUEST_ONLY` source; list cross-layer frontend alias in `Frontend Field` only when renamed):
+
+| Entity | Field | Type | Nullable | Constraints | DB Column / Derived Source | API Path | Frontend Field |
+|---|---|---|---|---|---|---|---|
+| `<Entity>` | `<fieldName>` | `<Type>` | `<Y/N>` | `<constraints>` | `<table>.<column>` or `DERIVED(<expr>)` | `<data.fieldName>` | `<same or alias>` |
 
 ### Errors and Consistency
 - `<Transaction scope, compensation, concurrency control, failure paths>`

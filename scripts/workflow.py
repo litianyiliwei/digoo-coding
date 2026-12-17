@@ -6,7 +6,12 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gate_common import extract_warnings, get_governance_profile, is_lite_optional_path
+from gate_common import (
+    extract_warnings,
+    get_governance_profile,
+    is_lite_optional_path,
+    lite_consolidated_replacement,
+)
 from method_evidence import validate_methods, validate_methods_detailed
 from question_coverage import validate_coverage
 import roadmap_deps
@@ -535,7 +540,7 @@ def missing_declared_outputs(evidence,sid,cid=None,*,ignore_volatile=False):
         p=norm_path(path)
         if ignore_volatile and is_volatile(p):
             return True
-        if gov_profile=='lite' and is_lite_optional_path(p):
+        if gov_profile=='lite' and (is_lite_optional_path(p) or lite_consolidated_replacement(p, ROOT)):
             return True
         if strat in ('footprint','none') and (p.endswith('capabilities.csv') or p.endswith('modules.csv')):
             return True
@@ -2076,6 +2081,35 @@ def cmd_set_approval_policy(args):
     print(f'PREVIOUS_APPROVAL_POLICY={old}')
     return 0
 
+def cmd_set_governance_profile(args):
+    """Set governance_profile (lite | standard) in workflow-state.json without manual JSON edits."""
+    s=load_state()
+    profile=str(args.profile).strip().lower()
+    if profile not in ('lite','standard'):
+        raise ValueError(f'Unknown governance profile: {args.profile}')
+    if all_pending_items(s):
+        raise ValueError('Cannot change governance_profile while reviews are pending; approve or clear them first')
+    manifest=ROOT/'docs/architecture/baseline-manifest.json'
+    if manifest.is_file():
+        try:
+            mdata=json.loads(manifest.read_text(encoding='utf-8'))
+        except Exception:
+            mdata={}
+        if str(mdata.get('overall_status','')).upper()=='FROZEN':
+            raise ValueError('Baseline manifest is FROZEN; open a baseline amendment before changing governance_profile')
+    old=str(s.get('governance_profile') or 'lite')
+    s['governance_profile']=profile
+    s.setdefault('governance_profile_history',[]).append({
+        'from':old,'to':profile,'reason':args.reason,'by':getattr(args,'by','') or '','at':now()})
+    s['last_updated']=now()
+    atomic_json(STATE,s)
+    append_event('governance_profile_set',old=old,new=profile,reason=args.reason)
+    print(f'GOVERNANCE_PROFILE={profile}')
+    print(f'PREVIOUS_GOVERNANCE_PROFILE={old}')
+    if manifest.is_file():
+        print('HINT=Sync governance_profile in docs/architecture/baseline-manifest.json before Stage 03 freeze.')
+    return 0
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__); sub=ap.add_subparsers(dest='cmd',required=True)
     sub.add_parser('status')
@@ -2089,6 +2123,7 @@ def main():
     p=sub.add_parser('check-methods'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
     p=sub.add_parser('check-coverage'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
     p=sub.add_parser('set-approval-policy'); p.add_argument('--policy',required=True,choices=('standard','risk-based')); p.add_argument('--reason',required=True); p.add_argument('--by')
+    p=sub.add_parser('set-governance-profile'); p.add_argument('--profile',required=True,choices=('lite','standard')); p.add_argument('--reason',required=True); p.add_argument('--by')
     p=sub.add_parser('migrate-state'); p.add_argument('--reason',required=True); p.add_argument('--note'); p.add_argument('--reset-step',action='append',default=[],choices=ORDER); p.add_argument('--change-id')
     p=sub.add_parser('recover-state'); p.add_argument('--backup',required=True); p.add_argument('--reason',default='')
     p=sub.add_parser('reopen'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--reason',required=True); p.add_argument('--note'); p.add_argument('--change-id')
@@ -2102,11 +2137,11 @@ def main():
     sub.add_parser('list-changes')
     sub.add_parser('sync-baseline-index')
     args=ap.parse_args()
-    mutating={'transition','request-review','approve','set-project-name','set-approval-policy','migrate-state','recover-state','reopen','skip-stage','reset-state','next-change','abandon-change','archive-change','upgrade-state','start-change','handoff-create','sync-baseline-index'}
+    mutating={'transition','request-review','approve','set-project-name','set-approval-policy','set-governance-profile','migrate-state','recover-state','reopen','skip-stage','reset-state','next-change','abandon-change','archive-change','upgrade-state','start-change','handoff-create','sync-baseline-index'}
     context=state_transaction() if args.cmd in mutating else nullcontext()
     try:
         with context:
-            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'archive-change':cmd_archive_change,'upgrade-state':cmd_upgrade_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
+            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'set-governance-profile':cmd_set_governance_profile,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'archive-change':cmd_archive_change,'upgrade-state':cmd_upgrade_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
     except Exception as exc:
         print(f'ERROR: {exc}',file=sys.stderr); return 2
 if __name__=='__main__': raise SystemExit(main())

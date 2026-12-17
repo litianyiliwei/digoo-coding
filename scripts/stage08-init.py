@@ -143,7 +143,7 @@ def build_work_card(base: Path, change_id: str) -> str:
             "- Context split hint: multi-stack or multi-page — batch Phase 2 via `code-context.py <id> --stack <root>`."
         )
     lines.append(
-        f"- Finish: `verify-before-completion.py {change_id} --static-identity <builder>` -> independent `code-review.md` -> `check-change-footprint.py {change_id}`."
+        f"- Finish: `verify-before-completion.py {change_id} --static-identity <builder>` -> `check-change-footprint.py {change_id}` -> `request-review` (unified independent code review + verification runs in Stage 09)."
     )
     return "\n".join(lines) + "\n"
 

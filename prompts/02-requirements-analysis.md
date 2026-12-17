@@ -8,8 +8,8 @@
 1. `python scripts/workflow.py check-entry --step 02-requirements-analysis`
 2. `python scripts/agent-context.py --stage 02`
 
-Follow `.claude/skills/requirements-analysis/SKILL.md` (`rd-matrix.csv` and `reference-research.md` are optional in `lite`).
+Follow `.claude/skills/requirements-analysis/SKILL.md` (`lite` default uses 4 consolidated files under `templates/product/lite/*`; `standard` uses split `templates/product/*`).
 
 ## Mandatory Deliverable Handoff
-- Run stage gates (`check-requirements.py --strict`, `gen-baseline-index.py --check`, plus `check-reference-research.py` / `check-method-evidence.py` in `standard`), generate evidence (`gen-stage-evidence.py --step 02-requirements-analysis`), run `workflow.py request-review`, render handoff via `render-handoff.py`, and end the turn.
+- Run `python scripts/check-stage.py --step 02`, generate evidence (`gen-stage-evidence.py --step 02-requirements-analysis`), run `workflow.py request-review`, render handoff via `render-handoff.py`, and end the turn.
 - Run `workflow.py approve` and `transition` only after the user explicitly approves.

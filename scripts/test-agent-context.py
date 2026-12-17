@@ -235,11 +235,20 @@ def main() -> int:
         )
         s05 = run(root, "05")
         if (s05.returncode != 0
-                or "## Stage Question Checklist (05-*" not in s05.stdout
-                or "`05-T05-02` DO CRUD & events" not in s05.stdout
-                or "02-T01-01" in s05.stdout
-                or "07-T05-02" in s05.stdout):
-            failures.append("Stage 05 checklist extraction mismatch: " + s05.stdout + s05.stderr)
+                or "Single-command gate: `python scripts/check-stage.py --step 05 --change-id demo`" not in s05.stdout
+                or "--checklist" not in s05.stdout
+                or "`05-T05-02`" in s05.stdout):
+            failures.append("Stage 05 default should omit checklist items and print check-stage command: " + s05.stdout + s05.stderr)
+        s05_full = subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(root), "--stage", "05", "--change", "demo", "--checklist"],
+            capture_output=True, text=True,
+        )
+        if (s05_full.returncode != 0
+                or "## Stage Question Checklist (05-*" not in s05_full.stdout
+                or "`05-T05-02` DO CRUD & events" not in s05_full.stdout
+                or "02-T01-01" in s05_full.stdout
+                or "07-T05-02" in s05_full.stdout):
+            failures.append("Stage 05 --checklist extraction mismatch: " + s05_full.stdout + s05_full.stderr)
 
     # Verify large checklist (>6 items) compacts by default and expands with --checklist,
     # and --extract-ids extracts only matched baseline rows/sections.

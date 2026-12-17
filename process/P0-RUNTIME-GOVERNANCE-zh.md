@@ -37,11 +37,11 @@ python scripts/workflow.py transition --step 01-project-bootstrap --evidence wor
 ### UI 一致性门禁
 
 涉及 UI 的 Change 还必须满足以下条件才允许推进：
-- 06：HTML 优先的 UI 设计。`design/figma-audit.md` 是唯一 UI 契约（设计来源/平台选择、目标框架/转码说明、token 实际值、文字样式、每 PAGE 区块规格、设计代码、断言范围、状态覆盖与决策、需求覆盖矩阵（每个 AC/US 在每个声明平台 FULL 或 N/A + 理由，每个 PAGE 反向映射，覆盖评审 APPROVED）、HTML 渲染量测或 MCP 读取记录、UI 评审 APPROVED）；产出 `design/ui-html/`（默认：按平台自包含 HTML 页面、评审入口、tokens）、`design/figma-code/`（06 转码的 `.vue`/`.tsx` 目标框架设计代码）与 `design/figma-layout.csv`（含平台/视口的断言映射）；`check-figma-audit.py --strict --require-framework` 退出码 0；不使用截图。无 UI 的 Change 先在 `figma-audit.md` 写 `- Design source status: N/A` 与 `- Reason for no UI: <理由>`，`--no-ui` 才通过。
-- 07：`design/ui-actions.csv` 是 `design.md` `### 事件处理` 的机读投影，登记 `figma-code/` 与 `figma-audit.md` 中的每个功能按钮/图标/链接/菜单/标签页；`### 事件处理` 解释 handler 行为并按 `element_id` 引用对应行，不重复动作映射；每个控件映射到 `navigate`（跳转地址+`route_params` 入参）、`api`（`api/openapi.yaml` 中的 operationId），或用户明确确认（确认人+日期）的 `local-only`。既无跳转也无 API 调用的控件必须提交用户确认；`check-ui-actions.py --change <change-id> --strict` 退出码 0。
-- 08：直接移植目标框架设计代码、只补业务逻辑；`design/evidence/code-review.md` 含 `## UI fidelity`，逐 PAGE 有设计来源引用（HTML data-node-id 或 Figma node）、断言元素数/最大偏差、布局证据 `design/evidence/figma-layout-check.json#PAGE-xxx`、差异、结论与审批人；数值直接取自 JSON，仅差异/`UI-DERIVED` PAGE 需人工说明；`check-figma-layout.py` 与 `check-design-tokens.py` 退出码 0；`check-code-review.py --strict` 退出码 0。
-- 09：`independent-verification.json` 含 `layout_checks`，逐 PAGE 覆盖断言元素数/最大偏差/容差/缺失元素/判定/证据并独立重跑 `check-figma-layout.py --out design/evidence/independent-figma-layout-check.json`（08 已批准的 `figma-layout-check.json` 只读）；`check-independent-verification.py` 退出码 0；有 `differences` 但未 `deviation_approved` 不得 PASS。
-- 10：`acceptance.md` 含 `## UI acceptance`，逐 PAGE 由设计负责人签收；无差异 PAGE 按机器证据批量签收，差异/`UI-DERIVED` PAGE 并排核对；`check-acceptance.py` 退出码 0。
+- 06：HTML-SSOT UI 设计（`design/ui-html/tokens.css` + `<platform>/PAGE-00N.html` + DOM 量测的 `design/figma-layout.csv`；上游 Figma→HTML 转换保真度由 Figma 等厂商 skill 保证，本工具包不做 Figma 与 HTML 的比对）。`design/figma-audit.md`（`lite` 下使用精简 `figma-audit-lite.md`，免手抄 token/字体表，支持内联 6 维度一致性检查）+ `design/ui-html/` + `design/figma-layout.csv`（`standard` 另含 `design/figma-code/`）；`check-figma-audit.py --strict` 退出码 0；不使用截图。无 UI 的 Change 先在 `figma-audit.md` 写 `- Design source status: N/A` 与 `- Reason for no UI: <理由>`，`--no-ui` 才通过。
+- 07：`design/ui-actions.csv`（精简 12 列模式，兼容旧版 16–20 列）覆盖 `design/ui-html/`（或 `figma-code/`）与 `figma-layout.csv` 中的**所有交互控件**以及每页强制的**页面数据初始化（`element_type=lifecycle`）**；`figma-layout.csv` 的 `dom_selector` 对 HTML 节点 ID 自动解析为 `[data-node-id="..."]`；每个控件映射到 `navigate`、`api`（存在于 `api/openapi.yaml`）、`local-ui` 或用户明确确认的 `local-only`；`check-ui-actions.py --change <change-id> --strict` 退出码 0。
+- 08：纯 Builder 实现，与 `design/ui-html/` 及 `tokens.css` 完全对齐并完成真实接线；运行 `check-figma-layout.py`、`check-design-tokens.py`（直接比对 `design/ui-html/tokens.css`）与 `verify-before-completion.py`；所有模式下的独立代码审查（`code-review.md`）均合并至阶段 09。
+- 09：所有模式（`lite` 与 `standard`）均为单一统一独立只读会话，合并完成深度代码审查（`design/evidence/code-review.md` 含数值化 `## UI fidelity`，经 `check-code-review.py --strict` 校验，并审批挂起的 `footprint-delta.json`）与黑盒独立验证（重跑 `check-figma-layout.py --out design/evidence/independent-figma-layout-check.json`、`check-ui-wiring.py --independent`、`check-test-execution.py --independent`，通过 `gen-verification-bundle.py` 自动聚合，经 `check-independent-verification.py` 校验）。
+- 10：通过 `gen-acceptance.py` 从阶段 09 PASS 证据生成 `acceptance.md`，逐 PAGE 签收 `## UI acceptance`，`check-acceptance.py` 退出码 0。
 - 07/08 默认离线消费 06 导出包；仅在设计来源变化或页面有歧义时按页批量重读（串行、避免限流）。缺失上述任一 UI 证据时，不得 transition 或归档。
 
 ### 接口边界门禁
@@ -222,11 +222,12 @@ python scripts/workflow.py handoff-verify --manifest workflow/handoffs/<change-i
 - 下游核验对这类产物只要求文件仍存在，不比较原始哈希；未被后续阶段声明的产物仍严格比对 SHA-256。
 - 该标记由 `transition` 与 `handoff-create` 根据 `STEP-ARTIFACT-CONTRACTS.json` 自动生成，不允许手工声明。
 
-## 3. 独立 Verifier
+## 3. 统一独立代码审查与验证（阶段 09 — 全模式适用）
 
-阶段 08 Builder 完成后，必须执行阶段 `09-independent-verification`，然后才能进入阶段 10 人工验收。Verifier 使用与 Builder 不同的 Agent/独立会话标识，以只读方式检查代码和设计，只允许写报告；结构化证据必须记录 `verifier_identity` 与 `builder_identity` 且二者不同；不得修复实现或测试。
+阶段 08 Builder 完成后，所有模式（`lite` 与 `standard`）下均必须执行阶段 `09-independent-verification`，然后才能进入阶段 10 人工验收。单一独立只读 Agent/会话（与 Builder 身份不同）同时完成深度代码审查（`design/evidence/code-review.md`）与黑盒独立验证（`independent-verification.json` + `independent-verification-report.md`，通过 `scripts/gen-verification-bundle.py` 自动聚合）；只允许写审查/验证报告及审批合理的 `footprint-delta.json`，不得修改实现或测试代码。
 
 输出：
+- `openspec/changes/<change-id>/design/evidence/code-review.md`
 - `openspec/changes/<change-id>/design/evidence/independent-verification-report.md`
 - `openspec/changes/<change-id>/design/evidence/independent-verification.json`
 

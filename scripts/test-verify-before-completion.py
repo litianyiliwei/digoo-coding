@@ -841,6 +841,26 @@ class VerifyBeforeCompletionTests(unittest.TestCase):
         self.assertEqual(proc_pass.returncode, 0, proc_pass.stdout + proc_pass.stderr)
         self.assertEqual(json.loads(ev_path.read_text(encoding="utf-8"))["verdict"], "PASS")
 
+        # Cross-layer field consistency gate (7c) also ran and blocks DB/DTO mismatch
+        fc_ev_path = self.root / "openspec" / "changes" / change_id / "design" / "evidence" / "field-consistency-check.json"
+        self.assertTrue(fc_ev_path.is_file(), "field-consistency-check.json was not written")
+        self._write(
+            "sql/V1__groups.sql",
+            "CREATE TABLE sys_group (id BIGINT PRIMARY KEY, type VARCHAR(32));\n",
+        )
+        self._write(
+            "backend/models.py",
+            'class GroupModel(Base):\n'
+            '    __tablename__ = "sys_group"\n'
+            '    id = Column(Integer, primary_key=True)\n'
+            '    type = Column(String)\n'
+            '    memo = Column(String)\n',
+        )
+        proc_fc_fail = self._run_verify(change_id, "--skip-smoke", "--skip-static")
+        self.assertEqual(proc_fc_fail.returncode, 1, proc_fc_fail.stdout + proc_fc_fail.stderr)
+        self.assertEqual(json.loads(fc_ev_path.read_text(encoding="utf-8"))["verdict"], "FAIL")
+        self.assertIn("sys_group.memo", proc_fc_fail.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

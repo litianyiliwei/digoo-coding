@@ -530,8 +530,7 @@ def check_ui(change: str, sections, frontend_body: str, errors: list[str], warni
 
     layout = ROOT / "openspec/changes" / change / "design/figma-layout.csv"
     if not layout.is_file():
-        if profile != "lite":
-            errors.append("UI Change missing design/figma-layout.csv")
+        errors.append("UI Change missing design/figma-layout.csv (required in both lite and standard profiles to guarantee full UI fidelity)")
     else:
         with layout.open(newline="", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
@@ -552,9 +551,16 @@ def check_ui(change: str, sections, frontend_body: str, errors: list[str], warni
                     where = f"{row.get('page_id','?')}/{row.get('element_id','?')}"
                     route = (row.get("route") or "").strip()
                     selector = (row.get("dom_selector") or "").strip()
+                    node_id = (row.get("figma_node_id") or "").strip()
+                    has_html_node_id = bool(
+                        node_id
+                        and node_id.upper() not in {"PENDING", "N/A", "NONE"}
+                        and not re.fullmatch(r"\d+\s*:\s*\d+", node_id)
+                        and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]*", node_id)
+                    )
                     if not route or route.upper() == "PENDING":
                         errors.append(f"{where}: route is not filled by 07")
-                    if not selector or selector.upper() == "PENDING":
+                    if (not selector or selector.upper() in {"PENDING", "AUTO"}) and not has_html_node_id:
                         errors.append(f"{where}: dom_selector is not filled by 07")
 
     actions = ROOT / "openspec/changes" / change / "design/ui-actions.csv"

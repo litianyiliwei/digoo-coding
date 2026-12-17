@@ -517,28 +517,37 @@ has_figma_code_files = CODE_DIR.is_dir() and any(
     p.suffix.lower() in {".tsx", ".jsx", ".vue"} for p in CODE_DIR.glob("PAGE-*.*")
 )
 lite_skip_code = (profile == "lite" and html_source and not has_figma_code_files and not CODE_README.is_file())
-lite_skip_layout = (profile == "lite" and not LAYOUT.is_file())
+lite_html_ssot = (profile == "lite" and html_source)
 
-required_sections = [
-    ("## 设计来源与选择", "## Design Source and Selection"),
-    ("## 设计令牌（实际值）", "## Design Tokens (Actual Values)"),
-    ("## 文字样式（实际值）", "## Text Styles (Actual Values)"),
-    ("## PAGE 与节点", "## PAGEs and Nodes"),
-    ("## PAGE 关键规格", "## PAGE Key Specifications"),
-    ("## 状态覆盖", "## State Coverage"),
-    ("## 资产清单", "## Asset List"),
-    ("## 差异与待确认", "## Differences and Pending Confirmation"),
-    ("## UI 评审", "## UI Review"),
-]
+if lite_html_ssot:
+    required_sections = [
+        ("## 设计来源与选择", "## Design Source and Selection"),
+        ("## PAGE 与节点", "## PAGEs and Nodes"),
+        ("## 状态覆盖", "## State Coverage"),
+        ("## 差异与待确认", "## Differences and Pending Confirmation"),
+        ("## UI 评审", "## UI Review"),
+    ]
+    source_sections = [("## HTML 读取记录", "## HTML Read Records")]
+else:
+    required_sections = [
+        ("## 设计来源与选择", "## Design Source and Selection"),
+        ("## 设计令牌（实际值）", "## Design Tokens (Actual Values)"),
+        ("## 文字样式（实际值）", "## Text Styles (Actual Values)"),
+        ("## PAGE 与节点", "## PAGEs and Nodes"),
+        ("## PAGE 关键规格", "## PAGE Key Specifications"),
+        ("## 状态覆盖", "## State Coverage"),
+        ("## 断言范围", "## Assertion Scope"),
+        ("## 资产清单", "## Asset List"),
+        ("## 差异与待确认", "## Differences and Pending Confirmation"),
+        ("## UI 评审", "## UI Review"),
+    ]
+    source_sections = (
+        [("## HTML 设计稿", "## HTML Design Docs"), ("## HTML 读取记录", "## HTML Read Records")]
+        if html_source
+        else [("## MCP 读取记录", "## MCP Read Records")]
+    )
 if not lite_skip_code:
     required_sections.append(("## 设计代码", "## Design Code"))
-if not lite_skip_layout:
-    required_sections.append(("## 断言范围", "## Assertion Scope"))
-source_sections = (
-    [("## HTML 设计稿", "## HTML Design Docs"), ("## HTML 读取记录", "## HTML Read Records")]
-    if html_source
-    else [("## MCP 读取记录", "## MCP Read Records")]
-)
 for zh, en in required_sections + source_sections:
     if zh not in text and en not in text:
         errors.append(f"missing section: {zh} / {en}")
@@ -584,7 +593,8 @@ else:
     required_inputs.append(("Design MCP", tuple(mcp_aliases)))
 input_section = section_any(text, *INPUT_SEC)
 if not input_section:
-    errors.append(f"missing section: {INPUT_SEC[0]} / {INPUT_SEC[1]}")
+    if not lite_html_ssot:
+        errors.append(f"missing section: {INPUT_SEC[0]} / {INPUT_SEC[1]}")
 else:
     missing_inputs = [
         label for label, aliases in required_inputs
@@ -632,43 +642,59 @@ if mcp_direct_source or provenance_mcp:
 # --- Token actual values ---
 token_section = section_any(text, *TOKEN_SEC)
 token_rows = table_rows(token_section, skip_first=("变量", "Variable", "Token", "变量名"))
-if not token_rows:
+color_rows = []
+px_rows = []
+if not token_rows and lite_html_ssot:
+    # In lite HTML-first mode, design/ui-html/tokens.css is the token SSOT (no need to hand-copy tables).
+    tokens_css = HTML_DIR / "tokens.css"
+    css_blob = tokens_css.read_text(encoding="utf-8", errors="replace") if tokens_css.is_file() else ""
+    css_vars = re.findall(r"--([A-Za-z0-9_-]+)\s*:\s*([^;]+);", css_blob)
+    color_rows = [(n, v) for n, v in css_vars if re.search(r"#[0-9a-fA-F]{3,8}", v)]
+    px_rows = [(n, v) for n, v in css_vars if re.search(r"\d+(?:\.\d+)?px", v)]
+    if not color_rows:
+        errors.append("lite HTML-first requires design/ui-html/tokens.css with at least 1 hex color CSS custom property (or ## Design Tokens table)")
+    if not px_rows:
+        errors.append("lite HTML-first requires design/ui-html/tokens.css with at least 1 px CSS custom property (or ## Design Tokens table)")
+elif not token_rows:
     errors.append("设计令牌至少需要 1 条实际值（颜色/间距/圆角等），变量名和数量不算规格")
-elif len(token_rows) < 3:
-    advisories.append(f"设计令牌仅 {len(token_rows)} 条实际值；建议覆盖颜色/间距/圆角至少 3 条")
-color_rows = [r for r in token_rows if len(r) >= 3 and re.search(r"#[0-9a-fA-F]{3,8}", r[2])]
-px_rows = [r for r in token_rows if len(r) >= 3 and re.search(r"\d+(?:\.\d+)?px", r[2])]
-if not color_rows:
-    errors.append("设计令牌必须至少包含 1 条带 hex 的颜色实际值")
-elif len(color_rows) < 2:
-    advisories.append("设计令牌仅 1 条 hex 颜色实际值；建议至少 2 条（主色/文字色等）")
-if not px_rows:
-    errors.append("设计令牌必须至少包含 1 条带 px 的间距/圆角/尺寸实际值")
-for cells in token_rows:
-    if len(cells) < 4 or not cells[0] or not cells[2] or not cells[3]:
-        errors.append(f"设计令牌行不完整（变量/类型/实际值/CSS 映射）: {cells}")
-    elif "COLOR" in cells[1].upper() and not re.search(r"#[0-9a-fA-F]{3,8}", cells[2]):
-        errors.append(f"颜色令牌缺少 hex 实际值: {cells[0]}")
-    elif not re.findall(r"--[A-Za-z0-9_-]+", cells[3]):
-        errors.append(f"令牌缺少 CSS 变量映射: {cells[0]}")
+else:
+    if len(token_rows) < 3:
+        advisories.append(f"设计令牌仅 {len(token_rows)} 条实际值；建议覆盖颜色/间距/圆角至少 3 条")
+    color_rows = [r for r in token_rows if len(r) >= 3 and re.search(r"#[0-9a-fA-F]{3,8}", r[2])]
+    px_rows = [r for r in token_rows if len(r) >= 3 and re.search(r"\d+(?:\.\d+)?px", r[2])]
+    if not color_rows:
+        errors.append("设计令牌必须至少包含 1 条带 hex 的颜色实际值")
+    elif len(color_rows) < 2:
+        advisories.append("设计令牌仅 1 条 hex 颜色实际值；建议至少 2 条（主色/文字色等）")
+    if not px_rows:
+        errors.append("设计令牌必须至少包含 1 条带 px 的间距/圆角/尺寸实际值")
+    for cells in token_rows:
+        if len(cells) < 4 or not cells[0] or not cells[2] or not cells[3]:
+            errors.append(f"设计令牌行不完整（变量/类型/实际值/CSS 映射）: {cells}")
+        elif "COLOR" in cells[1].upper() and not re.search(r"#[0-9a-fA-F]{3,8}", cells[2]):
+            errors.append(f"颜色令牌缺少 hex 实际值: {cells[0]}")
+        elif not re.findall(r"--[A-Za-z0-9_-]+", cells[3]):
+            errors.append(f"令牌缺少 CSS 变量映射: {cells[0]}")
 
 # --- Typography actual values ---
 type_section = section_any(text, *TYPE_SEC)
 type_rows = table_rows(type_section, skip_first=("样式", "Style", "Text style"))
 if not type_rows:
-    errors.append("文字样式至少需要 1 条实际值（字体/字重/字号/行高/字距）")
-elif len(type_rows) < 3:
-    advisories.append(f"文字样式仅 {len(type_rows)} 条实际值；建议覆盖标题/正文/辅助文字至少 3 条")
-for cells in type_rows:
-    if len(cells) < 6:
-        errors.append(f"文字样式行不完整: {cells}")
-        continue
-    if "Noto Sans SC" not in cells[1] and cells[1] in ("", "PENDING"):
-        errors.append(f"文字样式缺少字体族: {cells[0]}")
-    if not re.search(r"\d+px", cells[3]):
-        errors.append(f"文字样式缺少字号 px: {cells[0]}")
-    if not re.search(r"\d{3}", cells[2]):
-        errors.append(f"文字样式缺少字重: {cells[0]}")
+    if not lite_html_ssot:
+        errors.append("文字样式至少需要 1 条实际值（字体/字重/字号/行高/字距）")
+else:
+    if len(type_rows) < 3:
+        advisories.append(f"文字样式仅 {len(type_rows)} 条实际值；建议覆盖标题/正文/辅助文字至少 3 条")
+    for cells in type_rows:
+        if len(cells) < 6:
+            errors.append(f"文字样式行不完整: {cells}")
+            continue
+        if "Noto Sans SC" not in cells[1] and cells[1] in ("", "PENDING"):
+            errors.append(f"文字样式缺少字体族: {cells[0]}")
+        if not re.search(r"\d+px", cells[3]):
+            errors.append(f"文字样式缺少字号 px: {cells[0]}")
+        if not re.search(r"\d{3}", cells[2]):
+            errors.append(f"文字样式缺少字重: {cells[0]}")
 
 # --- PAGE rows (source-specific reference) ---
 page_section = section_any(text, *PAGE_SEC)
@@ -765,18 +791,19 @@ if target_platforms:
 
 # --- Per-PAGE specs ---
 spec_section = section_any(text, *SPEC_SEC)
-for pid in pages:
-    heading = f"### {pid}"
-    if heading not in spec_section:
-        errors.append(f"PAGE 关键规格 missing heading: {heading}")
-        continue
-    start = spec_section.find(heading)
-    end = spec_section.find("\n### ", start + len(heading))
-    sub = spec_section[start:end if end >= 0 else len(spec_section)]
-    if len(table_rows(sub)) < 3 and not (profile == "lite" and html_source):
-        errors.append(f"{pid}: PAGE 关键规格 needs at least 3 block rows with geometry/layout")
-    if not re.search(r"w\s*=\s*\d+|width\s*[:=]\s*\d+|\d+\s*×\s*\d+", sub):
-        errors.append(f"{pid}: PAGE 关键规格 missing concrete dimensions")
+if spec_section or not lite_html_ssot:
+    for pid in pages:
+        heading = f"### {pid}"
+        if heading not in spec_section:
+            errors.append(f"PAGE 关键规格 missing heading: {heading}")
+            continue
+        start = spec_section.find(heading)
+        end = spec_section.find("\n### ", start + len(heading))
+        sub = spec_section[start:end if end >= 0 else len(spec_section)]
+        if len(table_rows(sub)) < 3 and not (profile == "lite" and html_source):
+            errors.append(f"{pid}: PAGE 关键规格 needs at least 3 block rows with geometry/layout")
+        if not re.search(r"w\s*=\s*\d+|width\s*[:=]\s*\d+|\d+\s*×\s*\d+", sub):
+            errors.append(f"{pid}: PAGE 关键规格 missing concrete dimensions")
 
 # --- States: default required; no reference image requirement ---
 state_section = section_any(text, *STATE_SEC)
@@ -794,8 +821,8 @@ for pid in pages:
         has_frame = "是" in cells[2] or "yes" in cells[2].lower()
         if not has_frame:
             decision = " ".join(cells[2:])
-            if not any(k in decision.lower() for k in ("决策", "审批", "decision", "approv")):
-                errors.append(f"{pid}/{cells[1]}: state without a design frame needs an explicit 07 decision/approval")
+            if not any(k in decision.lower() for k in ("决策", "审批", "decision", "approv", "ui-derived", "routine")):
+                errors.append(f"{pid}/{cells[1]}: state without a design frame needs an explicit 07 decision/approval or UI-DERIVED (routine)")
 
 # --- Design code + compact layout assertion contract ---
 code_text_by_page = {}
@@ -812,12 +839,14 @@ if not lite_skip_code:
             code_text_by_page[pid] = code_file.read_text(encoding="utf-8")
 
 layout_required = LAYOUT_REQUIRED_NEW if require_framework else LAYOUT_REQUIRED
-layout = None if lite_skip_layout else load_csv(LAYOUT, layout_required, "figma-layout.csv")
-if not lite_skip_layout:
-    if layout is None:
-        errors.append(f"missing assertion mapping: {LAYOUT.relative_to(ROOT)}")
-    elif layout and "__error__" in layout[0]:
-        errors.append(layout[0]["__error__"])
+layout = load_csv(LAYOUT, layout_required, "figma-layout.csv")
+if layout is None:
+    errors.append(
+        f"missing assertion mapping: {LAYOUT.relative_to(ROOT)} "
+        "(UI Changes must always provide design/figma-layout.csv so Stage 08/09 can verify full UI fidelity)"
+    )
+elif layout and "__error__" in layout[0]:
+    errors.append(layout[0]["__error__"])
 
 layout_pairs = set()
 if layout and not (layout and "__error__" in layout[0]):
@@ -984,10 +1013,9 @@ else:
                 if plat != "all" and page_plat and plat != page_plat:
                     errors.append(f"Requirements Coverage {req}: platform {plat!r} does not match PAGE {pid} platform {page_plat!r}")
                 page_part = pid
-                if not lite_skip_layout:
-                    for eid in re.findall(r"PAGE-\d{3}-E\d+", page_cell):
-                        if eid.rsplit("-", 1)[0] == page_part and (page_part, eid) not in layout_pairs:
-                            errors.append(f"Requirements Coverage {req}: block {eid} has no figma-layout.csv assertion row")
+                for eid in re.findall(r"PAGE-\d{3}-E\d+", page_cell):
+                    if eid.rsplit("-", 1)[0] == page_part and (page_part, eid) not in layout_pairs:
+                        errors.append(f"Requirements Coverage {req}: block {eid} has no figma-layout.csv assertion row")
             req_rows.setdefault(req, []).append((plat, cov, notes))
         for req in sorted(us_ids | ac_ids):
             rows_for = req_rows.get(req, [])
@@ -1006,8 +1034,11 @@ else:
 # --- HTML design records (HTML source only) ---
 if html_source:
     html_docs = section_any(text, *HTML_DOCS_SEC)
-    if "ui-html/" not in html_docs or ".html" not in html_docs.lower():
-        errors.append("## HTML Design Docs must name the design directory and its HTML review entry")
+    if (html_docs or not lite_html_ssot) and ("ui-html/" not in html_docs or ".html" not in html_docs.lower()):
+        errors.append(
+            "## HTML Design Docs must name the design directory and its HTML review entry "
+            "(Expected: reference `design/ui-html/index.html` and `<platform>/PAGE-00N.html`)"
+        )
     records_section = section_any(text, *HTML_RECORDS_SEC)
     records = table_rows(records_section, skip_first=("步骤/命令", "Step/Command", "Step", "Command"))
     successful = []
@@ -1019,7 +1050,8 @@ if html_source:
             successful.append(cells)
     if not successful:
         errors.append(
-            "HTML Read Records need at least one successful render/measure record for the HTML design files"
+            "HTML Read Records need at least one successful render/measure record for the HTML design files "
+            "(Expected: headless render/DOM measure row with Status=Success to verify design/figma-layout.csv geometry)"
         )
     if provenance_mcp:
         tool_pattern = re.escape(design_tool) if design_tool else r"mcp"
@@ -1032,8 +1064,8 @@ if html_source:
         if not conversion:
             label = f"{design_tool_raw}-to-HTML" if design_tool_raw else "Design-MCP-to-HTML"
             errors.append(
-                f"{label} provenance requires a successful MCP read/conversion record "
-                "under HTML Read Records"
+                f"{label} provenance requires a successful MCP read/conversion record under HTML Read Records "
+                f"(Expected row naming `{design_tool_raw or 'MCP'}` + read/convert + Status=Success)"
             )
 
 code_section = section_any(text, *CODE_SEC)
@@ -1078,7 +1110,7 @@ if not lite_skip_code:
                         f"figma-code/ contains {sorted(actual)} but 目标框架 requires {sorted(expected)}"
                     )
 assertion_section = section_any(text, *ASSERT_SEC)
-if not lite_skip_layout and "figma-layout.csv" not in assertion_section:
+if (assertion_section or not lite_html_ssot) and "figma-layout.csv" not in assertion_section:
     errors.append("## 断言范围 / ## Assertion Scope must reference figma-layout.csv")
 
 # --- Assets: only real image/SVG files; reference screenshots are not assets ---
@@ -1150,16 +1182,29 @@ if not re.search(r"^- (?:UI 评审状态|UI review status)[:：]\s*APPROVED\s*$"
 if not re.search(r"^- (?:评审人|Reviewer)[:：]\s*.+$", ui_section, re.M):
     errors.append("UI Review is missing '- 评审人：' / '- Reviewer: '")
 m = re.search(r"^- (?:评审证据|Review evidence)[:：]\s*(.+)$", ui_section, re.M)
+has_inline_consistency = bool(section_any(text, *CONSISTENCY_SEC))
 if not m:
-    errors.append("UI Review is missing '- 评审证据：' / '- Review evidence: '")
+    if has_inline_consistency:
+        consistency_conclusion, rev_errors, rev_advisories = validate_ui_review_consistency(
+            AUDIT, require_check=require_framework
+        )
+        errors.extend(rev_errors)
+        advisories.extend(rev_advisories)
+    else:
+        errors.append("UI Review is missing '- 评审证据：' / '- Review evidence: '")
 else:
     ev = m.group(1).strip()
-    ev_clean = ev.strip("`").strip()
-    review_path = resolve_asset(ev) or (
-        (base / ev_clean) if (base / ev_clean).is_file() else (
-            (ROOT / ev_clean) if (ROOT / ev_clean).is_file() else None
+    ev_clean = ev.split("(", 1)[0].strip().strip("`").strip()
+    if ev_clean.lower() in {"inline", "self"} or ev_clean.endswith("figma-audit.md"):
+        review_path = AUDIT
+    else:
+        review_path = resolve_asset(ev) or (
+            (base / ev_clean) if (base / ev_clean).is_file() else (
+                (ROOT / ev_clean) if (ROOT / ev_clean).is_file() else None
+            )
         )
-    )
+        if not review_path and has_inline_consistency:
+            review_path = AUDIT
     if not review_path:
         errors.append(f"UI review evidence file does not exist: {ev}")
     else:

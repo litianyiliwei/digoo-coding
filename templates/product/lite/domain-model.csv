@@ -1,0 +1,2 @@
+data_object_id,data_object_name,definition,key_attributes,owner_role,source_nodes,consumer_nodes,access_roles,status
+DO-001,PENDING,PENDING,PENDING,ROLE-001,NODE-001-01,NODE-001-01,ROLE-001:CRUD,DRAFT

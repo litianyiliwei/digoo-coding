@@ -94,11 +94,28 @@ def check_required_files(root: Path, *, strict: bool = False) -> int:
     missing = False
     placeholders = False
     profile = _governance_profile(root)
+    checked_consolidated: set[str] = set()
     for rel in REQUIRED_FILES:
         path = root / rel
         if not path.is_file() or path.stat().st_size == 0:
-            if profile == "lite" and _is_lite_optional(rel):
-                continue
+            if profile == "lite":
+                if _is_lite_optional(rel):
+                    continue
+                replacement = gm.lite_consolidated_replacement(rel, root) if gm is not None else None
+                if replacement:
+                    rep_path = root / replacement
+                    if replacement not in checked_consolidated and rep_path.is_file() and rep_path.stat().st_size > 0:
+                        checked_consolidated.add(replacement)
+                        try:
+                            rep_content = rep_path.read_text(encoding="utf-8", errors="replace")
+                        except OSError as exc:
+                            print(f"ERROR READ: {replacement}: {exc}")
+                            missing = True
+                        else:
+                            if has_placeholder(rep_content):
+                                print(f"WARN PLACEHOLDER: {replacement}")
+                                placeholders = True
+                    continue
             print(f"ERROR MISSING: {rel}")
             missing = True
             continue

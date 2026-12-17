@@ -113,8 +113,20 @@ def save_json(path: Path, value):
     tmp.replace(path)
 
 
+def _registry_optional_in_lite(manifest) -> bool:
+    """True when lite profile omits constraint-registry.json (no registry path or file absent)."""
+    if governance_profile(manifest) != "lite":
+        return False
+    reg_cfg = manifest.get("constraint_registry") or {}
+    reg_path = str(reg_cfg.get("path") or "").strip()
+    return (not reg_path) or (not REGISTRY.is_file())
+
+
 def read_inputs():
-    return load_json(MANIFEST), load_json(REGISTRY)
+    manifest = load_json(MANIFEST)
+    if _registry_optional_in_lite(manifest):
+        return manifest, {"schema_version": "1.0", "registry_version": "0.1.0", "constraints": []}
+    return manifest, load_json(REGISTRY)
 
 
 def domain_fingerprints(manifest, registry):
@@ -212,7 +224,8 @@ def validate_registry(manifest, registry, require_frozen=False):
         if require_frozen and c.get("status") == "DRAFT":
             errors.append(f"{cid}: DRAFT constraint cannot be part of a frozen project baseline")
     if require_frozen and not any(c.get("status") == "ACTIVE" for c in constraints):
-        errors.append("frozen baseline must contain at least one ACTIVE constraint")
+        if not _registry_optional_in_lite(manifest):
+            errors.append("frozen baseline must contain at least one ACTIVE constraint")
     return errors
 
 
@@ -279,16 +292,17 @@ def validate_manifest(manifest, registry, require_frozen=False):
             except Exception as exc:
                 errors.append(f"{domain}: invalid approval evidence path: {exc}")
     reg = manifest.get("constraint_registry") or {}
-    if reg.get("path") != "docs/architecture/constraint-registry.json":
-        errors.append("constraint_registry.path must be docs/architecture/constraint-registry.json")
-    reg_hash = reg.get("sha256", "")
-    if reg_hash:
-        if not HEX.match(str(reg_hash)):
-            errors.append("constraint_registry.sha256 is not a valid SHA-256")
-        elif manifest.get("status") == "FROZEN" and not digest_matches(reg_hash, REGISTRY):
-            errors.append("constraint registry drift: docs/architecture/constraint-registry.json")
-    elif require_frozen or manifest.get("status") == "FROZEN":
-        errors.append("frozen baseline requires constraint_registry.sha256")
+    if not _registry_optional_in_lite(manifest):
+        if reg.get("path") != "docs/architecture/constraint-registry.json":
+            errors.append("constraint_registry.path must be docs/architecture/constraint-registry.json")
+        reg_hash = reg.get("sha256", "")
+        if reg_hash:
+            if not HEX.match(str(reg_hash)):
+                errors.append("constraint_registry.sha256 is not a valid SHA-256")
+            elif manifest.get("status") == "FROZEN" and not digest_matches(reg_hash, REGISTRY):
+                errors.append("constraint registry drift: docs/architecture/constraint-registry.json")
+        elif require_frozen or manifest.get("status") == "FROZEN":
+            errors.append("frozen baseline requires constraint_registry.sha256")
     if manifest.get("status") == "FROZEN":
         approval = manifest.get("approval") or {}
         for field in ("approver", "approved_at", "evidence"):
@@ -603,7 +617,8 @@ def cmd_refresh_hashes(args):
             p = safe_file(item["path"])
             if not p.is_file(): raise ValueError(f"missing baseline file: {item['path']}")
             item["sha256"] = sha256_canonical(p)
-    manifest.setdefault("constraint_registry", {})["sha256"] = sha256_canonical(REGISTRY)
+    if not _registry_optional_in_lite(manifest):
+        manifest.setdefault("constraint_registry", {})["sha256"] = sha256_canonical(REGISTRY)
     save_json(MANIFEST, manifest)
     print("BASELINE_HASHES_REFRESHED")
     return 0
@@ -687,7 +702,8 @@ def cmd_freeze(args):
                 if not p.is_file():
                     raise ValueError(f"missing baseline file: {item['path']}")
                 item["sha256"] = sha256_canonical(p)
-        candidate_manifest.setdefault("constraint_registry", {})["sha256"] = _sha256_canonical_bytes(_json_bytes(candidate_registry))
+        if not _registry_optional_in_lite(candidate_manifest):
+            candidate_manifest.setdefault("constraint_registry", {})["sha256"] = _sha256_canonical_bytes(_json_bytes(candidate_registry))
     candidate_manifest["status"] = "FROZEN"
     candidate_manifest["approval"] = {"approver": args.approved_by, "approved_at": args.approved_at, "evidence": args.evidence}
     if getattr(args, "promote_drafts", False):
@@ -704,7 +720,7 @@ def cmd_freeze(args):
         print("FREEZE_BLOCKED")
         for error in errors: print(" - " + error)
         return 1
-    if getattr(args, "promote_drafts", False):
+    if getattr(args, "promote_drafts", False) and not _registry_optional_in_lite(candidate_manifest):
         save_json(REGISTRY, candidate_registry)
     save_json(MANIFEST, candidate_manifest)
     sync_workflow_state()

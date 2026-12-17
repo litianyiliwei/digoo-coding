@@ -32,6 +32,24 @@ LAYOUT_REQUIRED = [
     "text_content", "font_size", "font_weight", "notes",
 ]
 PAGE_RE = re.compile(r"PAGE-\d{3}")
+HTML_NODE_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]*$")
+FIGMA_COLON_NODE_RE = re.compile(r"^\d+\s*:\s*\d+$")
+
+
+def resolve_dom_selector(raw_selector: str, figma_node_id: str) -> str:
+    """Resolve explicit dom_selector or auto-derive ``[data-node-id="..."]`` for HTML node IDs."""
+    sel = (raw_selector or "").strip()
+    if sel and sel.upper() not in {"PENDING", "AUTO"}:
+        return sel
+    nid = (figma_node_id or "").strip()
+    if (
+        nid
+        and nid.upper() not in {"PENDING", "N/A", "NONE"}
+        and not FIGMA_COLON_NODE_RE.fullmatch(nid)
+        and HTML_NODE_ID_RE.fullmatch(nid)
+    ):
+        return f'[data-node-id="{nid}"]'
+    return ""
 
 
 class Blocked(Exception):
@@ -381,8 +399,10 @@ def main():
             fail(f"FAIL: invalid page_id in figma-layout.csv: {pid!r}", 1)
         if not row["route"] or row["route"].upper() == "PENDING":
             fail(f"FAIL: {pid}/{row['element_id']} has no route (07 must fill it)", 1)
-        if not row["dom_selector"] or row["dom_selector"].upper() == "PENDING":
-            fail(f"FAIL: {pid}/{row['element_id']} has no dom_selector (07 must fill it)", 1)
+        resolved_selector = resolve_dom_selector(row.get("dom_selector", ""), row.get("figma_node_id", ""))
+        if not resolved_selector:
+            fail(f"FAIL: {pid}/{row['element_id']} has no dom_selector (07 must fill it or use an HTML data-node-id)", 1)
+        row["dom_selector"] = resolved_selector
         if row["assert_geometry"].upper() not in {"Y", "N"}:
             fail(f"FAIL: {pid}/{row['element_id']} assert_geometry must be Y/N", 1)
         if row["assert_text"].upper() not in {"Y", "N"}:

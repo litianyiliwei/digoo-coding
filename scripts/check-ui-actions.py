@@ -55,11 +55,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-REQUIRED_COLUMNS = [
+LEGACY_REQUIRED_COLUMNS = [
     "page_id", "element_id", "figma_node_id", "element_type", "label", "event",
     "action_type", "route", "route_params", "operation_id", "handler", "test_id",
     "confirmation", "approver", "confirmed_at", "notes",
 ]
+COMPACT_REQUIRED_COLUMNS = [
+    "page_id", "element_id", "element_type", "label", "event",
+    "action_type", "target", "feedback", "notes",
+]
+REQUIRED_COLUMNS = COMPACT_REQUIRED_COLUMNS
+INLINE_CONFIRMED_RE = re.compile(
+    r"(?:CONFIRMED|APPROVED|用户已确认|已确认)[:：]\s*([^@\s,;]+)\s*@\s*(\d{4}-\d{2}-\d{2})",
+    re.I,
+)
 ELEMENT_TYPES = {
     "button", "dropdown", "select", "menu", "tab", "icon", "link",
     "form", "table", "pagination", "switch", "modal", "upload", "lifecycle", "other",
@@ -103,6 +112,58 @@ def is_confirmed(value: str) -> bool:
     if any(word in text for word in ("待", "未", "pending", "unconfirmed", "tbd")):
         return False
     return any(word in text for word in ("用户已确认", "已确认", "confirmed", "approved"))
+
+
+def normalize_action_row(row: dict[str, str], *, compact: bool) -> dict[str, str]:
+    """Normalize compact 12-column rows (with `target`) into canonical fields for checking."""
+    out = dict(row)
+    if not out.get("figma_node_id") and out.get("element_id"):
+        out["figma_node_id"] = out["element_id"]
+    if compact:
+        atype = out.get("action_type", "").lower()
+        target = out.get("target", "").strip()
+        if atype == "api" and not out.get("operation_id") and target and target not in {"-", "N/A", "NONE"}:
+            out["operation_id"] = target
+        elif atype == "navigate" and not out.get("route") and target and target not in {"-", "N/A", "NONE"}:
+            if "?" in target:
+                base_route, query = target.split("?", 1)
+                out["route"] = base_route.strip()
+                out["route_params"] = out.get("route_params") or query.strip() or "NONE"
+            else:
+                out["route"] = target
+                path_params = re.findall(r":([A-Za-z0-9_]+)|\{([A-Za-z0-9_]+)\}", target)
+                extracted = [a or b for a, b in path_params]
+                out["route_params"] = out.get("route_params") or ("; ".join(extracted) if extracted else "NONE")
+        elif atype == "local-only" and not out.get("confirmation"):
+            m = INLINE_CONFIRMED_RE.search(out.get("notes", ""))
+            if m:
+                out["confirmation"] = "CONFIRMED"
+                out["approver"] = out.get("approver") or m.group(1).strip()
+                out["confirmed_at"] = out.get("confirmed_at") or m.group(2).strip()
+    return out
+
+
+def load_actions_csv(path: Path) -> tuple[list[dict[str, str]], bool]:
+    """Load ui-actions.csv accepting either compact (12-col `target`) or legacy (16-20 col) schemas."""
+    if not path.is_file():
+        raise FileNotFoundError(f"missing ui-actions.csv: {path}")
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        fields = set(reader.fieldnames or [])
+        is_compact = "target" in fields
+        required = COMPACT_REQUIRED_COLUMNS if is_compact else LEGACY_REQUIRED_COLUMNS
+        missing = [column for column in required if column not in fields]
+        if missing:
+            raise ValueError(f"ui-actions.csv missing columns: {', '.join(missing)}")
+        rows = [
+            normalize_action_row(
+                {normalize(key): normalize(value) for key, value in row.items() if key is not None},
+                compact=is_compact,
+            )
+            for row in reader
+            if any(normalize(v) for v in row.values())
+        ]
+        return rows, is_compact
 
 
 def load_csv(path: Path, required: list[str], label: str) -> list[dict[str, str]]:
@@ -282,7 +343,7 @@ def main() -> int:
 
     actions_path = base / "ui-actions.csv"
     try:
-        actions = load_csv(actions_path, REQUIRED_COLUMNS, "ui-actions.csv")
+        actions, is_compact_schema = load_actions_csv(actions_path)
     except (FileNotFoundError, ValueError) as exc:
         fail(f"FAIL: {exc}")
     if not actions:
@@ -333,6 +394,16 @@ def main() -> int:
                 match = PAGE_RE.search(path.name)
                 if match:
                     known_pages.add(match.group(0))
+    html_dir = base / "ui-html"
+    html_page_files: list[Path] = []
+    if html_dir.is_dir():
+        for path in sorted(html_dir.rglob("*.html")):
+            if path.name.lower() == "index.html":
+                continue
+            match = PAGE_RE.search(path.name)
+            if match:
+                known_pages.add(match.group(0))
+                html_page_files.append(path)
     for row in actions:
         page = row.get("page_id", "")
         element = row.get("element_id", "")
@@ -583,8 +654,9 @@ def main() -> int:
         )
         (errors if args.strict else warnings).append(message)
 
-    # Coverage: controls present in the target-framework design code.
+    # Coverage: controls present in target-framework design code (or ui-html/ in HTML-first lite mode).
     code_dir = base / "figma-code"
+    checked_code_pages: set[str] = set()
     if code_dir.is_dir():
         for path in sorted(code_dir.iterdir()):
             if not path.is_file() or path.suffix.lower() not in CODE_SUFFIXES:
@@ -593,6 +665,7 @@ def main() -> int:
             if not match:
                 continue
             page = match.group(0)
+            checked_code_pages.add(page)
             detected = design_code_controls(path)
             if detected <= 0:
                 continue
@@ -605,16 +678,40 @@ def main() -> int:
                     "route+params, operationId, local-ui, or a user-confirmed local-only action"
                 )
                 (errors if args.strict else warnings).append(message)
-
-    # Advisory coverage: remind authors to inventory page lifecycle events & feedback.
-    for page in sorted(pages_in_actions):
-        if lifecycle_by_page.get(page, 0) == 0:
-            warnings.append(
-                f"{page}: no page lifecycle event row (element_type=lifecycle) in ui-actions.csv; "
-                "inventory applicable lifecycle events (onMounted/onLoad/onShow/routeChange/"
-                "onPullDownRefresh/onReachBottom/onBeforeRouteLeave/onBeforeUnmount) with their "
-                "API/action and UI feedback"
+    for path in html_page_files:
+        match = PAGE_RE.search(path.name)
+        if not match:
+            continue
+        page = match.group(0)
+        if page in checked_code_pages:
+            continue
+        detected = design_code_controls(path)
+        if detected <= 0:
+            continue
+        inventoried = rows_by_page.get(page, 0)
+        if detected > inventoried:
+            message = (
+                f"{page}: HTML design {path.relative_to(base).as_posix()} has {detected} interactive control(s) "
+                f"but ui-actions.csv inventories {inventoried}; enumerate every functional interaction "
+                "(button/dropdown/select/menu/tab/switch/pagination/upload/modal/icon/link)"
             )
+            (errors if args.strict else warnings).append(message)
+
+    # Page initialization / lifecycle coverage: HARD in compact schema or HTML-first Changes
+    # (every UI page must explicitly declare page data initialization or local-ui static reason);
+    # advisory for legacy 16-column Figma fixtures.
+    target_pages_for_lifecycle = sorted(known_pages | pages_in_actions) if (is_compact_schema or html_page_files) else sorted(pages_in_actions)
+    for page in target_pages_for_lifecycle:
+        if lifecycle_by_page.get(page, 0) == 0:
+            msg = (
+                f"{page}: no page lifecycle event row (element_type=lifecycle) in ui-actions.csv; "
+                "inventory page data initialization (onMounted/onLoad/onShow/routeChange) with its "
+                "API or explicit local-ui reason and UI feedback"
+            )
+            if args.strict and (is_compact_schema or html_page_files):
+                errors.append(msg)
+            else:
+                warnings.append(msg)
 
     for warning in warnings:
         print("WARN:", warning)
