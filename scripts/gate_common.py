@@ -900,10 +900,59 @@ LITE_OPTIONAL_ARTIFACTS = (
     "io-catalog.csv",
     "interface-catalog.csv",
     "traceability.csv",
+    "figma-code/",
     "figma-layout.csv",
     "figma-layout-check.json",
     "independent-figma-layout-check.json",
 )
+
+
+def is_lite_optional_path(path: str) -> bool:
+    """Return True when ``path`` matches a declared lite-optional artifact."""
+    norm = str(path or "").replace("\\", "/").strip()
+    return any(opt in norm for opt in LITE_OPTIONAL_ARTIFACTS)
+
+
+def detect_stack_references(root: Path | None = None) -> list[str]:
+    """Return Stage 08 stack-specific reference paths matching quality-gates.json stacks."""
+    base = Path(root).resolve() if root is not None else ROOT
+    gates_path = base / "docs" / "architecture" / "quality-gates.json"
+    if not gates_path.is_file():
+        return []
+    try:
+        doc = json.loads(gates_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    stacks = doc.get("stacks") if isinstance(doc, dict) else None
+    if not isinstance(stacks, list):
+        return []
+    refs: list[str] = []
+    prefix = ".claude/skills/implementation-orchestrator/references/"
+
+    def add(name: str) -> None:
+        full = prefix + name
+        if full not in refs:
+            refs.append(full)
+
+    for stack in stacks:
+        if not isinstance(stack, dict):
+            continue
+        lang = str(stack.get("language") or "").strip().lower()
+        platform = str(stack.get("platform") or "").strip().lower()
+        stack_root = _norm_path(str(stack.get("root") or "")) if "_norm_path" in globals() else str(stack.get("root") or "").replace("\\", "/").strip("/")
+        tools_blob = " ".join(
+            str(t.get("command") or "") + " " + str(t.get("id") or "")
+            for t in (stack.get("tools") or [])
+            if isinstance(t, dict)
+        ).lower()
+        has_uni_manifest = bool(stack_root) and (base / stack_root / "src" / "manifest.json").is_file()
+        if lang == "java":
+            add("stack-java.md")
+        if has_uni_manifest or "uni build" in tools_blob or "uni-app" in tools_blob:
+            add("stack-uniapp.md")
+        if platform in ("web", "h5", "desktop") or (lang in ("typescript", "javascript") and not has_uni_manifest):
+            add("stack-vue.md")
+    return refs
 
 LITE_OPTIONAL_GATES = (
     "check-reference-research.py",

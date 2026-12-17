@@ -1,55 +1,42 @@
 ---
 name: figma-design-review
-description: Author and review HTML-first (Figma optional) UI design documents, target-framework design code, layout assertions, and the UI design contract.
+description: Author and review HTML-first (Figma optional) UI design documents, optional target-framework code/assertions, and the UI design contract.
 ---
 
 # Stage 06: UI Design and Review (HTML-First, Figma Optional)
 
 ## Role
-Establish the frozen per-platform PAGE set, self-contained HTML design documents (`design/ui-html/`), target-framework static design code (`design/figma-code/`), runtime layout assertions (`design/figma-layout.csv`), and single UI contract (`design/figma-audit.md`).
+Establish the frozen per-platform PAGE set, self-contained HTML design documents (`design/ui-html/`), single UI contract (`design/figma-audit.md`), and 6-dimension consistency check (`workflow/evidence/<change-id>/06-figma-ui-review.md`). In `lite` profile (default), pre-transcribed static `design/figma-code/` and pixel-coordinate `design/figma-layout.csv` are **optional** (`design/ui-html/` + `tokens.css` is the visual truth; Stage 08 builds real components directly).
 
 ## Guidance & Conditional References
-- Derive UI structure, state coverage, and platform adaptations directly from approved `design/user-stories.md` and `docs/architecture/frontend-conventions.md` (`ASSUMED: <basis>` when clear; ask only for genuine interaction ambiguity).
-- Load `.claude/skills/figma-design-review/references/figma-source.md` **only** when `Figma-to-HTML` or legacy direct Figma is explicitly selected by the user; always confirm the target Figma file (URL / `fileKey` and target pages/nodes) with the user before reading Figma UI.
+- Derive UI structure and states directly from approved `design/user-stories.md` and `docs/architecture/frontend-conventions.md` (`ASSUMED: <basis>` when clear; ask only for genuine interaction ambiguity).
+- Load `.claude/skills/figma-design-review/references/figma-source.md` **only** when `Figma-to-HTML` or legacy direct Figma is explicitly chosen; confirm the target Figma URL/`fileKey` before reading via MCP.
 
 ## Execution Flow
 
 ### Path A: No-UI Change (Conditional Skip)
-- Run `python scripts/workflow.py skip-stage --step 06-figma-design-review --change-id <change-id> --reason "<reason>"` (auto-generates minimal N/A `design/figma-audit.md`, runs `check-figma-audit.py --strict --no-ui`, and writes skip evidence when none exists) and end the turn. (Alternatively, supply a pre-built `--evidence` file after running `check-figma-audit.py --no-ui`.)
+- Run `python scripts/workflow.py skip-stage --step 06-figma-design-review --change-id <change-id> --reason "<reason>"` and end the turn.
 
 ### Path B: UI Change (HTML-First Default)
-1. **Entry**: Run `python scripts/workflow.py check-entry --step 06-figma-design-review --change-id <change-id>` and `python scripts/agent-context.py --stage 06 --change <change-id>`. Read `- Target platforms:` from `design/user-stories.md` and `## Visual Conventions` from `docs/architecture/frontend-conventions.md`.
+1. **Entry**: Run `workflow.py check-entry --step 06-figma-design-review --change-id <change-id>` and `agent-context.py --stage 06 --change <change-id>`. Read `- Target platforms:` from `design/user-stories.md` and `## Visual Conventions` from `docs/architecture/frontend-conventions.md`.
 2. **HTML Design Docs (`design/ui-html/`)**:
-   - If `design/ui-html/` does not exist yet (and the user has not already supplied a UI path or explicitly selected a source):
-     - First ask the user whether an existing UI document directory exists and what its path is.
-     - For **back-office / admin management UI**, if no existing UI directory is provided, you may proceed directly to designing HTML (`AI-authored from requirements`).
-     - For **user-facing / front-end UI** (e.g., App, mini-program, H5, consumer-facing interfaces), ask the user whether to use Figma, HTML, or another design channel before proceeding.
-   - Record one explicit HTML provenance: `User-provided HTML`, `AI-authored from requirements`, or `Figma-to-HTML`.
-   - Produce `README.md`, `index.html` (review entry), `tokens.css`, and one self-contained `<platform>/PAGE-00N.html` per PAGE per declared platform (with stable `data-node-id` attributes, real copy, zero external network dependencies). Every declared platform needs ≥ 1 PAGE; PAGE IDs freeze in Stage 06.
-3. **Render & Measure (`design/figma-layout.csv`)**:
-   - Render each HTML page at its platform viewport and extract actual geometry/text/font values (`figma_node_id` stores HTML `data-node-id`).
-   - Prefer setting `dom_selector` directly to `[data-node-id="<id>"]`; `route` may be finalized in Stage 07 (`PENDING` only in `route` if not yet routed).
-4. **Target-Framework Transcription (`design/figma-code/`)**:
-   - Determine target framework from `docs/architecture/technology-decisions.md` (e.g., Vue `.vue` + Element Plus / uni-app, or React `.tsx`).
-   - Transcribe each PAGE into `design/figma-code/PAGE-00N.<ext>` preserving layout, tokens, copy, and `data-node-id` (static skeleton only; Stage 08 adds business logic without rewriting styles/layout/copy). Document framework, extension, substitutions, and deviations in `design/figma-code/README.md`.
-5. **Single UI Contract (`design/figma-audit.md`)**:
-   - Populate actual token values, text styles, PAGE list, design code notes, `## Assertion Scope` (referencing `figma-layout.csv`), state coverage (routine states such as loading/empty/error/toast/skeleton may be filled with project tokens and recorded as `UI-DERIVED (routine)` without an approver; non-routine derived modals/states still require a new PAGE or `UI-DERIVED` with approver), `## Requirements Coverage` (every AC/US per declared platform `FULL` or `N/A + reason`, every PAGE back-mapped), asset list (`design/figma-assets/` for real image/SVG only; **never save screenshots**), render/measure records, and UI review approval.
-   - `docs/product/open-questions.md` is append-only for unresolved page questions.
-6. **Requirements-vs-UI Consistency Check (`workflow/evidence/<change-id>/06-figma-ui-review.md`)**:
-   - Mandatory before review handoff: compare Stage 05 requirements (`proposal.md`, `specs/<capability>/spec.md`, `design/user-stories.md`, and referenced `FLOW/NODE/DO/BR/ROLE` IDs) against Stage 06 UI artifacts (`design/ui-html/`, `design/figma-code/`, `design/figma-audit.md`) across all 6 dimensions: `Scope & Entry`, `Data & Fields`, `Actions & Flow`, `Business Rules & Boundaries`, `States & Exceptions`, and `Platform & Role`.
-   - Inspect only the authored/project UI files themselves; do **not** read, follow, or traverse referenced third-party files, vendored assets, or dependency directories (e.g., `node_modules/`, `vendor/`, `dist/`, `.venv/`, or external library/CDN sources).
-   - Write the structured 6-dimension table, discrepancy list (referencing `UI-DIFF-###` or `None`), and `- Overall consistency:` (`CONSISTENT` | `CONSISTENT_WITH_DIFFS` | `INCONSISTENT`) into the UI review report referenced by `Review evidence` using `templates/change-assets/evidence/ui-review.md`.
-   - Running the comparison and recording discrepancies is mandatory; documented differences do **not** block the user from marking `UI review status: APPROVED` when they accept the differences.
-7. **Stage-End Gates**:
+   - If `design/ui-html/` does not exist (and no UI path/source was given): ask first whether an existing UI directory exists; back-office/admin UI may proceed directly to `AI-authored from requirements`; user-facing UI (App/mini-program/H5) asks whether to use Figma, HTML, or another channel.
+   - Record one explicit provenance (`User-provided HTML`, `AI-authored from requirements`, or `Figma-to-HTML`) and produce `README.md`, `index.html` (review entry), `tokens.css`, and one self-contained `<platform>/PAGE-00N.html` per PAGE per declared platform (with stable `data-node-id`, real copy, zero external network dependencies). Every declared platform needs ≥ 1 PAGE; PAGE IDs freeze here.
+3. **Optional Framework Code & Layout Assertions (`standard` profile only; optional in `lite`)**:
+   - In `standard` profile (or when pixel-regression is explicitly requested): transcribe `design/figma-code/PAGE-00N.<ext>` + `README.md`, and measure `design/figma-layout.csv` per viewport (`route` may remain `PENDING` until Stage 07).
+   - In `lite` profile: omit `figma-code/` and `figma-layout.csv` by default so Stage 08 implements idiomatic data-driven components directly from `design/ui-html/` and `tokens.css`.
+4. **Single UI Contract (`design/figma-audit.md`)**:
+   - Record provenance, actual token values & text styles, PAGE list per platform, state coverage (`UI-DERIVED (routine)` allowed for loading/empty/error/toast/skeleton without approver), `## Requirements Coverage` (every AC/US per platform `FULL` or `N/A + reason`, every PAGE back-mapped), asset list (real images/SVG only; **never save screenshots**), render records, and UI review status. (In `lite` HTML mode, omit hand-copied pixel geometry block tables and `## Design Code`/`## Assertion Scope` when `figma-code/`/`figma-layout.csv` are absent.)
+5. **Requirements-vs-UI Consistency Check (`workflow/evidence/<change-id>/06-figma-ui-review.md`)**:
+   - Compare Stage 05 requirements against Stage 06 authored UI artifacts (never traverse `node_modules/`, `vendor/`, `dist/`, `.venv/`, or external CDN files) across all 6 dimensions (`Scope & Entry`, `Data & Fields`, `Actions & Flow`, `Business Rules & Boundaries`, `States & Exceptions`, `Platform & Role`).
+   - Record discrepancies (`UI-DIFF-###` or `None`) and `- Overall consistency:` (`CONSISTENT` | `CONSISTENT_WITH_DIFFS` | `INCONSISTENT`); documented differences do not block `UI review status: APPROVED`.
+6. **Stage-End Gates**:
    - `python scripts/check-figma-audit.py --change <change-id> --strict --require-framework`
-   - `python scripts/check-method-evidence.py --step 06-figma-design-review --evidence workflow/evidence/<change-id>/06-figma-design-review.json`
+   - In `standard` profile: `python scripts/check-method-evidence.py --step 06-figma-design-review --evidence workflow/evidence/<change-id>/06-figma-design-review.json`
 
 ## Input/Output/Handoff Contract
-- **Inputs**: Run `python scripts/agent-context.py --stage 06 --change <change-id>` for the lean read set.
-- **Outputs**: `design/figma-audit.md`, `workflow/evidence/<change-id>/06-figma-ui-review.md` (UI review report with 6-dimension Requirements-UI Consistency Check), `design/ui-html/` (omitted only for legacy direct Figma), `design/figma-code/`, `design/figma-layout.csv`, and `design/figma-assets/README.md` (only when real image/SVG assets exist).
-- **Downstream Handoff**: Frozen per-platform PAGEs, tokens, target-framework design code, and layout assertion table for Stage 07 (consumed offline by default).
+- **Inputs**: `python scripts/agent-context.py --stage 06 --change <change-id>` (lean read set; use `--extract-ids` for matched baseline rows).
+- **Outputs**: `design/figma-audit.md`, `workflow/evidence/<change-id>/06-figma-ui-review.md`, `design/ui-html/`, conditional `design/figma-assets/README.md`, and (`standard` profile) `design/figma-code/`, `design/figma-layout.csv`.
+- **Downstream Handoff**: Frozen per-platform PAGEs, tokens, and HTML visual contract for Stage 07.
 - **Review & Boundaries**:
-  - Generate `workflow/evidence/<change-id>/06-figma-design-review.json` (conditional approval: `WORKFLOW-STAGES.json` marks Stage 06 optional so No-UI Changes can skip it; for UI Changes, set `approval.required=true`) and run:
-    `python scripts/workflow.py request-review --step 06-figma-design-review --change-id <change-id> --evidence workflow/evidence/<change-id>/06-figma-design-review.json --summary "<summary>"`
-  - Present `templates/workflow/step-handoff-report.md` **and** explicitly output the 6-dimension Requirements-vs-UI consistency check table, documented discrepancies, and overall consistency conclusion in the conversation before ending the turn.
-  - Under `standard` policy, run `approve` and `transition` only after explicit user approval. Under `risk-based` policy (`STATUS=RISK_BASED_FAST_TRACK`), `transition` may run after gates pass. Follow `AGENTS.md`.
+  - Generate evidence (`gen-stage-evidence.py --step 06-figma-design-review --change-id <change-id>`), run `workflow.py request-review`, render handoff via `render-handoff.py`, present the 6-dimension consistency table/conclusion in conversation, and end the turn. Advance per `approval_policy`. Follow `AGENTS.md`.

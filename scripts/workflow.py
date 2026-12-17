@@ -6,7 +6,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gate_common import extract_warnings
+from gate_common import extract_warnings, get_governance_profile, is_lite_optional_path
 from method_evidence import validate_methods, validate_methods_detailed
 from question_coverage import validate_coverage
 import roadmap_deps
@@ -514,6 +514,11 @@ def resolve_archived_change_path(rel_path, step_id=None):
 def missing_declared_outputs(evidence,sid,cid=None,*,ignore_volatile=False):
     declared=output_paths_for_step(sid,cid)
     if not declared:return []
+    gov_profile=get_governance_profile(ROOT)
+    try:
+        strat=project_strategy()
+    except Exception:
+        strat='none'
     ready={norm_path(o.get('path','')) for o in evidence.get('outputs',[]) if o.get('status') in ('created','updated','verified')}
     waived={norm_path(o.get('path','')) for o in evidence.get('outputs',[]) if o.get('status')=='n/a' and o.get('waiver_reason')}
     def matches_contract(contract_path,artifact_path):
@@ -529,6 +534,10 @@ def missing_declared_outputs(evidence,sid,cid=None,*,ignore_volatile=False):
     def satisfied(path):
         p=norm_path(path)
         if ignore_volatile and is_volatile(p):
+            return True
+        if gov_profile=='lite' and is_lite_optional_path(p):
+            return True
+        if strat in ('footprint','none') and (p.endswith('capabilities.csv') or p.endswith('modules.csv')):
             return True
         if p.endswith('/'):
             # Directory outputs are satisfied by any handed-off file under that directory.
@@ -1004,6 +1013,8 @@ def cmd_request_review(args):
     print('CURRENT_STEP='+lane['current_step'])
     if targets: print('REVIEW_TARGETS='+'; '.join(t['path'] for t in targets))
     print('REVIEW_PACKET='+relpath(packet_path))
+    handoff_cmd=f'python scripts/render-handoff.py --step {sid} --change-id {cid}' if cid else f'python scripts/render-handoff.py --step {sid}'
+    print('HANDOFF_REPORT_CMD='+handoff_cmd)
     if warnings:
         print(f'WARNINGS_COUNT={len(warnings)}')
         for w in warnings: print('WARN: '+w)

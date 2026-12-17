@@ -597,6 +597,89 @@ class IndependentVerificationTests(unittest.TestCase):
         res_ok = self.run_checker()
         self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
 
+    def test_lite_fingerprint_verified_reuses_deterministic_static_and_wiring(self):
+        import hashlib
+        manifest = self.root / "docs" / "architecture" / "baseline-manifest.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({"schema_version": "1.0", "governance_profile": "lite"}), encoding="utf-8")
+
+        gates_path = self.root / "docs" / "architecture" / "quality-gates.json"
+        gates_doc = {
+            "schema_version": "1.1",
+            "project": "demo",
+            "status": "APPROVED",
+            "policy": {"blocking_severities": ["error"], "require_clean_exit": True, "waiver_file": "w", "waiver": {"allowed": False, "requires_approver": True, "max_days": 30}, "allow_network_install": False},
+            "stacks": [{
+                "id": "frontend-web", "platform": "web", "language": "typescript", "root": "web",
+                "tools": [{"id": "eslint", "mode": "blocking", "command": "eslint .", "configs": []}],
+            }],
+        }
+        gates_text = json.dumps(gates_doc)
+        gates_path.write_text(gates_text, encoding="utf-8")
+        gates_sha = hashlib.sha256(gates_text.encode("utf-8")).hexdigest()
+
+        design_dir = self.root / "openspec" / "changes" / CHANGE / "design"
+        ev_dir = design_dir / "evidence"
+        ev_dir.mkdir(parents=True, exist_ok=True)
+        (design_dir / "figma-audit.md").write_text("# Audit\n- Design source status: APPROVED\n## PAGEs and Nodes\n| PAGE-001 | web |\n", encoding="utf-8")
+        (design_dir / "ui-actions.csv").write_text(
+            "page_id,element_id,figma_node_id,element_type,label,event,action_type,route,route_params,operation_id,handler,test_id,confirmation,approver,confirmed_at,notes\n"
+            "PAGE-001,E1,n1,button,Load,click,api,,,listItems,load,TEST-001,N/A,,,\n",
+            encoding="utf-8",
+        )
+        diff_sha = "a" * 64
+        (ev_dir / "implementation-diff.json").write_text(
+            json.dumps({"change_id": CHANGE, "diff_sha256": diff_sha, "changed_paths": []}),
+            encoding="utf-8",
+        )
+        # Stage 08 deterministic evidence (NOT independent: true!)
+        s08_static = ev_dir / "static-analysis.json"
+        s08_static.write_text(
+            json.dumps({
+                "change_id": CHANGE, "verdict": "PASS", "independent": False,
+                "builder_identity": "builder-session", "source_revision": self.payload["source_revision"],
+                "gates_sha256": gates_sha,
+            }),
+            encoding="utf-8",
+        )
+        s08_wiring = ev_dir / "ui-wiring-check.json"
+        s08_wiring.write_text(
+            json.dumps({"change_id": CHANGE, "verdict": "PASS", "independent": False}),
+            encoding="utf-8",
+        )
+        self.payload["verified_diff_sha256"] = diff_sha
+        self.payload["static_checks"] = [{
+            "stack_id": "frontend-web", "tool": "eslint", "command": "eslint .",
+            "result": "PASS", "exit_code": 0,
+            "evidence": str(s08_static.relative_to(self.root).as_posix()),
+            "fingerprint_verified": True, "diff_sha256": diff_sha,
+        }]
+        self.payload["ui_wiring_check"] = {
+            "evidence": str(s08_wiring.relative_to(self.root).as_posix()),
+            "result": "PASS",
+            "fingerprint_verified": True, "diff_sha256": diff_sha,
+        }
+        self.payload["test_runs"] = [
+            {"command": "python scripts/check-design-tokens.py", "exit_code": 0, "log": str(self.log)},
+            {"command": "npm test", "exit_code": 0, "log": str(self.log)},
+        ]
+        self.write_evidence()
+        res_ok = self.run_checker()
+        self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
+
+        # Mismatched diff_sha256 MUST fail closed even in lite mode!
+        self.payload["verified_diff_sha256"] = "b" * 64
+        self.write_evidence()
+        res_drift = self.run_checker()
+        self.assert_fails(res_drift, "diff_sha256")
+
+        # Switching to standard profile MUST reject fingerprint_verified reuse!
+        self.payload["verified_diff_sha256"] = diff_sha
+        manifest.write_text(json.dumps({"schema_version": "1.0", "governance_profile": "standard"}), encoding="utf-8")
+        self.write_evidence()
+        res_std = self.run_checker()
+        self.assert_fails(res_std, "independent: true")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

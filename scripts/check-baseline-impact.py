@@ -3,12 +3,21 @@
 from pathlib import Path
 import argparse, re, sys, subprocess
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common as gm  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('change_id', help='OpenSpec change-id or path to baseline-impact.md')
+parser.add_argument('--root', default=None, help='Project root (defaults to repository root)')
 parser.add_argument('--strict', action='store_true', help='Require approved baseline decision and design gate')
 parser.add_argument('--implementation', action='store_true', help='Also require explicit approval to enter implementation')
 args = parser.parse_args()
+if args.root:
+    ROOT = Path(args.root).resolve()
+profile = gm.get_governance_profile(ROOT)
 strict = args.strict or args.implementation
 arg = Path(args.change_id)
 path = arg if arg.is_file() else ROOT / 'openspec/changes' / args.change_id / 'design/baseline-impact.md'
@@ -26,10 +35,17 @@ required_sections = [
     ('## 7. 在途 Change 版本复核', '## 7. In-Flight Change Version Review'),
     ('## 8. 结论与门禁', '## 8. Conclusion and Gates'),
 ]
-missing = [zh for zh, en in required_sections if zh not in text and en not in text]
-if missing:
-    for item in missing: print(f'ERROR: missing section: {item}')
-    sys.exit(1)
+is_compact_lite_change_only = (
+    profile == 'lite'
+    and bool(re.search(r'^- (?:本 Change 基线分类|This Change baseline classification)[:：]\s*CHANGE_ONLY\s*$', text, re.M))
+    and bool(re.search(r'^- (?:总体结论|Overall conclusion)[:：]\s*COMPATIBLE\s*$', text, re.M))
+    and ('## 8. 结论与门禁' in text or '## 8. Conclusion and Gates' in text or '## 结论与门禁' in text)
+)
+if not is_compact_lite_change_only:
+    missing = [zh for zh, en in required_sections if zh not in text and en not in text]
+    if missing:
+        for item in missing: print(f'ERROR: missing section: {item}')
+        sys.exit(1)
 if strict:
     allowed_field = ('是否允许进入实现', 'Allowed to enter implementation') if args.implementation else ('是否允许进入详细设计', 'Allowed to enter detailed design')
     checks = {

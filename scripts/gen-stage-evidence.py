@@ -17,6 +17,11 @@ import re
 import sys
 from pathlib import Path
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common as gm  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 STAGES_REL = "process/WORKFLOW-STAGES.json"
 CONTRACTS_REL = "process/STEP-ARTIFACT-CONTRACTS.json"
@@ -70,6 +75,12 @@ def build_skeleton(
     ev_scope = effective_cid if scope == "change" else "project"
     default_out_rel = f"workflow/evidence/{ev_scope}/{sid}.json"
 
+    gov_profile = gm.get_governance_profile(root)
+    try:
+        layout_strategy = gm.strategy(root=root)
+    except RuntimeError:
+        layout_strategy = "none"
+
     declared = _extract_declared_outputs(contract, step_num, effective_cid)
     outputs_list = []
     for rel in declared:
@@ -78,11 +89,34 @@ def build_skeleton(
             exists = target.is_dir() and any(f.is_file() for f in target.rglob("*"))
         else:
             exists = target.is_file()
-        outputs_list.append({
-            "path": rel,
-            "status": "created" if exists else "pending",
-            "required": True,
-        })
+        if exists:
+            outputs_list.append({
+                "path": rel,
+                "status": "created",
+                "required": True,
+            })
+        elif gov_profile == "lite" and gm.is_lite_optional_path(rel):
+            outputs_list.append({
+                "path": rel,
+                "status": "n/a",
+                "required": False,
+                "waiver_reason": "optional in governance_profile=lite",
+            })
+        elif layout_strategy in ("footprint", "none") and (
+            rel.endswith("capabilities.csv") or rel.endswith("modules.csv")
+        ):
+            outputs_list.append({
+                "path": rel,
+                "status": "n/a",
+                "required": False,
+                "waiver_reason": f"registry gate skipped under strategy={layout_strategy}",
+            })
+        else:
+            outputs_list.append({
+                "path": rel,
+                "status": "pending",
+                "required": True,
+            })
 
     # Discover existing *.log files in the stage evidence directory
     ev_dir = root / "workflow" / "evidence" / ev_scope
@@ -99,23 +133,24 @@ def build_skeleton(
                 "log": rel_log,
             })
 
-    # Pre-fill required/advisory method_policy skills
+    # Pre-fill required/advisory method_policy skills (skipped in lite profile)
     policy = (contract.get("method_policy") or {}).get(sid) or {}
     methods_list = []
-    for spec in policy.get("required") or []:
-        if not isinstance(spec, dict) or not spec.get("skill"):
-            continue
-        methods_list.append({
-            "skill": spec["skill"],
-            "mode": "stage-scoped",
-            "summary": "PENDING_SUMMARY",
-            "questions": [],
-            "alternatives": [],
-            "decisions": [],
-            "open_questions": [],
-            "artifact_section": "PENDING_PATH#HEADING" if spec.get("requires_artifact") else "",
-            "evidence": "PENDING_EVIDENCE_PATH",
-        })
+    if gov_profile != "lite":
+        for spec in policy.get("required") or []:
+            if not isinstance(spec, dict) or not spec.get("skill"):
+                continue
+            methods_list.append({
+                "skill": spec["skill"],
+                "mode": "stage-scoped",
+                "summary": "PENDING_SUMMARY",
+                "questions": [],
+                "alternatives": [],
+                "decisions": [],
+                "open_questions": [],
+                "artifact_section": "PENDING_PATH#HEADING" if spec.get("requires_artifact") else "",
+                "evidence": "PENDING_EVIDENCE_PATH",
+            })
 
     doc: dict = {
         "step_id": sid,

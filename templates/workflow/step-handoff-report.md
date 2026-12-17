@@ -1,5 +1,7 @@
 # Stage Handoff Report
 
+> **Recommended (low-token)**: Run `python scripts/render-handoff.py --step <step-id> [--change-id <id>]` to auto-generate the mechanical output/check/warning/baseline tables from `stage-evidence.json` and `review-packet.json`, then fill only the `## Reviewer Focus` bullets (Key decisions, Assumptions/risks, Questions for user). Use the full manual layout below only when `standard` audit requires extended sections.
+
 - Stage ID:
 - Skill:
 - Change ID (fill N/A for project-level):

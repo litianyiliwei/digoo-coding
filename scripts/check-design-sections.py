@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 USAGE = (
     "Usage: check-design-sections.py --change <change-id> "
-    "[--strict] [--slice-only]"
+    "[--root <dir>] [--strict] [--slice-only]"
 )
 
 CHANGE_ID_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -76,6 +76,16 @@ REQUIRED = {
     "后端详细设计": ["### API 执行链", "### API→IO 映射", "### IO 契约", "### 数据模型与迁移", "### 非数据库 IO", "### 领域类型与方法", "### 错误与一致性", "### 共享关注点", "### 测试覆盖", "### 未决决策"],
     "测试设计": ["### 测试策略", "### 测试环境与替身", "### 人工验证"],
 }
+# In lite mode, drop pointer-only / ceremonial subsections and require only
+# the substantive architectural & behavioral design sections.
+REQUIRED_LITE = {
+    "设计决策": ["### 范围与非目标", "### 关键决策与权衡", "### 现有代码变更影响"],
+    "接口设计": ["### 接口清单"],
+    "前端详细设计": ["### 设计令牌与实现映射", "### 事件处理", "### 响应式与视口规则"],
+    "后端详细设计": ["### 数据模型与迁移", "### 领域类型与方法"],
+    "测试设计": ["### 测试策略"],
+}
+VIEWPORT_RE = re.compile(r"\b\d{3,4}\s*[×xX]\s*\d{3,4}\b|\b1440\b")
 SUBSECTION_ALIASES = {
     "### 范围与非目标": ["### 范围与非目标", "### Scope and Non-Goals"],
     "### 关键决策与权衡": ["### 关键决策与权衡", "### Key Decisions and Trade-offs"],
@@ -398,9 +408,10 @@ def check_slice(design_text: str, errors: list[str]) -> None:
 
 
 # -- legacy full-mode checks --------------------------------------------------
-def check_sections(sections, errors: list[str]) -> str:
+def check_sections(sections, errors: list[str], *, profile: str = "standard") -> str:
     frontend_body = ""
-    for section, required in REQUIRED.items():
+    spec = REQUIRED_LITE if profile == "lite" else REQUIRED
+    for section, required in spec.items():
         aliases = SECTION_ALIASES[section]
         present = next((a for a in aliases if a in sections), None)
         if not present:
@@ -482,7 +493,7 @@ def _ui_action_element_ids(change: str) -> set[str]:
         }
 
 
-def check_ui(change: str, sections, frontend_body: str, errors: list[str], warnings: list[str]) -> None:
+def check_ui(change: str, sections, frontend_body: str, errors: list[str], warnings: list[str], *, profile: str = "standard") -> None:
     # UI Changes must carry actual tokens, not only variable names.
     audit = ROOT / "openspec/changes" / change / "design/figma-audit.md"
     ui_change = False
@@ -512,14 +523,15 @@ def check_ui(change: str, sections, frontend_body: str, errors: list[str], warni
                 "design/ui-actions.csv; reference controls by element_id instead of "
                 "duplicating route/params/operationId mapping in prose"
             )
-    if not re.search(r"1440\s*[×x]\s*900|1440", frontend_body):
-        errors.append("UI 前端详细设计必须声明 1440×900 基准视口")
+    if not VIEWPORT_RE.search(frontend_body):
+        errors.append("UI 前端详细设计必须声明具体基准视口（例如 1440×900 或 375×812）")
     if not re.search(r"(\.css|tokens?\.css|token 文件)", frontend_body, re.I):
         errors.append("UI 前端详细设计必须声明全局 token 文件路径，供 check-design-tokens.py 比对")
 
     layout = ROOT / "openspec/changes" / change / "design/figma-layout.csv"
     if not layout.is_file():
-        errors.append("UI Change missing design/figma-layout.csv")
+        if profile != "lite":
+            errors.append("UI Change missing design/figma-layout.csv")
     else:
         with layout.open(newline="", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
@@ -552,17 +564,25 @@ def check_ui(change: str, sections, frontend_body: str, errors: list[str], warni
     responsive_body = body_for(sections, "前端详细设计")
     if has_subsection(responsive_body, "### 响应式与视口规则"):
         resp = extract_subsection(responsive_body, "### 响应式与视口规则")
-        if "1440" not in resp:
-            errors.append("### 响应式与视口规则 / ### Responsive and Viewport Rules must state the 1440×900 baseline")
+        if not VIEWPORT_RE.search(resp):
+            errors.append("### 响应式与视口规则 / ### Responsive and Viewport Rules must state concrete viewport dimensions (e.g., 1440×900 or 375×812)")
         if not re.search(r"\|.*PAGE", resp):
             warnings.append("### 响应式与视口规则 / ### Responsive and Viewport Rules should contain a per-PAGE table")
 
 
 def _parse_args(argv):
+    global ROOT
     args = list(sys.argv[1:] if argv is None else argv)
     slice_only = "--slice-only" in args
     args = [a for a in args if a not in ("--slice-only", "--strict")]
     change = None
+    if "--root" in args:
+        ridx = args.index("--root")
+        if ridx + 1 >= len(args):
+            print(USAGE, file=sys.stderr)
+            return None, slice_only, 2
+        ROOT = Path(args[ridx + 1]).resolve()
+        args = args[:ridx] + args[ridx + 2:]
     if "--change" in args:
         idx = args.index("--change")
         if idx + 1 >= len(args):
@@ -593,16 +613,18 @@ def main(argv=None):
     sections = split_sections(text)
     errors: list[str] = []
     warnings: list[str] = []
+    profile = gm.get_governance_profile(ROOT)
 
     if slice_only:
         if not any(alias in sections for alias in SECTION_ALIASES["设计决策"]):
             errors.append("design.md missing section: ## 设计决策")
     else:
-        frontend_body = check_sections(sections, errors)
+        frontend_body = check_sections(sections, errors, profile=profile)
         check_interface(sections, errors)
-        check_opensource_references(sections, errors)
+        if profile != "lite":
+            check_opensource_references(sections, errors)
         check_existing_code(sections, errors)
-        check_ui(change, sections, frontend_body, errors, warnings)
+        check_ui(change, sections, frontend_body, errors, warnings, profile=profile)
 
     check_slice(text, errors)
 

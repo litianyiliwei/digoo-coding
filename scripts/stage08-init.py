@@ -130,15 +130,20 @@ def build_work_card(base: Path, change_id: str) -> str:
     if op_count:
         lines.append(f"  - Backend: `openspec/changes/{change_id}/api/openapi.yaml` + backend rows of `design/test-cases.csv`")
     if ui_rows:
+        ui_ref = "design/figma-code/<PAGE>.<ext>" if (design_dir / "figma-code").is_dir() else "design/ui-html/"
         lines.append(
-            f"  - Frontend ({', '.join(ui_pages)}): `design/ui-actions.csv` + per-page `design/figma-code/<PAGE>.<ext>` + frontend rows of `design/test-cases.csv`"
+            f"  - Frontend ({', '.join(ui_pages)}): `design/ui-actions.csv` + `{ui_ref}` + frontend rows of `design/test-cases.csv`"
         )
+    stack_refs = gm.detect_stack_references(base)
+    if stack_refs:
+        short_refs = ", ".join(f"`{r}`" for r in stack_refs)
+        lines.append(f"- Stack refs (load active stack only): {short_refs}")
     if len(stacks) > 1 or len(ui_pages) > 2:
         lines.append(
-            "- Context split hint: multi-stack or multi-page Change — run Phase 2 in stack/page batches (use `code-context.py <change-id> --stack <root>`), then converge in Phase 3–4."
+            "- Context split hint: multi-stack or multi-page — batch Phase 2 via `code-context.py <id> --stack <root>`."
         )
     lines.append(
-        f"- Finish command: `python scripts/verify-before-completion.py {change_id} --static-identity <builder-id>` then independent `code-review.md` and `python scripts/check-change-footprint.py {change_id}`."
+        f"- Finish: `verify-before-completion.py {change_id} --static-identity <builder>` -> independent `code-review.md` -> `check-change-footprint.py {change_id}`."
     )
     return "\n".join(lines) + "\n"
 

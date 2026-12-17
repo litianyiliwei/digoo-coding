@@ -6,13 +6,22 @@ No screenshots are required or accepted as the primary evidence. The machine
 geometry evidence (`figma-layout-check.json`) is still required from stage 08.
 """
 from pathlib import Path
-import json, re, sys
+import argparse, json, re, sys
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common as gm  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-if len(sys.argv) != 2:
-    print("Usage: check-acceptance.py <change-id>", file=sys.stderr)
-    sys.exit(2)
-change_id = sys.argv[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("change_id", help="OpenSpec change-id")
+parser.add_argument("--root", default=None, help="Project root (defaults to repository root)")
+cli_args = parser.parse_args()
+if cli_args.root:
+    ROOT = Path(cli_args.root).resolve()
+change_id = cli_args.change_id
+profile = gm.get_governance_profile(ROOT)
 if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", change_id):
     print("Invalid change-id; use lowercase kebab-case.", file=sys.stderr)
     sys.exit(2)
@@ -118,12 +127,29 @@ if ui_change:
             if pid not in covered:
                 errors.append(f"UI acceptance missing PAGE: {pid}")
 
-    # The machine geometry evidence must exist and pass before human sign-off.
-    # Prefer Stage 09's independent rerun evidence when present, falling back to Stage 08's.
+    # The machine geometry evidence must exist and pass before human sign-off in standard mode;
+    # in lite mode, pixel layout check is optional and behavioral UI wiring PASS satisfies UI evidence.
     indep_layout = base / "evidence/independent-figma-layout-check.json"
     layout_check = indep_layout if indep_layout.is_file() else (base / "evidence/figma-layout-check.json")
     if not layout_check.is_file():
-        errors.append("UI acceptance requires evidence/independent-figma-layout-check.json (or evidence/figma-layout-check.json)")
+        if profile == "lite":
+            indep_wiring = base / "evidence/independent-ui-wiring-check.json"
+            wiring_check = indep_wiring if indep_wiring.is_file() else (base / "evidence/ui-wiring-check.json")
+            if not wiring_check.is_file():
+                errors.append(
+                    "UI acceptance in lite mode requires evidence/independent-ui-wiring-check.json "
+                    "(or evidence/ui-wiring-check.json) or figma-layout-check.json"
+                )
+            else:
+                try:
+                    wiring_ev = json.loads(wiring_check.read_text(encoding="utf-8"))
+                except json.JSONDecodeError as exc:
+                    errors.append(f"{wiring_check.name} is invalid JSON: {exc}")
+                    wiring_ev = {}
+                if wiring_ev and wiring_ev.get("verdict") != "PASS":
+                    errors.append(f"{wiring_check.name} verdict is not PASS")
+        else:
+            errors.append("UI acceptance requires evidence/independent-figma-layout-check.json (or evidence/figma-layout-check.json)")
     else:
         try:
             evidence = json.loads(layout_check.read_text(encoding="utf-8"))

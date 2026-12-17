@@ -4,7 +4,7 @@
 UI Changes are verified by independent runtime geometry measurements
 (`layout_checks` + `figma-layout-check.json`), not by screenshots.
 """
-import argparse, csv, json, re, sys
+import argparse, csv, hashlib, json, re, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -51,6 +51,70 @@ def blocking_gate_pairs(gates_doc):
 def _as_str(val):
     """Return stripped string when ``val`` is a ``str``, else empty string."""
     return val.strip() if isinstance(val, str) else ""
+
+
+def load_verified_diff_sha(root, change, evidence_doc, errors):
+    """Return verified diff_sha256 when implementation-diff.json matches verified_diff_sha256."""
+    claimed = _as_str(evidence_doc.get("verified_diff_sha256"))
+    if not claimed:
+        return None
+    diff_path = root / "openspec" / "changes" / str(change) / "design" / "evidence" / "implementation-diff.json"
+    if not diff_path.is_file():
+        errors.append("verified_diff_sha256 requires design/evidence/implementation-diff.json")
+        return None
+    try:
+        diff_doc = json.loads(diff_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        errors.append(f"cannot read implementation-diff.json: {exc}")
+        return None
+    stored = _as_str(diff_doc.get("diff_sha256")) if isinstance(diff_doc, dict) else ""
+    if not stored or claimed != stored:
+        errors.append(
+            f"verified_diff_sha256 ({claimed!r}) does not match implementation-diff.json diff_sha256 ({stored!r})"
+        )
+        return None
+    return stored
+
+
+def validate_fingerprint_reused_evidence(block, label, expected_change, verified_diff_sha, errors):
+    """Validate deterministic Stage 08 evidence reused in lite mode via diff_sha256 fingerprint."""
+    if not isinstance(block, dict):
+        errors.append(f"{label} must be an object")
+        return None
+    if block.get("result") != "PASS":
+        errors.append(f"{label}: result must be PASS, found {block.get('result')!r}")
+    if not verified_diff_sha or _as_str(block.get("diff_sha256")) != verified_diff_sha:
+        errors.append(
+            f"{label}: fingerprint_verified reuse requires matching diff_sha256 and verified_diff_sha256"
+        )
+        return None
+    raw_evidence = block.get("evidence")
+    if not isinstance(raw_evidence, str) or not raw_evidence.strip():
+        errors.append(f"{label}: evidence must be a non-empty path")
+        return None
+    try:
+        nested_path = resolve(raw_evidence)
+    except ValueError:
+        errors.append(f"{label}: evidence escapes the project root: {raw_evidence}")
+        return None
+    if not nested_path.is_file():
+        errors.append(f"{label}: evidence file does not exist: {raw_evidence}")
+        return None
+    try:
+        nested = json.loads(nested_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        errors.append(f"{label}: evidence is not readable JSON: {exc}")
+        return None
+    if not isinstance(nested, dict):
+        errors.append(f"{label}: evidence JSON must be an object")
+        return None
+    if nested.get("verdict") != "PASS":
+        errors.append(f"{label}: evidence verdict must be PASS, found {nested.get('verdict')!r}")
+    if _as_str(nested.get("change_id")) != _as_str(expected_change):
+        errors.append(
+            f"{label}: evidence change_id must match {expected_change!r}, found {nested.get('change_id')!r}"
+        )
+    return nested
 
 
 def validate_independent_evidence(block, label, expected_change, errors):
@@ -175,6 +239,7 @@ try:
         if not ac.get("id") or ac.get("result") != "PASS" or not ac.get("evidence"):
             errors.append(f"AC not independently passed: {ac.get('id', '<missing>')}")
     change = d["change_id"]
+    verified_diff_sha = load_verified_diff_sha(root, change, d, errors)
     stories = root / "openspec" / "changes" / str(change) / "design" / "user-stories.md"
     if stories.is_file():
         expected_acs = set(re.findall(r"AC-\d{3}", stories.read_text(encoding="utf-8")))
@@ -221,9 +286,12 @@ try:
     # own independent evidence file.
     gates_path = root / GATES_REL
     gates_doc = None
+    gates_sha = ""
     if gates_path.is_file():
         try:
-            gates_doc = json.loads(gates_path.read_text(encoding="utf-8"))
+            gates_raw = gates_path.read_text(encoding="utf-8")
+            gates_sha = hashlib.sha256(gates_raw.encode("utf-8")).hexdigest()
+            gates_doc = json.loads(gates_raw)
         except (OSError, ValueError) as exc:
             errors.append(f"cannot read {GATES_REL}: {exc}")
             gates_doc = None
@@ -281,26 +349,46 @@ try:
                 except (OSError, ValueError) as exc:
                     errors.append(f"{label}: evidence is not readable JSON: {exc}")
                     continue
-                if nested.get("independent") is not True:
-                    errors.append(f"{label}: evidence must have independent: true")
-                if nested.get("verdict") != "PASS":
-                    errors.append(
-                        f"{label}: evidence verdict must be PASS, found "
-                        f"{nested.get('verdict')!r}"
-                    )
-                verifier = nested.get("verifier_identity")
-                builder = nested.get("builder_identity")
-                if not (isinstance(verifier, str) and verifier.strip()):
-                    errors.append(f"{label}: evidence verifier_identity must be non-empty")
-                if not (isinstance(builder, str) and builder.strip()):
-                    errors.append(f"{label}: evidence builder_identity must be non-empty")
-                if (isinstance(verifier, str) and verifier.strip()
-                        and isinstance(builder, str) and builder.strip()
-                        and verifier.strip().casefold() == builder.strip().casefold()):
-                    errors.append(
-                        f"{label}: evidence verifier_identity and builder_identity "
-                        "must be distinct"
-                    )
+                if profile == "lite" and check.get("fingerprint_verified") is True:
+                    if not verified_diff_sha or _as_str(check.get("diff_sha256")) != verified_diff_sha:
+                        errors.append(
+                            f"{label}: fingerprint_verified reuse requires matching diff_sha256 and verified_diff_sha256"
+                        )
+                    if nested.get("verdict") != "PASS":
+                        errors.append(
+                            f"{label}: evidence verdict must be PASS, found {nested.get('verdict')!r}"
+                        )
+                    nested_rev = _as_str(nested.get("source_revision"))
+                    if nested_rev and nested_rev != _as_str(d.get("source_revision")):
+                        errors.append(
+                            f"{label}: fingerprint_verified evidence source_revision {nested_rev!r} does not match {d.get('source_revision')!r}"
+                        )
+                    nested_gates_sha = _as_str(nested.get("gates_sha256"))
+                    if nested_gates_sha and gates_sha and nested_gates_sha != gates_sha:
+                        errors.append(
+                            f"{label}: fingerprint_verified evidence gates_sha256 drifted from current {GATES_REL}"
+                        )
+                else:
+                    if nested.get("independent") is not True:
+                        errors.append(f"{label}: evidence must have independent: true")
+                    if nested.get("verdict") != "PASS":
+                        errors.append(
+                            f"{label}: evidence verdict must be PASS, found "
+                            f"{nested.get('verdict')!r}"
+                        )
+                    verifier = nested.get("verifier_identity")
+                    builder = nested.get("builder_identity")
+                    if not (isinstance(verifier, str) and verifier.strip()):
+                        errors.append(f"{label}: evidence verifier_identity must be non-empty")
+                    if not (isinstance(builder, str) and builder.strip()):
+                        errors.append(f"{label}: evidence builder_identity must be non-empty")
+                    if (isinstance(verifier, str) and verifier.strip()
+                            and isinstance(builder, str) and builder.strip()
+                            and verifier.strip().casefold() == builder.strip().casefold()):
+                        errors.append(
+                            f"{label}: evidence verifier_identity and builder_identity "
+                            "must be distinct"
+                        )
             missing = sorted(blocking - reported)
             extra = sorted(reported - blocking)
             if missing:
@@ -396,19 +484,25 @@ try:
         if isinstance(t, dict) and t.get("exit_code") == 0
     ]
 
-    # 1. Independent UI Wiring Check
+    # 1. Independent UI Wiring Check (in lite mode, allows diff_sha256 fingerprint reuse of Stage 08 PASS)
     if ui_change:
         if not (base / "ui-actions.csv").is_file():
             errors.append(
                 f"UI Change requires design/ui-actions.csv: openspec/changes/{change}/design/ui-actions.csv"
             )
-        validate_independent_evidence(
-            d.get("ui_wiring_check"), "ui_wiring_check", change, errors
-        )
-        if not any("check-ui-wiring.py" in _as_str(t.get("command")) for t in passing_runs):
-            errors.append(
-                "UI Change requires a passing check-ui-wiring.py test run"
+        wiring_block = d.get("ui_wiring_check")
+        if profile == "lite" and isinstance(wiring_block, dict) and wiring_block.get("fingerprint_verified") is True:
+            validate_fingerprint_reused_evidence(
+                wiring_block, "ui_wiring_check", change, verified_diff_sha, errors
             )
+        else:
+            validate_independent_evidence(
+                wiring_block, "ui_wiring_check", change, errors
+            )
+            if not any("check-ui-wiring.py" in _as_str(t.get("command")) for t in passing_runs):
+                errors.append(
+                    "UI Change requires a passing check-ui-wiring.py test run"
+                )
 
     # 2. Independent Test Execution Check & Affected-Stack Test Coverage
     affected_stacks = []

@@ -153,6 +153,97 @@ def _load_csv_rows_quiet(path):
         return []
 
 
+def extract_id_slices(root: Path, raw_ids: str, change_id: str | None = None) -> list[tuple[str, list[str]]]:
+    """Extract only matching rows/sections for the requested IDs from baseline & Change artifacts."""
+    ids = [tok.strip() for tok in re.split(r"[,;\s]+", raw_ids or "") if tok.strip()]
+    if not ids:
+        return []
+    id_patterns = [(tid, re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(tid) + r"(?![A-Za-z0-9_-])")) for tid in ids]
+    candidates = [
+        "docs/product/workflows.md",
+        "docs/product/data-objects.csv",
+        "docs/product/business-rules.md",
+        "docs/product/role-permission-matrix.csv",
+        "docs/product/open-questions.md",
+        "docs/architecture/data-flows.md",
+        "docs/architecture/logical-erd.md",
+        "docs/architecture/constraint-registry.json",
+    ]
+    if change_id:
+        candidates.extend([
+            f"openspec/changes/{change_id}/design/user-stories.md",
+            f"openspec/changes/{change_id}/design/figma-audit.md",
+            f"openspec/changes/{change_id}/design/ui-actions.csv",
+            f"openspec/changes/{change_id}/design/test-cases.csv",
+        ])
+    results: list[tuple[str, list[str]]] = []
+    for rel in candidates:
+        path = root / rel
+        if not path.is_file():
+            continue
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        if not lines:
+            continue
+        matched: list[str] = []
+        if path.suffix.lower() == ".csv":
+            header = lines[0]
+            hits = [ln for ln in lines[1:] if any(rx.search(ln) for _, rx in id_patterns)]
+            if hits:
+                matched = [header] + hits
+        elif path.suffix.lower() == ".json":
+            text = "\n".join(lines)
+            try:
+                doc = json.loads(text)
+            except ValueError:
+                doc = None
+            if isinstance(doc, dict) and isinstance(doc.get("constraints"), list):
+                hits = [
+                    json.dumps(item, ensure_ascii=False)
+                    for item in doc["constraints"]
+                    if isinstance(item, dict) and any(rx.search(str(item.get("id", ""))) for _, rx in id_patterns)
+                ]
+                matched = hits
+        else:
+            # Markdown: capture matching heading blocks (## / ###) or matching table rows with their header.
+            in_block = False
+            block_level = 0
+            last_table_header: list[str] = []
+            emitted_header = False
+            for idx, ln in enumerate(lines):
+                heading = re.match(r"^(#{2,4})\s+(.*)$", ln)
+                if heading:
+                    lvl = len(heading.group(1))
+                    if in_block and lvl <= block_level:
+                        in_block = False
+                    if any(rx.search(heading.group(2)) for _, rx in id_patterns):
+                        in_block = True
+                        block_level = lvl
+                        matched.append(ln)
+                        continue
+                if in_block:
+                    matched.append(ln)
+                    continue
+                stripped = ln.strip()
+                if stripped.startswith("|"):
+                    if idx + 1 < len(lines) and re.match(r"^\|\s*:?-{3,}", lines[idx + 1].strip()):
+                        last_table_header = [ln, lines[idx + 1]]
+                        emitted_header = False
+                        continue
+                    if re.match(r"^\|\s*:?-{3,}", stripped):
+                        continue
+                    if any(rx.search(ln) for _, rx in id_patterns):
+                        if last_table_header and not emitted_header:
+                            matched.extend(last_table_header)
+                            emitted_header = True
+                        matched.append(ln)
+                else:
+                    last_table_header = []
+                    emitted_header = False
+        if matched:
+            results.append((rel, matched))
+    return results
+
+
 def collect_stage_checklist(step):
     """Extract only the current stage's rows from QUESTION-COVERAGE-CHECKLIST.md."""
     step_prefix = f'{str(step).zfill(2)}-'
@@ -270,6 +361,9 @@ def collect_preflight_hints(step, change_id):
                 stack_desc.append(f"{s.get('id', '?')}[{','.join(caps) or 'static-only'}]")
             if stack_desc:
                 hints.append('Configured stacks in quality-gates.json: ' + ', '.join(stack_desc))
+        stack_refs = gm.detect_stack_references(ROOT)
+        if stack_refs:
+            hints.append('Stack references (load only active stack): ' + ', '.join(f'`{r}`' for r in stack_refs))
 
     elif step_num == '9' and change_id:
         design_dir = ROOT / 'openspec/changes' / change_id / 'design'
@@ -295,6 +389,8 @@ def main():
     stage = None
     change_id = None
     root_arg = None
+    extract_ids = None
+    show_checklist = False
     while args:
         arg = args.pop(0)
         if arg == '--stage' and args:
@@ -303,13 +399,17 @@ def main():
             change_id = args.pop(0)
         elif arg == '--root' and args:
             root_arg = args.pop(0)
+        elif arg == '--extract-ids' and args:
+            extract_ids = args.pop(0)
+        elif arg == '--checklist':
+            show_checklist = True
         elif arg == '--full':
             pass
         else:
             print(f'Unknown argument: {arg}', file=sys.stderr)
             sys.exit(2)
     if not stage:
-        print('Usage: agent-context.py --stage <02|05> [--change <change-id>] [--full] [--root <dir>]', file=sys.stderr)
+        print('Usage: agent-context.py --stage <02|05> [--change <change-id>] [--extract-ids ID1,ID2] [--checklist] [--full] [--root <dir>]', file=sys.stderr)
         sys.exit(2)
     global ROOT, CONTRACTS
     if root_arg:
@@ -354,9 +454,29 @@ def main():
     checklist_items = collect_stage_checklist(row['step'])
     if checklist_items:
         step_code = str(row['step']).zfill(2)
-        print(f'## Stage Question Checklist ({step_code}-*; extracted from process/QUESTION-COVERAGE-CHECKLIST.md — open full file only for interview phrasing)')
-        for item_id, topic, landing in checklist_items:
-            print(f'- `{item_id}` {topic} → {landing}')
+        if show_checklist or full or len(checklist_items) <= 6:
+            print(f'## Stage Question Checklist ({step_code}-*; extracted from process/QUESTION-COVERAGE-CHECKLIST.md — open full file only for interview phrasing)')
+            for item_id, topic, landing in checklist_items:
+                print(f'- `{item_id}` {topic} → {landing}')
+        else:
+            preview = checklist_items[:4]
+            remaining = len(checklist_items) - len(preview)
+            print(f'## Stage Question Checklist ({step_code}-*; showing 4/{len(checklist_items)} — pass `--checklist` to expand all)')
+            for item_id, topic, landing in preview:
+                print(f'- `{item_id}` {topic} → {landing}')
+            print(f'- (+{remaining} more items; run `python scripts/agent-context.py --stage {step_code} --checklist` when conducting full elicitation)')
+        print('')
+
+    if extract_ids:
+        slices = extract_id_slices(ROOT, extract_ids, change_id)
+        print(f'## Extracted ID Slices ({extract_ids})')
+        if not slices:
+            print('- No matching rows/sections found in project/change baseline artifacts.')
+        else:
+            for rel, matched_lines in slices:
+                print(f'### `{rel}`')
+                for ml in matched_lines:
+                    print(ml)
         print('')
 
     if profile:
@@ -392,8 +512,12 @@ def main():
             print('- ' + ', '.join(str(x).replace('<change-id>', change_id or '<change-id>') for x in script_inputs))
             print('')
         print('## 1. On-demand inputs (read only after a trigger; not counted in the default budget)')
-        for item in profile.get('on_demand') or []:
-            print(f'- {item}')
+        on_demand_items = profile.get('on_demand') or []
+        if full:
+            for item in on_demand_items:
+                print(f'- {item}')
+        elif on_demand_items:
+            print('- ' + '; '.join(str(x) for x in on_demand_items))
         print('')
         if full:
             print('## 2. Full contract inputs (for audit)')

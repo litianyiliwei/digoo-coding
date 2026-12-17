@@ -35,14 +35,18 @@ Now "the complete input set for auditing" and "the default lean reading set" are
 Run for the current stage (Stage 02 is project-level discovery and does not require a Change ID):
 
 ```bash
-python scripts/agent-context.py --stage 07 --change <change-id>
+python scripts/agent-context.py --stage 07 --change <change-id> [--extract-ids FLOW-001,DO-002,BR-005] [--checklist]
 ```
 
 The output is divided into:
 
+- `Stage Question Checklist`: compact preview (top 4 items when > 6) by default; pass `--checklist` to expand the full stage elicitation list;
+- `Extracted ID Slices` (when `--extract-ids` is supplied): pulls only the exact matched rows/sections from project/Change baselines so agents avoid loading entire multi-hundred-line files;
 - `Lean inputs (read by default)`: read in order from the current stage profile; Stage 02 starts with user-provided goals, while Change stages start with the brief and current Change artifacts;
 - `On-demand inputs (read after a trigger)`: read only when the corresponding design domain is hit/a decision conflicts;
 - `Complete contract inputs (for auditing, not read by default)`: shown only with `--full`, used for handoff auditing rather than default context.
+
+At stage end, run `python scripts/render-handoff.py --step <step-id> [--change-id <id>]` to auto-generate the mechanical output/check/warning/baseline handoff tables from evidence and review packets, leaving only `## Reviewer Focus` (key decisions, risks/assumptions, open questions) for the AI to author.
 
 The lean/on-demand list for each stage is authoritative in `input_policy.stage_profiles` of `process/STEP-ARTIFACT-CONTRACTS.json`; `process/STAGE-IO-OVERVIEW.md` displays it in sync.
 

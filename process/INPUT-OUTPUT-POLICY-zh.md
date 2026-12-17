@@ -35,14 +35,18 @@
 按当前阶段运行（阶段 02 是项目级梳理，不需要 Change ID）：
 
 ```bash
-python scripts/agent-context.py --stage 07 --change <change-id>
+python scripts/agent-context.py --stage 07 --change <change-id> [--extract-ids FLOW-001,DO-002,BR-005] [--checklist]
 ```
 
 输出分为：
 
+- `阶段问题清单（Stage Question Checklist）`：超过 6 项时默认仅预览前 4 项，加 `--checklist` 按需展开全量；
+- `精准 ID 切片（Extracted ID Slices）`：传入 `--extract-ids` 时仅抽取命中的行/节，避免整份读取长基线文件；
 - `精简输入（默认读取）`：按当前阶段配置顺序读取；阶段 02 从用户提供的目标开始，Change 阶段从 BASELINE-BRIEF 和当前 Change 产物开始；
 - `按需输入（触发后读取）`：只在对应设计域命中/决策冲突时读；
 - `完整契约输入（审计用，默认不读）`：加 `--full` 才显示，用于交接审计而不是默认上下文。
+
+阶段结束时运行 `python scripts/render-handoff.py --step <step-id> [--change-id <id>]` 自动汇总产物、门禁退出码、警告与基线状态表格，AI 只需补充 `## Reviewer Focus`（关键决策、风险/假设、待拍板问题）。
 
 各阶段的精简/按需清单以 `process/STEP-ARTIFACT-CONTRACTS.json` 的 `input_policy.stage_profiles` 为准；`process/STAGE-IO-OVERVIEW-zh.md` 会同步展示。
 

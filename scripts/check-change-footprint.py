@@ -55,6 +55,9 @@ SCHEMA_VERSION = "1.0"
 BASE_REL = "openspec/changes/{change_id}/design/evidence/implementation-base.json"
 DIFF_REL = "openspec/changes/{change_id}/design/evidence/implementation-diff.json"
 DESIGN_REL = "openspec/changes/{change_id}/design.md"
+DELTA_REL = "openspec/changes/{change_id}/design/footprint-delta.json"
+DELTA_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DELTA_PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|PENDING)\b|待确认|待补充", re.I)
 
 ABSOLUTE_PATH_RE = re.compile(r"^(?:/|[A-Za-z]:)")
 WILDCARD_PATH_RE = re.compile(r"[*?]")
@@ -530,6 +533,57 @@ def diff_document(
     }
 
 
+def load_footprint_deltas(
+    change_id: str, root: Path | None = None
+) -> tuple[list[str], list[str]]:
+    """Load optional Reviewer-approved Stage 08 path deltas (never bypasses frozen/shared)."""
+    path = _root(root) / DELTA_REL.format(change_id=change_id)
+    if not path.is_file():
+        return [], []
+    relpath = _rel(path, root)
+    errors: list[str] = []
+    prefixes: list[str] = []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [], [f"invalid {relpath}: {exc}"]
+    if not isinstance(data, dict):
+        return [], [f"invalid {relpath}: top level must be an object"]
+    if data.get("change_id") and data["change_id"] != change_id:
+        errors.append(f"{relpath}: change_id {data['change_id']!r} != {change_id!r}")
+    deltas = data.get("deltas")
+    if not isinstance(deltas, list):
+        return [], errors + [f"{relpath}: 'deltas' must be a list"]
+    for idx, entry in enumerate(deltas):
+        label = f"{relpath} deltas[{idx}]"
+        if not isinstance(entry, dict):
+            errors.append(f"{label}: entry must be an object")
+            continue
+        raw_path = str(entry.get("path") or "").strip()
+        prefix = _slice_path_prefix(raw_path)
+        problem = _path_problem(prefix)
+        if not prefix:
+            errors.append(f"{label}: path must be non-empty")
+            continue
+        if problem:
+            errors.append(f"{label}: path {raw_path!r} {problem}")
+            continue
+        reason = str(entry.get("reason") or "").strip()
+        reviewer = str(entry.get("reviewer") or "").strip()
+        approved_at = str(entry.get("approved_at") or "").strip()
+        if not reason or DELTA_PLACEHOLDER_RE.search(reason):
+            errors.append(f"{label}: reason is required (non-placeholder)")
+            continue
+        if not reviewer or DELTA_PLACEHOLDER_RE.search(reviewer):
+            errors.append(f"{label}: reviewer approval is required (non-placeholder)")
+            continue
+        if not DELTA_DATE_RE.fullmatch(approved_at):
+            errors.append(f"{label}: approved_at must be YYYY-MM-DD")
+            continue
+        prefixes.append(prefix)
+    return prefixes, errors
+
+
 def classify_path(relpath: str, context: dict) -> list[str]:
     """Return the footprint errors for one changed path (empty when allowed)."""
     problems: list[str] = []
@@ -537,6 +591,9 @@ def classify_path(relpath: str, context: dict) -> list[str]:
     owned = any(_inside(relpath, entry) for entry in context["owned"])
     integration = any(
         _inside(relpath, entry["path"]) for entry in context["integration"]
+    )
+    delta_allowed = any(
+        _inside(relpath, entry) for entry in context.get("footprint_deltas", [])
     )
 
     shared_hits = [
@@ -576,6 +633,7 @@ def classify_path(relpath: str, context: dict) -> list[str]:
     allowed = (
         owned
         or integration
+        or (delta_allowed and not frozen_hits and not shared_hits)
         or (bool(shared_hits) and shared_ok)
         or (bool(frozen_hits) and approved)
     )
@@ -597,6 +655,10 @@ def check_diff(
     context, errors = check_declaration(change_id, base_root)
     if errors:
         return context, errors, None, []
+
+    delta_paths, delta_errors = load_footprint_deltas(change_id, base_root)
+    context["footprint_deltas"] = delta_paths
+    errors.extend(delta_errors)
 
     base, base_fingerprint = load_base(change_id, base_root)
     current = gm.enumerate_files(base_root, change_id)

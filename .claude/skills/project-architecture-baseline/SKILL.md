@@ -9,43 +9,32 @@ description: Design and freeze the project-level architecture baseline, shared c
 Conduct the technology and boundary interview with the user/tech lead, author the project architecture baseline, and prepare the frozen baseline manifest and constraint registry.
 
 ## Required Methods & Guidance
-- Load `.claude/skills/opensource-reference-research/SKILL.md` (`opensource-reference-research`) to search GitHub, Gitee, or similar platforms for comparable open-source projects (architecture, tech stack, module layout, deployment, and license risks).
-- **Built-in `brainstorming` (internalized, no external Superpowers plugin required)**:
-  1. Clarify system origin (greenfield / secondary development / hybrid), target tech stacks, and third-party boundaries first (infer unambiguous facts with `ASSUMED: <basis>`; never silently assume tech stacks).
-  2. For major architecture/boundary/stack choices, compare ≥2 concrete alternatives and record trade-offs directly in `docs/architecture/technology-decisions.md` (never create out-of-band `docs/superpowers/specs/` files).
-  3. Log unresolved architecture questions in `docs/product/open-questions.md` (append-only).
-- Review the `03-*` checklist printed by `agent-context.py --stage 03` (open `process/QUESTION-COVERAGE-CHECKLIST.md` only if full interview phrasing is needed).
+- **Built-in `brainstorming` (internalized)**: clarify system origin (greenfield / secondary dev / hybrid), target tech stacks per declared platform, and third-party boundaries first (never silently assume tech stacks; compare ≥2 concrete alternatives for major architecture forks in `technology-decisions.md`; log open items in `docs/product/open-questions.md`).
+- `opensource-reference-research` (`.claude/skills/opensource-reference-research/SKILL.md`): consult comparable open-source architectures when helpful (real `https://` URLs or `NONE + reason` mandatory only in `standard` profile).
+- Review the `03-*` checklist summary from `agent-context.py --stage 03` (pass `--checklist` or open `process/QUESTION-COVERAGE-CHECKLIST.md` only for full interview phrasing).
 
 ## Execution Flow
-1. Run `python scripts/workflow.py check-entry --step 03-project-architecture-baseline` and `python scripts/agent-context.py --stage 03`.
-2. **Open-Source Reference Project Research**:
-   - Execute `.claude/skills/opensource-reference-research/SKILL.md` to search GitHub/Gitee/etc. for open-source projects with similar functionality or architecture.
-   - Record real repository `https://` URLs, access dates, licenses/activity, architectural lessons, and adopt/reject rationale in `docs/architecture/technology-decisions.md` (`## Open-Source Reference Projects`), or write `NONE + reason` (stating queries tried and why none fit). Mark **BLOCKED** if no network access is available.
-3. **Mandatory Architecture Interview (never assume defaults)**:
-   - Confirm target tech stack per declared platform (web/h5/mini-program/app/desktop/pda), native/bridge/offline capabilities, and record in `technology-decisions.md` (`## Interview Record` & `## Platform and Integration Boundary Interview Record`).
-   - If extending an existing system: read the actual repository/branch/commit and record `## Existing System Secondary-Development Constraints` (`LEGACY-*` constraints). Otherwise write `N/A + reason`.
-   - Record all third-party interfaces in `## Third-Party Interface Dependency List` (`EXT-*` constraints, auth, SLA, sandbox, owner) or `NONE + reason`.
-   - Confirm quality-gates adoption: if adopted, create `docs/architecture/quality-gates.json` covering **every** active stack declared in `code-layout.json` `roots` (backend, web, app, etc.) with static `tools` plus `test` (`command`, `report_format`, `report_glob`), `ui_wiring` (project-root-relative `source_roots`, `api_module_globs` for client stacks), and optional `smoke` (`command`) — structure/selection only (installation happens in Stage 08) — and set `QUALITY-STATIC-001` to `ACTIVE`; if not adopted, omit `quality-gates.json`, leave `QUALITY-STATIC-001` `RETIRED`, and write `N/A + reason` in `test-strategy.md` and `technology-decisions.md`.
-   - Confirm `docs/architecture/code-layout.json` strategy (`module-packages` default for new projects, `footprint`, or `none`), roots, `package_pattern`, `integration_paths`, `frozen_paths`, and `dependency_rules`.
-4. **Author Architecture Baseline** (using `templates/project-baseline/*`, reference-style, no duplication of `docs/product/*`):
-   - `docs/architecture/system-context.md`, `domain-boundaries.md`, `containers-and-deployment.md`, `data-flows.md`, `logical-erd.md` (including shared schema conventions: IDs, tenant/org isolation, soft-delete, audit columns, optimistic lock, timezone/precision)
-   - `docs/architecture/technology-decisions.md`, `api-conventions.md` (including **cross-cutting concerns & runtime aspects**: auth/token lifecycle & filter, unified response/error envelope, `TraceId`/pagination/time/currency/idempotency/file-transfer headers & protocols, audit logging, masking, rate limiting, data-access & transaction/cache/async aspects), `frontend-conventions.md` (including **global state management** & logout cleanup, **request layer** with automatic token injection / 401 refresh & concurrent queue / error tiers, **routing/permission guards & global feedback shell**, and `## Visual Conventions` for Stage 06/07), `test-strategy.md`
-   - `docs/architecture/code-layout.json`, optional `docs/architecture/quality-gates.json`, `docs/adr/README.md`
-5. **Governance & Freeze Audit**:
-   - Populate `docs/architecture/baseline-manifest.json` and `docs/architecture/constraint-registry.json`, update `docs/architecture/baseline-status.md`, and write `docs/project/baseline-audit-report.md` (cross-check boundaries ↔ data flows ↔ ERD ↔ shared contracts ↔ glossary).
-   - Validate `code-layout.json` structure before freeze so invalid layouts are never frozen.
-6. **Stage-End Gates**:
-   - `python scripts/check-required-files.py --strict`
+1. Run `workflow.py check-entry --step 03-project-architecture-baseline` and `agent-context.py --stage 03 [--extract-ids FLOW-xxx,DO-xxx,BR-xxx]`.
+2. **Mandatory Architecture Interview (never assume defaults)**:
+   - Confirm target tech stack per declared platform (`web`/`h5`/`mini-program`/`app`/`desktop`/`pda`) and native/offline capabilities in `technology-decisions.md`.
+   - Record `## Existing System Secondary-Development Constraints` (`LEGACY-*`, after reading actual repo/branch/commit, or `N/A + reason`) and `## Third-Party Interface Dependency List` (`EXT-*`, or `NONE + reason`).
+   - Confirm `docs/architecture/code-layout.json` strategy (`footprint` default, `module-packages`, or `none`), roots, `integration_paths`, `frozen_paths`, and `dependency_rules`.
+   - Confirm `docs/architecture/quality-gates.json` adoption: if adopted, cover **every** active stack in `code-layout.json` `roots` with static `tools`, `test` (`command`, `report_format`, `report_glob`), `ui_wiring` (client stacks), and optional `smoke` (structure/selection only at 03; installation/materialization happens in Stage 08) and set `QUALITY-STATIC-001` `ACTIVE`; otherwise omit the file and mark `QUALITY-STATIC-001` `RETIRED`.
+3. **Author Architecture Baseline** (reference-style, never copying `docs/product/*`):
+   - `system-context.md`, `domain-boundaries.md`, `containers-and-deployment.md`, `data-flows.md`, `logical-erd.md` (shared schema conventions: IDs, tenant scope, soft-delete, audit, optimistic lock)
+   - `technology-decisions.md`, `api-conventions.md` (auth/token filter, unified envelope, pagination/idempotency/file protocols, `TraceId`/audit/masking/rate-limit, transaction/cache aspects), `frontend-conventions.md` (global state & logout cleanup, unified request/401-refresh layer, permission guards, `## Visual Conventions`), `test-strategy.md`, `docs/adr/README.md`
+4. **Governance & Freeze Audit**:
+   - Populate `baseline-manifest.json` (`governance_profile: "lite"` default) and `constraint-registry.json`, render `baseline-status.md` via `baseline-governance.py render-status`, and write `docs/project/baseline-audit-report.md`.
+5. **Stage-End Gates**:
+   - `python scripts/check-required-files.py --strict` (automatically skips absent `lite`-optional files)
    - `python scripts/check-architecture-baseline.py --strict`
    - `python scripts/check-quality-gates.py --root . --strict`
-   - `python scripts/check-method-evidence.py --step 03-project-architecture-baseline --evidence workflow/evidence/project/03-project-architecture-baseline.json`
    - `python scripts/baseline-governance.py audit --require-frozen` (after owner freeze approval)
+   - In `standard` profile: `python scripts/check-method-evidence.py --step 03-project-architecture-baseline --evidence workflow/evidence/project/03-project-architecture-baseline.json`
 
 ## Input/Output/Handoff Contract
-- **Inputs**: Run `python scripts/agent-context.py --stage 03` for the lean read set (`BASELINE-BRIEF.md`, `reference-research.md`, `toolchain-report.md`, `open-questions.md`, matched IDs).
-- **Outputs**: All declared `docs/architecture/*`, `docs/adr/README.md`, and `docs/project/baseline-audit-report.md` in `STEP-ARTIFACT-CONTRACTS.json` step `03`.
-- **Downstream Handoff**: Frozen architecture baseline, `baseline-manifest.json`, `constraint-registry.json`, `code-layout.json`, optional `quality-gates.json`, and `baseline-audit-report.md` for Stage 04.
+- **Inputs**: `python scripts/agent-context.py --stage 03` (`BASELINE-BRIEF.md`, `toolchain-report.md`, `open-questions.md`, matched IDs via `--extract-ids`).
+- **Outputs**: Declared `docs/architecture/*`, `docs/adr/README.md`, and `docs/project/baseline-audit-report.md`.
+- **Downstream Handoff**: Frozen architecture baseline, `baseline-manifest.json`, `constraint-registry.json`, `code-layout.json`, and optional `quality-gates.json` for Stage 04.
 - **Review & Boundaries**:
-  - Generate `workflow/evidence/project/03-project-architecture-baseline.json` and run:
-    `python scripts/workflow.py request-review --step 03-project-architecture-baseline --evidence workflow/evidence/project/03-project-architecture-baseline.json --summary "<summary>"`
-  - Present `templates/workflow/step-handoff-report.md` and end the turn. Advance (`approve` → `transition`) only after explicit user approval. Follow `AGENTS.md`.
+  - Generate evidence (`gen-stage-evidence.py --step 03-project-architecture-baseline`), run `workflow.py request-review`, render handoff via `render-handoff.py --step 03-project-architecture-baseline`, fill `## Reviewer Focus`, and end the turn. Advance only after explicit user approval. Follow `AGENTS.md`.

@@ -84,6 +84,9 @@ class Stage08InitAndContextTests(unittest.TestCase):
             self.assertIn("UI `1` controls across `1` page(s)", r.stdout)
             self.assertIn("Tests `1` auto / `1` manual", r.stdout)
             self.assertIn("Context split hint", r.stdout)
+            self.assertIn("stack-java.md", r.stdout)
+            self.assertIn("stack-vue.md", r.stdout)
+            self.assertNotIn("stack-uniapp.md", r.stdout)
 
     def test_code_context_lite_and_stack_filter(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -129,9 +129,12 @@ def placeholders(lines, label):
 
 
 def project_context():
+    profile = gm.get_governance_profile(ROOT)
     workflows = read_lines(ROOT / 'docs/product/workflows.md')
     objects = read_lines(ROOT / 'docs/product/data-objects.csv')
-    rd = read_lines(ROOT / 'docs/product/rd-matrix.csv')
+    rd_path = ROOT / 'docs/product/rd-matrix.csv'
+    rd_optional_absent = (profile == 'lite' and not rd_path.is_file())
+    rd = [] if rd_optional_absent else read_lines(rd_path)
     rules = read_lines(ROOT / 'docs/product/business-rules.md')
     reqs = read_lines(ROOT / 'docs/product/requirements-analysis.md')
     flows = report_duplicates(ids_from(workflows, r'^##\s+(FLOW-\d{3})\b'), 'workflows.md')
@@ -145,11 +148,11 @@ def project_context():
     do_rows = read_csv(ROOT / 'docs/product/data-objects.csv', [
         'data_object_id', 'data_object_name', 'definition', 'key_attributes',
         'owner_role', 'source_nodes', 'consumer_nodes', 'status'])
-    rd_rows = read_csv(ROOT / 'docs/product/rd-matrix.csv', [
+    rd_rows = [] if rd_optional_absent else read_csv(rd_path, [
         'rd_id', 'requirement_id', 'requirement_type', 'flow_id', 'node_id', 'node_name',
         'role_ids', 'data_object_id', 'data_object_name', 'access_type',
         'business_rule_ids', 'acceptance_criteria', 'priority', 'status'])
-    return workflows, objects, rd, flows, node_ids, node_flow, brs, ras, do_rows, rd_rows
+    return workflows, objects, rd, flows, node_ids, node_flow, brs, ras, do_rows, rd_rows, rd_optional_absent
 
 
 def _is_separator_row(cells: list[str]) -> bool:
@@ -366,9 +369,10 @@ def _check_change_platforms(change: str, lines: list[str]) -> list[str]:
 
 def check_project():
     _check_project_platforms()
-    workflows, objects, rd, flows, node_ids, node_flow, brs, ras, do_rows, rd_rows = project_context()
+    workflows, objects, rd, flows, node_ids, node_flow, brs, ras, do_rows, rd_rows, rd_optional_absent = project_context()
     for label, lines in (('workflows.md', workflows), ('data-objects.csv', objects), ('rd-matrix.csv', rd)):
-        placeholders(lines, label)
+        if lines:
+            placeholders(lines, label)
     if not flows:
         ERRORS.append('workflows.md: no FLOW-xxx headings found')
     if not node_ids:
@@ -416,12 +420,13 @@ def check_project():
                       'role_ids', 'data_object_id', 'access_type', 'status'):
             if not (r.get(field) or '').strip():
                 ERRORS.append(f'rd-matrix.csv: {rid or "row"}: {field} is required; use N/A + reason when not applicable')
-    for nid in node_ids:
-        if nid not in covered_nodes:
-            ERRORS.append(f'rd-matrix.csv: node {nid} has no RD row; every node must declare its data objects and roles')
-    for doid in do_ids:
-        if not any((r.get('data_object_id') or '').strip() == doid for r in rd_rows):
-            WARNINGS.append(f'data-objects.csv: {doid} is not referenced by any RD row')
+    if not rd_optional_absent:
+        for nid in node_ids:
+            if nid not in covered_nodes:
+                ERRORS.append(f'rd-matrix.csv: node {nid} has no RD row; every node must declare its data objects and roles')
+        for doid in do_ids:
+            if not any((r.get('data_object_id') or '').strip() == doid for r in rd_rows):
+                WARNINGS.append(f'data-objects.csv: {doid} is not referenced by any RD row')
     counts = f'FLOW={len(flows)}, NODE={len(node_ids)}, DO={len(do_ids)}, RD={len(rd_ids)}, BR={len(brs)}'
     return counts
 
@@ -923,14 +928,22 @@ def check_change(change):
 
 
 def _parse_args(argv):
+    global ROOT
     args = list(sys.argv[1:] if argv is None else argv)
     strict = '--strict' in args
     args = [a for a in args if a != '--strict']
     change = None
+    if '--root' in args:
+        ridx = args.index('--root')
+        if ridx + 1 >= len(args):
+            print('Usage: check-requirements.py [--change <change-id>] [--root <dir>] [--strict]', file=sys.stderr)
+            return None, strict, 2
+        ROOT = Path(args[ridx + 1]).resolve()
+        args = args[:ridx] + args[ridx + 2:]
     if '--change' in args:
         idx = args.index('--change')
         if idx + 1 >= len(args):
-            print('Usage: check-requirements.py [--change <change-id>] [--strict]', file=sys.stderr)
+            print('Usage: check-requirements.py [--change <change-id>] [--root <dir>] [--strict]', file=sys.stderr)
             return None, strict, 2
         change = args[idx + 1]
         if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', change):
@@ -938,7 +951,7 @@ def _parse_args(argv):
             return None, strict, 2
         args = args[:idx] + args[idx + 2:]
     if args:
-        print('Usage: check-requirements.py [--change <change-id>] [--strict]', file=sys.stderr)
+        print('Usage: check-requirements.py [--change <change-id>] [--root <dir>] [--strict]', file=sys.stderr)
         return None, strict, 2
     return change, strict, 0
 

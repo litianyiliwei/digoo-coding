@@ -241,6 +241,63 @@ def main() -> int:
                 or "07-T05-02" in s05.stdout):
             failures.append("Stage 05 checklist extraction mismatch: " + s05.stdout + s05.stderr)
 
+    # Verify large checklist (>6 items) compacts by default and expands with --checklist,
+    # and --extract-ids extracts only matched baseline rows/sections.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "process").mkdir(parents=True, exist_ok=True)
+        (root / "docs" / "product").mkdir(parents=True, exist_ok=True)
+        rows = ["| ID | Must clarify | Suggested question | Landing point | Downstream | Status |", "|---|---|---|---|---|---|"]
+        for i in range(1, 11):
+            rows.append(f"| 07-T{i:02d}-01 | Topic {i} | Q{i}? | `design.md` | 08 | [ ] |")
+        (root / "process" / "QUESTION-COVERAGE-CHECKLIST.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        (root / "docs" / "product" / "data-objects.csv").write_text(
+            "data_object_id,data_object_name,definition\n"
+            "DO-001,Order,Customer order\n"
+            "DO-002,Plot,Farm plot\n",
+            encoding="utf-8",
+        )
+        (root / "docs" / "product" / "business-rules.md").write_text(
+            "# Rules\n\n| BR ID | Rule |\n|---|---|\n"
+            "| BR-001 | Order total > 0 |\n"
+            "| BR-002 | Plot area > 0 |\n",
+            encoding="utf-8",
+        )
+        (root / "process" / "STEP-ARTIFACT-CONTRACTS.json").write_text(
+            json.dumps({
+                "steps": [{
+                    "step": "07", "skill": "detailed-design", "prompt": "prompts/07-detailed-design.md",
+                    "title": "Design", "scope": "change", "inputs": ["x"], "outputs": ["y"],
+                    "next_inputs": [], "approval": "owner", "gate": "g",
+                }],
+                "input_policy": {"stage_profiles": {"07": {"lean": [], "on_demand": [], "max_files": 8}}},
+            }, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        compact = subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(root), "--stage", "07", "--change", "demo"],
+            capture_output=True, text=True,
+        )
+        if compact.returncode != 0 or "--checklist" not in compact.stdout or "`07-T10-01`" in compact.stdout:
+            failures.append("Large checklist should compact by default: " + compact.stdout + compact.stderr)
+        expanded = subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(root), "--stage", "07", "--change", "demo", "--checklist"],
+            capture_output=True, text=True,
+        )
+        if expanded.returncode != 0 or "`07-T10-01`" not in expanded.stdout:
+            failures.append("--checklist should expand all items: " + expanded.stdout + expanded.stderr)
+        extracted = subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(root), "--stage", "07", "--change", "demo", "--extract-ids", "DO-002,BR-001"],
+            capture_output=True, text=True,
+        )
+        if (extracted.returncode != 0
+                or "## Extracted ID Slices" not in extracted.stdout
+                or "DO-002,Plot,Farm plot" not in extracted.stdout
+                or "DO-001,Order" in extracted.stdout
+                or "| BR-001 | Order total > 0 |" not in extracted.stdout
+                or "| BR-002 |" in extracted.stdout):
+            failures.append("--extract-ids mismatch: " + extracted.stdout + extracted.stderr)
+
     if failures:
         for failure in failures:
             print("FAIL:", failure)

@@ -233,6 +233,343 @@ class LiteProfileTests(unittest.TestCase):
             layout_lines = [ln for ln in out_lines if "figma-layout-check.json" in ln]
             self.assertTrue(any("[OPTIONAL in lite]" in ln for ln in layout_lines), r.stdout)
 
+    def test_check_required_files_lite_skips_optional_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_lite_manifest(base)
+            # Populate every core file EXCEPT lite-optional rd-matrix.csv and reference-research.md
+            core_files = [
+                "docs/product/requirements-analysis.md",
+                "docs/product/glossary.md",
+                "docs/product/workflows.md",
+                "docs/product/data-objects.csv",
+                "docs/product/business-rules.md",
+                "docs/product/acceptance-policy.md",
+                "docs/product/open-questions.md",
+                "docs/product/BASELINE-BRIEF.md",
+                "docs/product/BASELINE-INDEX.md",
+                "docs/product/role-permission-matrix.csv",
+                "docs/product/change-sizing.md",
+                "docs/product/decisions.md",
+                "docs/product/assumptions.md",
+                "docs/product/lessons.md",
+                "docs/product/id-conventions.md",
+                "docs/architecture/system-context.md",
+                "docs/architecture/technology-decisions.md",
+                "docs/architecture/containers-and-deployment.md",
+                "docs/architecture/data-flows.md",
+                "docs/architecture/logical-erd.md",
+                "docs/architecture/domain-boundaries.md",
+                "docs/architecture/api-conventions.md",
+                "docs/architecture/frontend-conventions.md",
+                "docs/architecture/test-strategy.md",
+                "docs/architecture/baseline-status.md",
+                "docs/architecture/constraint-registry.json",
+                "docs/project/baseline-audit-report.md",
+                "process/TEMPLATE-POLICY.md",
+                "process/OUTPUT-TEMPLATE-MATRIX.csv",
+            ]
+            for rel in core_files:
+                p = base / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("# populated\n", encoding="utf-8")
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS / "check-required-files.py"), "--root", str(base), "--strict"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_check_requirements_project_lite_skips_rd_matrix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_lite_manifest(base)
+            prod = base / "docs" / "product"
+            prod.mkdir(parents=True, exist_ok=True)
+            (prod / "requirements-analysis.md").write_text(
+                "# Reqs\n\n## 10. Target Platforms and Client Forms\n\n"
+                "| Platform | In scope | Reason |\n|---|---|---|\n"
+                "| web | YES | Admin portal |\n| app | NO | Not in v1 |\n",
+                encoding="utf-8",
+            )
+            (prod / "workflows.md").write_text(
+                "# Flows\n\n## FLOW-001 Login\n\n"
+                "| NODE ID | Executing role | Input data object | Output data object |\n"
+                "|---|---|---|---|\n"
+                "| NODE-001-01 | operator | DO-001 | DO-001 |\n",
+                encoding="utf-8",
+            )
+            (prod / "data-objects.csv").write_text(
+                "data_object_id,data_object_name,definition,key_attributes,owner_role,source_nodes,consumer_nodes,status\n"
+                "DO-001,User,Account,id;name,admin,NODE-001-01,NODE-001-01,APPROVED\n",
+                encoding="utf-8",
+            )
+            (prod / "business-rules.md").write_text(
+                "# Rules\n\n| BR ID | Rule |\n|---|---|\n| BR-001 | Unique email |\n",
+                encoding="utf-8",
+            )
+            # Notice: rd-matrix.csv is deliberately absent in lite mode!
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS / "check-requirements.py"), "--root", str(base), "--strict"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_check_figma_audit_lite_allows_html_without_figma_code_or_layout_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_lite_manifest(base)
+            design = base / "openspec" / "changes" / CHANGE / "design"
+            html_dir = design / "ui-html" / "app"
+            html_dir.mkdir(parents=True, exist_ok=True)
+            (design / "ui-html" / "README.md").write_text("# HTML\n", encoding="utf-8")
+            (design / "ui-html" / "index.html").write_text("<html><body><a href='app/PAGE-001.html'>P1</a></body></html>\n", encoding="utf-8")
+            (design / "ui-html" / "tokens.css").write_text(":root { --color-brand: #2f6b3f; --color-bg: #ffffff; --space-page: 16px; }\n", encoding="utf-8")
+            (html_dir / "PAGE-001.html").write_text("<html><body><button data-node-id='btn-submit'>Submit</button></body></html>\n", encoding="utf-8")
+            (design / "user-stories.md").write_text(
+                "# Stories\n- Target platforms: app\n\n"
+                "| US ID | User role | Story/value | Related FLOW/NODE/BR | AC IDs | Status | Source/approval |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| US-001 | farmer | Submit form | FLOW-001 | AC-001 | APPROVED | owner |\n\n"
+                "## Acceptance Criteria\n\n### AC-001\n- Given: farmer\n- When: taps submit\n- Then: saved\n",
+                encoding="utf-8",
+            )
+            review_path = base / "workflow" / "evidence" / CHANGE / "06-figma-ui-review.md"
+            review_path.parent.mkdir(parents=True, exist_ok=True)
+            review_path.write_text(
+                "# UI Review\n\n## Requirements-UI Consistency Check\n\n"
+                "| Dimension | Status | Findings |\n|---|---|---|\n"
+                "| Scope & Entry | CONSISTENT | ok |\n"
+                "| Data & Fields | CONSISTENT | ok |\n"
+                "| Actions & Flow | CONSISTENT | ok |\n"
+                "| Business Rules & Boundaries | CONSISTENT | ok |\n"
+                "| States & Exceptions | CONSISTENT | ok |\n"
+                "| Platform & Role | CONSISTENT | ok |\n\n"
+                "## Discrepancies & Decisions\n\nNone\n\n- Overall consistency: CONSISTENT\n",
+                encoding="utf-8",
+            )
+            (design / "figma-audit.md").write_text(
+                "# UI Design Contract\n\n"
+                "## Design Source and Selection\n"
+                "- Design source status: APPROVED\n- Design source: Design-to-HTML\n"
+                "- HTML provenance: AI-authored from requirements\n- Target platforms: app\n\n"
+                "## Design Inputs and Style References\n| Input | Ref | Status |\n|---|---|---|\n"
+                "| requirements and AC | user-stories.md | READ |\n"
+                "| design conventions | frontend-conventions.md | READ |\n"
+                "| HTML design | ui-html/index.html | READ |\n\n"
+                "## Design Tokens (Actual Values)\n| Variable | Type | Actual value | CSS |\n|---|---|---|---|\n"
+                "| color/brand | COLOR | #2f6b3f | --color-brand |\n"
+                "| color/bg | COLOR | #ffffff | --color-bg |\n"
+                "| space/page | NUMBER | 16px | --space-page |\n\n"
+                "## Text Styles (Actual Values)\n| Style | Font | Weight | Size | Line | Letter |\n|---|---|---|---|---|---|\n"
+                "| Body | Noto | 400 | 14px | 20px | 0 |\n| Title | Noto | 700 | 20px | 28px | 0 |\n| Cap | Noto | 400 | 12px | 16px | 0 |\n\n"
+                "## PAGEs and Nodes\n| PAGE ID | Platform | Design source ref | Viewport | State |\n|---|---|---|---|---|\n"
+                "| PAGE-001 Submit | app | `ui-html/app/PAGE-001.html` | 375×812 | default |\n\n"
+                "## PAGE Key Specifications\n### PAGE-001\n- Frame: 375×812\n\n"
+                "## HTML Design Docs\n- `design/ui-html/index.html`, `design/ui-html/app/PAGE-001.html`\n\n"
+                "## HTML Read Records\n| Step | Target | Result | Time | Status |\n|---|---|---|---|---|\n"
+                "| Render check | `ui-html/app/PAGE-001.html` | verified | 2026-12-17 | Success |\n\n"
+                "## State Coverage\n| PAGE ID | State | Design has frame | Notes |\n|---|---|---|---|\n"
+                "| PAGE-001 | default | Yes | — |\n\n"
+                "## Requirements Coverage\n| Requirement | Type | Platform | PAGE / Block | States | Coverage | Evidence / notes |\n|---|---|---|---|---|---|---|\n"
+                "| AC-001 | AC | app | PAGE-001 | default | FULL | `ui-html/app/PAGE-001.html` |\n"
+                "| US-001 | US | app | PAGE-001 | default | FULL | `ui-html/app/PAGE-001.html` |\n\n"
+                "## Asset List\n- Assets: none\n\n"
+                "## Differences and Pending Confirmation\nNone\n\n"
+                "## UI Review\n- UI review status: APPROVED\n- Reviewer: design-owner\n- Review date: 2026-12-17\n"
+                "- Coverage review status: APPROVED\n- Coverage reviewed by: design-owner / 2026-12-17\n"
+                f"- Review evidence: workflow/evidence/{CHANGE}/06-figma-ui-review.md\n",
+                encoding="utf-8",
+            )
+            # Notice: NO figma-code/ and NO figma-layout.csv!
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS / "check-figma-audit.py"), "--root", str(base), "--change", CHANGE, "--strict", "--require-framework"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_check_design_sections_lite_compact_and_mobile_viewport(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_lite_manifest(base)
+            (base / "docs" / "architecture" / "code-layout.json").write_text(
+                json.dumps({"version": 1, "strategy": "footprint", "roots": {"app": "app/"}}),
+                encoding="utf-8",
+            )
+            cdir = base / "openspec" / "changes" / CHANGE
+            ddir = cdir / "design"
+            ddir.mkdir(parents=True, exist_ok=True)
+            (ddir / "figma-audit.md").write_text("# Audit\n- Design source status: APPROVED\n## PAGEs and Nodes\n| PAGE-001 | app |\n", encoding="utf-8")
+            (ddir / "ui-actions.csv").write_text(
+                "page_id,element_id,figma_node_id,element_type,label,event,action_type,route,route_params,operation_id,handler,test_id,confirmation,approver,confirmed_at,notes\n"
+                "PAGE-001,E1,btn-submit,button,Submit,click,api,,,submitForm,onSubmit,TEST-001,N/A,,,\n",
+                encoding="utf-8",
+            )
+            # Compact lite design.md: NO pointer-only H3s, NO figma-layout.csv, mobile 375x812 viewport (no 1440!)
+            (cdir / "design.md").write_text(
+                "# Design\n\n"
+                "## Design Decisions\n\n"
+                "### Implementation Slice\n"
+                "- Owned paths: app/src/pages/submit/\n"
+                "- Integration paths: N/A + standalone page\n\n"
+                "### Scope and Non-Goals\n- Mobile submit page\n\n"
+                "### Key Decisions and Trade-offs\n- Use reactive form\n\n"
+                "### Existing Code Change Impact\nN/A + new page\n\n"
+                "## Interface Design\n\n"
+                "### Interface Inventory\n- OpenAPI: `api/openapi.yaml`\n\n"
+                "## Frontend Detailed Design\n\n"
+                "### Design Tokens and Implementation Mapping\n- `--color-brand` (`16px`) in `tokens.css`\n\n"
+                "### Event Handling\n- `E1` submits form via `submitForm`.\n\n"
+                "### Responsive and Viewport Rules\n| PAGE | Viewport |\n|---|---|\n| PAGE-001 | 375×812 |\n\n"
+                "## Backend Detailed Design\nN/A + client-only change\n\n"
+                "## Test Design\n\n"
+                "### Test Strategy\n- Automated UI tests covering AC-001.\n",
+                encoding="utf-8",
+            )
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS / "check-design-sections.py"), "--root", str(base), "--change", CHANGE, "--strict"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_check_test_cases_lite_skips_traceability_and_accepts_compact_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_lite_manifest(base)
+            ddir = base / "openspec" / "changes" / CHANGE / "design"
+            ddir.mkdir(parents=True, exist_ok=True)
+            (ddir / "user-stories.md").write_text("# Stories\n### AC-001\n- Given/When/Then\n", encoding="utf-8")
+            # Compact CSV (no block_ids/io_ids/preconditions/data/failure_injection) and NO traceability.csv!
+            (ddir / "test-cases.csv").write_text(
+                "test_id,level,ac_ids,page_ids,api_ids,steps,expected,fakes_env,manual_reason,automation,status,notes\n"
+                "TEST-001,integration,AC-001,N/A,N/A,Run submit,Saved ok,local,N/A,auto,planned,\n",
+                encoding="utf-8",
+            )
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS / "check-test-cases.py"), "--root", str(base), "--change", CHANGE, "--strict"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_check_acceptance_lite_accepts_ui_wiring_without_layout_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_lite_manifest(base)
+            ddir = base / "openspec" / "changes" / CHANGE / "design"
+            ev = ddir / "evidence"
+            ev.mkdir(parents=True, exist_ok=True)
+            (ddir / "figma-audit.md").write_text(
+                "# Audit\n- Design source status: APPROVED\n## PAGEs and Nodes\n| PAGE-001 | app |\n",
+                encoding="utf-8",
+            )
+            (ev / "independent-ui-wiring-check.json").write_text(
+                json.dumps({"change_id": CHANGE, "verdict": "PASS", "independent": True}),
+                encoding="utf-8",
+            )
+            (ev / "acceptance.md").write_text(
+                "# Acceptance\n- Overall result: ACCEPTED\n\n"
+                "| AC ID | Result | Evidence | Notes | Reviewer |\n|---|---|---|---|---|\n"
+                "| AC-001 | PASS | independent-verification.json | ok | product-owner |\n\n"
+                "## UI acceptance\n\n"
+                "| PAGE | Result | Design source | Live entry | Deviation | Method | Reviewer |\n|---|---|---|---|---|---|---|\n"
+                "| PAGE-001 | ACCEPTED | btn-submit | /submit | None | machine evidence sign-off | product-owner |\n",
+                encoding="utf-8",
+            )
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS / "check-acceptance.py"), CHANGE, "--root", str(base)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_check_baseline_impact_lite_accepts_compact_change_only_card(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_lite_manifest(base)
+            ddir = base / "openspec" / "changes" / CHANGE / "design"
+            ddir.mkdir(parents=True, exist_ok=True)
+            (ddir / "baseline-impact.md").write_text(
+                "# Baseline Impact (Compact)\n\n"
+                f"- Change ID: {CHANGE}\n"
+                "- Status: APPROVED\n"
+                "- Current baseline version: v1.0.0\n\n"
+                "## 8. Conclusion and Gates\n"
+                "- This Change baseline classification: CHANGE_ONLY\n"
+                "- Overall conclusion: COMPATIBLE\n"
+                "- Allowed to enter detailed design: YES\n"
+                "- Allowed to enter implementation: YES\n"
+                "- Approver and evidence: owner / review\n",
+                encoding="utf-8",
+            )
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS / "check-baseline-impact.py"), CHANGE, "--root", str(base)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_gen_stage_evidence_lite_auto_waives_optional_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_lite_manifest(base)
+            (base / "docs" / "architecture" / "code-layout.json").write_text(
+                json.dumps({"version": 1, "strategy": "footprint"}), encoding="utf-8"
+            )
+            (base / "process").mkdir(parents=True, exist_ok=True)
+            for fname in ("WORKFLOW-STAGES.json", "STEP-ARTIFACT-CONTRACTS.json"):
+                (base / "process" / fname).write_text((ROOT / "process" / fname).read_text(encoding="utf-8"), encoding="utf-8")
+            cdir = base / "openspec" / "changes" / CHANGE
+            (cdir / "design").mkdir(parents=True, exist_ok=True)
+            (cdir / "design.md").write_text("# design\n", encoding="utf-8")
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS / "gen-stage-evidence.py"), "--step", "07-detailed-design", "--change-id", CHANGE, "--root", str(base)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            ev = json.loads((base / "workflow" / "evidence" / CHANGE / "07-detailed-design.json").read_text(encoding="utf-8"))
+            by_path = {o["path"]: o for o in ev["outputs"]}
+            self.assertEqual(by_path[f"openspec/changes/{CHANGE}/traceability.csv"]["status"], "n/a")
+            self.assertIn("lite", by_path[f"openspec/changes/{CHANGE}/traceability.csv"].get("waiver_reason", ""))
+            self.assertEqual(by_path[f"openspec/changes/{CHANGE}/design/api-io-mapping.csv"]["status"], "n/a")
+            self.assertEqual(by_path[f"openspec/changes/{CHANGE}/design.md"]["status"], "created")
+            self.assertNotIn("methods", ev)
+
+    def test_workflow_missing_declared_outputs_honors_lite_and_footprint(self) -> None:
+        import importlib.util
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_lite_manifest(base)
+            (base / "docs" / "architecture" / "code-layout.json").write_text(
+                json.dumps({"version": 1, "strategy": "footprint"}), encoding="utf-8"
+            )
+            (base / "process").mkdir(parents=True, exist_ok=True)
+            for fname in ("WORKFLOW-STAGES.json", "STEP-ARTIFACT-CONTRACTS.json"):
+                (base / "process" / fname).write_text((ROOT / "process" / fname).read_text(encoding="utf-8"), encoding="utf-8")
+            spec = importlib.util.spec_from_file_location("wf_lite_test", SCRIPTS / "workflow.py")
+            wf = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(wf)
+            wf.ROOT = base
+            # Stage 04 under footprint omits capabilities.csv & modules.csv -> 0 missing!
+            missing_04 = wf.missing_declared_outputs(
+                {"outputs": [{"path": "docs/product/proposal-roadmap.md", "status": "created"}]},
+                "04-proposal-planning",
+                None,
+            )
+            self.assertEqual(missing_04, [])
+            # Stage 07 under lite omits traceability/api-io/io/interface/figma-layout -> only core outputs required!
+            core_07 = [
+                f"openspec/changes/{CHANGE}/design.md",
+                f"openspec/changes/{CHANGE}/design/ui-actions.csv",
+                f"openspec/changes/{CHANGE}/design/baseline-impact.md",
+                f"openspec/changes/{CHANGE}/design/baseline-binding.json",
+                f"openspec/changes/{CHANGE}/design/test-cases.csv",
+                f"openspec/changes/{CHANGE}/api/openapi.yaml",
+                f"openspec/changes/{CHANGE}/design/static-waivers.json",
+            ]
+            missing_07 = wf.missing_declared_outputs(
+                {"outputs": [{"path": p, "status": "created"} for p in core_07]},
+                "07-detailed-design",
+                CHANGE,
+            )
+            self.assertEqual(missing_07, [])
+
 
 if __name__ == "__main__":
     unittest.main()

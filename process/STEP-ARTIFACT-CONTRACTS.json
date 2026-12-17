@@ -607,12 +607,11 @@
       "gate": "scripts/check-required-files.sh --strict; cross-document consistency audit (system boundaries/data flows/ERD/shared contracts/glossary); python scripts/check-quality-gates.py --root . --strict (when quality-gates.json exists: structure/selection, not materialized at 03; when the file is absent it reports QUALITY_GATES_NOT_ADOPTED and passes); python scripts/check-method-evidence.py --step 03-project-architecture-baseline --evidence <evidence> (required method skills, a real evidence path, and a landing section); python scripts/check-architecture-baseline.py --strict (existing system extension constraints/third-party interface dependency list/LEGACY-*/EXT-*); docs/architecture/technology-decisions.md must contain existing system extension constraints and third-party interface dependency list; scripts/baseline-governance.py audit --require-frozen (end-of-stage freeze audit, which is also the approval of the gates file when adopted); docs/architecture/code-layout.json structure, strategy enum and path legality are validated when first consumed at 04/05 by scripts/check-capabilities.py, scripts/check-modules.py and scripts/check-roadmap.py (gate_common.strategy fails closed on a malformed layout)",
       "start_guidance": {
         "must_do": [
-          "Configure docs/architecture/quality-gates.json for EVERY active stack (backend, web, app, etc.) with static tools PLUS test (command, report_format, report_glob), ui_wiring (project-root-relative source_roots & api_module_globs), and smoke (dev proxy/integration smoke) upfront.",
-          "Align docs/architecture/code-layout.json roots 1:1 with quality-gates.json stacks[].root so Stage 08/09 never hit uncovered roots.",
-          "Confirm tech stack, legacy constraints, and third-party interfaces via interview (03-*) before freezing the baseline."
+          "Confirm tech stack per platform, legacy constraints, and third-party interfaces via interview before freezing.",
+          "When adopting quality-gates.json, align stacks[].root 1:1 with code-layout.json roots and include test/ui_wiring/smoke blocks."
         ],
         "avoid": [
-          "Do not configure quality-gates.json with only lint/tsc or omit the App/mobile stack; do not install dependencies during Stage 03."
+          "Do not assume tech stacks silently, omit mobile/App stacks from quality-gates.json, or install dependencies in Stage 03."
         ]
       }
     },
@@ -760,11 +759,10 @@
       "gate": "scripts/check-figma-audit.py --change <change-id> --strict --require-framework (design source and HTML provenance (user-provided HTML / AI-authored / Figma-to-HTML) + declared platform coverage + requirements coverage matrix (every AC/US per declared platform with FULL or N/A + reason, every PAGE back-mapped, block IDs present in figma-layout.csv, coverage review APPROVED) + 6-dimension Requirements-UI Consistency Check in 06-figma-ui-review.md (documented differences emit advisory warning and allow APPROVED) + target framework/transcription + actual token values + per-PAGE specs + per-PAGE code in figma-code/ + platform/viewport/geometry/text/selector completeness of the figma-layout.csv assertion table + state decisions + UI review APPROVED); workflow.py automatically rechecks baseline-binding.json (requirement phase)",
       "start_guidance": {
         "must_do": [
-          "Produce per-platform UI design artifacts (HTML designs or Figma extracts) with frozen PAGE-xxx IDs, viewport-specific figma-layout.csv rows, and design/tokens.css.",
-          "Ensure every interactive control in figma-code/ has a stable selector and data-node-id ready for Stage 07 ui-actions.csv."
+          "Produce per-platform self-contained HTML designs under design/ui-html/ with frozen PAGE-xxx IDs, tokens.css, and Requirements Coverage (figma-code/ and figma-layout.csv are optional in lite)."
         ],
         "avoid": [
-          "Do not skip mobile/App viewports, invent unapproved pages, or leave PENDING geometry/tokens for Stage 08."
+          "Do not skip declared platforms, save screenshots as evidence, or leave unreviewed UI-DIFF discrepancies."
         ]
       }
     },
@@ -821,12 +819,12 @@
       },
       "start_guidance": {
         "must_do": [
-          "Map every page lifecycle hook (element_type=lifecycle with API/action + feedback) and interactive control (dropdowns/selects with options_source, menus with route+params, buttons/tables/forms/switches/modals/upload/retry) in design/ui-actions.csv using valid action_type values.",
-          "Cover every AC/PAGE/API/IO/Interface across all affected stacks in design/test-cases.csv with concrete TEST-xxx IDs for automated tests (and explicit manual_reason for manual rows).",
-          "Plan design/layout-mock-routes.json fixtures for API-driven pages when layout verification is enabled."
+          "Focus design.md on substantive decisions, data model/seeds, OpenAPI field schemas, and Implementation Slice (pointer-only H3s and secondary CSVs are optional in lite).",
+          "Map core lifecycle hooks, API actions (with request_fields/response_fields), navigation, dropdown options_source, and modal refresh closures in design/ui-actions.csv.",
+          "Cover every AC/PAGE/operationId in design/test-cases.csv including Edit -> Reload Round-Trip persistence assertions."
         ],
         "avoid": [
-          "Do not leave placeholder handlers, unmapped UI controls, or backend-only test plans for full-stack UI Changes."
+          "Do not leave untyped OpenAPI 2xx schemas, unmapped interactive controls, or backend-only tests for full-stack UI Changes."
         ]
       }
     },
@@ -888,14 +886,12 @@
       },
       "start_guidance": {
         "must_do": [
-          "Port design/figma-code/ for visual structure/tokens ONLY: wire real reactive state, form bindings, API calls consuming return values, and observable UI feedback for every lifecycle hook and interactive control in design/ui-actions.csv (verified by check-ui-wiring.py).",
-          "Use dedicated typed Request/Response DTO/VO classes matching api/openapi.yaml (never raw Map<String, Object> business response builders and never direct DB *DO/*PO/*Entity controller exposure), and bind every OpenAPI response field to real persisted domain entities, DB query projections, or computed values (verified by check-backend-wiring.py).",
-          "Include idempotent required bootstrap/seed data (roles, default admin with hashed/configurable credentials, core permissions/menus, baseline dictionaries) in any DB initialization or migration script.",
-          "Run automated tests carrying TEST-xxx IDs across EVERY affected stack via scripts/verify-before-completion.py before review.",
-          "Dispatch an independent Reviewer (Reviewer/tool != Builder identity) in a separate context to author design/evidence/code-review.md referencing machine verification JSONs."
+          "Run stage08-init.py first and load only the active stack reference(s) (references/stack-*.md) and per-stack code-context slice.",
+          "Bind typed API DTOs to real persisted/computed domain data (with idempotent DB seed scripts) and wire real UI state/forms/feedback for every design/ui-actions.csv row.",
+          "Run verify-before-completion.py across all affected stacks, dispatch an independent Reviewer (separate session) for code-review.md, and run check-change-footprint.py after the final edit."
         ],
         "avoid": [
-          "Never hardcode static business arrays/tables, use raw Map<String, Object> business response builders, expose DB entities (*DO/*PO/*Entity) directly in controllers, hardcode placeholder literals in backend response/view builders (e.g., view.put(\"type\", \"PROJECT\"), view.put(\"memo\", \"\"), dto.setMemo(\"\"), builder().memo(\"\"), Map.of(...)), discard query API return values, leave unbound controls/empty <select>/stub handlers, ship DDL-only DB init scripts without seed data, cherry-pick a single --test-dir, or self-review code-review.md."
+          "Never hardcode static UI arrays or backend placeholder literals, bypass verify-before-completion.py, self-review code-review.md, or edit frozen_paths without an approved BCR."
         ]
       }
     },
@@ -951,12 +947,12 @@
       "gate": "scripts/check-independent-verification.py; all applicable AC PASS and bound to passed test_ids (or verification_mode manual matching test-cases.csv), affected-stack test_runs exit codes 0, python scripts/check-test-execution.py --change <change-id> --independent --identity <verifier> --builder-identity <builder>, revision stable, read-only, no BLOCKER/CRITICAL; when docs/architecture/quality-gates.json exists: python scripts/run-quality-gates.py <change-id> --independent --identity <verifier> --builder-identity <08 builder> --output openspec/changes/<change-id>/design/evidence/static-analysis-independent.json; python scripts/check-static-analysis.py --change <change-id> --expect-independent (all static_checks PASS, no gates drift, no expired/invalid waivers); scripts/check-change-footprint.py <change-id> --verify (08→09 hard gate: recompute the workspace diff against implementation-base.json, compare the sorted changed-path set and diff_sha256 with implementation-diff.json, and re-run the slice classification; workflow.py transition runs this automatically); when UI is involved, all layout_checks PASS, test_runs include an independent rerun of check-figma-layout.py (with --mock-routes when present) exit 0 and check-design-tokens.py exit 0, and python scripts/check-ui-wiring.py --change <change-id> --independent --identity <verifier> --builder-identity <builder> PASS; manual visual spot checks only on deviation/UI-DERIVED/unasserted PAGEs; baseline-governance.py check-change --phase implementation",
       "start_guidance": {
         "must_do": [
-          "Work strictly read-only from truth contracts and implementation-diff.json; never anchor on Builder prose or reuse Stage 08 report files.",
-          "Independently re-run EVERY affected stack test suite (recording stack_id in test_runs), check-test-execution.py --independent, check-ui-wiring.py --independent (for UI Changes), check-backend-wiring.py --independent (when HTTP APIs exist), check-figma-layout.py --out independent-figma-layout-check.json, and run-quality-gates.py --independent.",
-          "Bind every AC-xxx in acceptance_checks to real Verifier-passed test_ids (or a verified manual row in test-cases.csv)."
+          "Work strictly read-only from truth contracts and check-change-footprint.py --verify; record verified_diff_sha256.",
+          "Independently re-run EVERY affected stack test suite + check-test-execution.py --independent, binding every AC-xxx to passed TEST-xxx IDs (or manual rows).",
+          "In lite profile, unchanged Stage 08 deterministic static/wiring evidence may be fingerprint-verified via verified_diff_sha256; in standard profile, re-run all --independent checks."
         ],
         "avoid": [
-          "Never copy Stage 08 evidence JSONs, pass on stale test reports, or mark AC-xxx PASS with free-text claims unbacked by executed TEST-xxx IDs."
+          "Never reuse Stage 08 test execution reports, pass on stale reports, or mark AC-xxx PASS without executed TEST-xxx IDs."
         ]
       }
     },

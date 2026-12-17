@@ -3,6 +3,11 @@
 from pathlib import Path
 import csv, importlib.util, re, sys
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common as gm  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 args = sys.argv[1:]
 strict = '--strict' in args
@@ -38,9 +43,14 @@ IO = base / 'io-catalog.csv'
 TRACE = change_dir / 'traceability.csv'
 
 errors, warnings = [], []
-required_cols = ['test_id', 'level', 'ac_ids', 'page_ids', 'block_ids', 'api_ids', 'io_ids',
-                 'preconditions', 'data', 'steps', 'expected', 'failure_injection', 'fakes_env',
-                 'manual_reason', 'automation', 'status', 'notes']
+profile = gm.get_governance_profile(ROOT)
+if profile == 'lite':
+    required_cols = ['test_id', 'level', 'ac_ids', 'steps', 'expected', 'fakes_env',
+                     'manual_reason', 'automation', 'status']
+else:
+    required_cols = ['test_id', 'level', 'ac_ids', 'page_ids', 'block_ids', 'api_ids', 'io_ids',
+                     'preconditions', 'data', 'steps', 'expected', 'failure_injection', 'fakes_env',
+                     'manual_reason', 'automation', 'status', 'notes']
 if not TEST.is_file():
     print(f'ERROR: missing test-case matrix: {TEST.relative_to(ROOT)}')
     print('Stage 07 must produce design/test-cases.csv (TEST IDs mapped to AC/PAGE/BLOCK/API/IO).')
@@ -58,7 +68,10 @@ if not rows:
     sys.exit(1)
 
 VALID_STATUS = {'planned', 'covered', 'passed', 'failed', 'n/a', 'gap', 'blocked'}
-required_fields = ['test_id', 'level', 'ac_ids', 'preconditions', 'steps', 'expected', 'failure_injection', 'fakes_env', 'automation', 'status']
+if profile == 'lite':
+    required_fields = ['test_id', 'level', 'ac_ids', 'steps', 'expected', 'fakes_env', 'automation', 'status']
+else:
+    required_fields = ['test_id', 'level', 'ac_ids', 'preconditions', 'steps', 'expected', 'failure_injection', 'fakes_env', 'automation', 'status']
 seen = {}
 def split_ids(value):
     return [x.strip() for x in re.split(r'[;,，；、\s]+', value or '') if x.strip() and x.strip().upper() != 'N/A']
@@ -215,7 +228,7 @@ if INTERFACE.is_file():
         errors.append(f'Interface coverage: test case references unknown interface {iid}')
 
 
-# Traceability: TEST IDs must appear in the single aggregate traceability.csv.
+# Traceability: TEST IDs must appear in the single aggregate traceability.csv (optional in lite).
 if TRACE.is_file():
     trace_ids = set()
     with TRACE.open(newline='', encoding='utf-8-sig') as f:
@@ -225,7 +238,7 @@ if TRACE.is_file():
     for tid in sorted(seen):
         if tid not in trace_ids:
             errors.append(f'traceability: {tid} is not linked in traceability.csv')
-else:
+elif profile != 'lite':
     errors.append('missing traceability.csv; TEST IDs must be linked in the aggregate traceability')
 
 if errors:

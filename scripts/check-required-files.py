@@ -7,11 +7,41 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+try:
+    import gate_common as gm  # noqa: E402
+except ImportError:
+    gm = None  # standalone fallback when copied without gate_common.py
+
 ROOT = Path(__file__).resolve().parents[1]
+_FALLBACK_LITE_OPTIONAL = ("rd-matrix.csv", "reference-research.md")
+
+
+def _governance_profile(root: Path) -> str:
+    if gm is not None:
+        return gm.get_governance_profile(root)
+    manifest = root / "docs" / "architecture" / "baseline-manifest.json"
+    if not manifest.is_file():
+        return "standard"
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        val = str(data.get("governance_profile") or "standard").strip().lower() if isinstance(data, dict) else "standard"
+        return "lite" if val == "lite" else "standard"
+    except Exception:
+        return "standard"
+
+
+def _is_lite_optional(rel: str) -> bool:
+    if gm is not None:
+        return gm.is_lite_optional_path(rel)
+    return any(opt in rel for opt in _FALLBACK_LITE_OPTIONAL)
 
 REQUIRED_FILES = [
     "docs/product/requirements-analysis.md",
@@ -63,9 +93,12 @@ def has_placeholder(text: str) -> bool:
 def check_required_files(root: Path, *, strict: bool = False) -> int:
     missing = False
     placeholders = False
+    profile = _governance_profile(root)
     for rel in REQUIRED_FILES:
         path = root / rel
         if not path.is_file() or path.stat().st_size == 0:
+            if profile == "lite" and _is_lite_optional(rel):
+                continue
             print(f"ERROR MISSING: {rel}")
             missing = True
             continue

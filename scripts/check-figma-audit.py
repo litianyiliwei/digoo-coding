@@ -41,10 +41,17 @@ require_framework = "--require-framework" in args
 no_ui = "--no-ui" in args
 change = None
 reason = None
+if "--root" in args:
+    ridx = args.index("--root")
+    if ridx + 1 >= len(args):
+        print("Usage: check-figma-audit.py --change <change-id> [--root <dir>] [--no-ui --reason <reason>] [--strict] [--require-framework]", file=sys.stderr)
+        sys.exit(2)
+    ROOT = Path(args[ridx + 1]).resolve()
+    args = args[:ridx] + args[ridx + 2:]
 if "--change" in args:
     idx = args.index("--change")
     if idx + 1 >= len(args):
-        print("Usage: check-figma-audit.py --change <change-id> [--no-ui --reason <reason>] [--strict] [--require-framework]", file=sys.stderr)
+        print("Usage: check-figma-audit.py --change <change-id> [--root <dir>] [--no-ui --reason <reason>] [--strict] [--require-framework]", file=sys.stderr)
         sys.exit(2)
     change = args[idx + 1]
     if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", change):
@@ -60,11 +67,12 @@ if "--reason" in args:
     args = args[:idx] + args[idx + 2:]
 args = [a for a in args if a not in {"--strict", "--no-ui", "--require-framework"}]
 if args or not change:
-    print("Usage: check-figma-audit.py --change <change-id> [--no-ui --reason <reason>] [--strict] [--require-framework]", file=sys.stderr)
+    print("Usage: check-figma-audit.py --change <change-id> [--root <dir>] [--no-ui --reason <reason>] [--strict] [--require-framework]", file=sys.stderr)
     sys.exit(2)
 if no_ui and (not reason or not reason.strip()):
     print("--no-ui requires --reason <reason>", file=sys.stderr)
     sys.exit(2)
+profile = gm.get_governance_profile(ROOT)
 
 base = ROOT / "openspec/changes" / change / "design"
 AUDIT = base / "figma-audit.md"
@@ -469,6 +477,12 @@ provenance_ai = bool(PROVENANCE_AI.search(provenance_value))
 errors, warnings = [], []
 # Advisory findings are recommendations only: printed, never failing (even under --strict).
 advisories: list[str] = []
+has_figma_code_files = CODE_DIR.is_dir() and any(
+    p.suffix.lower() in {".tsx", ".jsx", ".vue"} for p in CODE_DIR.glob("PAGE-*.*")
+)
+lite_skip_code = (profile == "lite" and html_source and not has_figma_code_files and not CODE_README.is_file())
+lite_skip_layout = (profile == "lite" and not LAYOUT.is_file())
+
 required_sections = [
     ("## 设计来源与选择", "## Design Source and Selection"),
     ("## 设计令牌（实际值）", "## Design Tokens (Actual Values)"),
@@ -476,12 +490,14 @@ required_sections = [
     ("## PAGE 与节点", "## PAGEs and Nodes"),
     ("## PAGE 关键规格", "## PAGE Key Specifications"),
     ("## 状态覆盖", "## State Coverage"),
-    ("## 设计代码", "## Design Code"),
-    ("## 断言范围", "## Assertion Scope"),
     ("## 资产清单", "## Asset List"),
     ("## 差异与待确认", "## Differences and Pending Confirmation"),
     ("## UI 评审", "## UI Review"),
 ]
+if not lite_skip_code:
+    required_sections.append(("## 设计代码", "## Design Code"))
+if not lite_skip_layout:
+    required_sections.append(("## 断言范围", "## Assertion Scope"))
 source_sections = (
     [("## HTML 设计稿", "## HTML Design Docs"), ("## HTML 读取记录", "## HTML Read Records")]
     if html_source
@@ -689,7 +705,7 @@ for pid in pages:
     start = spec_section.find(heading)
     end = spec_section.find("\n### ", start + len(heading))
     sub = spec_section[start:end if end >= 0 else len(spec_section)]
-    if len(table_rows(sub)) < 3:
+    if len(table_rows(sub)) < 3 and not (profile == "lite" and html_source):
         errors.append(f"{pid}: PAGE 关键规格 needs at least 3 block rows with geometry/layout")
     if not re.search(r"w\s*=\s*\d+|width\s*[:=]\s*\d+|\d+\s*×\s*\d+", sub):
         errors.append(f"{pid}: PAGE 关键规格 missing concrete dimensions")
@@ -714,24 +730,26 @@ for pid in pages:
                 errors.append(f"{pid}/{cells[1]}: state without a design frame needs an explicit 07 decision/approval")
 
 # --- Design code + compact layout assertion contract ---
-if not CODE_README.is_file():
-    errors.append(f"missing design-code README: {CODE_README.relative_to(ROOT)}")
-
 code_text_by_page = {}
-for pid in pages:
-    matches = sorted(CODE_DIR.glob(f"{pid}.*")) if CODE_DIR.is_dir() else []
-    code_file = next((p for p in matches if p.suffix.lower() in {".tsx", ".jsx", ".vue"}), None)
-    if not code_file:
-        errors.append(f"missing design code for {pid}: {CODE_DIR.relative_to(ROOT)}/{pid}.vue (or .tsx/.jsx for React)")
-    else:
-        code_text_by_page[pid] = code_file.read_text(encoding="utf-8")
+if not lite_skip_code:
+    if not CODE_README.is_file():
+        errors.append(f"missing design-code README: {CODE_README.relative_to(ROOT)}")
+
+    for pid in pages:
+        matches = sorted(CODE_DIR.glob(f"{pid}.*")) if CODE_DIR.is_dir() else []
+        code_file = next((p for p in matches if p.suffix.lower() in {".tsx", ".jsx", ".vue"}), None)
+        if not code_file:
+            errors.append(f"missing design code for {pid}: {CODE_DIR.relative_to(ROOT)}/{pid}.vue (or .tsx/.jsx for React)")
+        else:
+            code_text_by_page[pid] = code_file.read_text(encoding="utf-8")
 
 layout_required = LAYOUT_REQUIRED_NEW if require_framework else LAYOUT_REQUIRED
-layout = load_csv(LAYOUT, layout_required, "figma-layout.csv")
-if layout is None:
-    errors.append(f"missing assertion mapping: {LAYOUT.relative_to(ROOT)}")
-elif layout and "__error__" in layout[0]:
-    errors.append(layout[0]["__error__"])
+layout = None if lite_skip_layout else load_csv(LAYOUT, layout_required, "figma-layout.csv")
+if not lite_skip_layout:
+    if layout is None:
+        errors.append(f"missing assertion mapping: {LAYOUT.relative_to(ROOT)}")
+    elif layout and "__error__" in layout[0]:
+        errors.append(layout[0]["__error__"])
 
 layout_pairs = set()
 if layout and not (layout and "__error__" in layout[0]):
@@ -898,9 +916,10 @@ else:
                 if plat != "all" and page_plat and plat != page_plat:
                     errors.append(f"Requirements Coverage {req}: platform {plat!r} does not match PAGE {pid} platform {page_plat!r}")
                 page_part = pid
-                for eid in re.findall(r"PAGE-\d{3}-E\d+", page_cell):
-                    if eid.rsplit("-", 1)[0] == page_part and (page_part, eid) not in layout_pairs:
-                        errors.append(f"Requirements Coverage {req}: block {eid} has no figma-layout.csv assertion row")
+                if not lite_skip_layout:
+                    for eid in re.findall(r"PAGE-\d{3}-E\d+", page_cell):
+                        if eid.rsplit("-", 1)[0] == page_part and (page_part, eid) not in layout_pairs:
+                            errors.append(f"Requirements Coverage {req}: block {eid} has no figma-layout.csv assertion row")
             req_rows.setdefault(req, []).append((plat, cov, notes))
         for req in sorted(us_ids | ac_ids):
             rows_for = req_rows.get(req, [])
@@ -948,44 +967,45 @@ if html_source:
             )
 
 code_section = section_any(text, *CODE_SEC)
-if "figma-code/" not in code_section:
-    errors.append("## 设计代码 / ## Design Code must reference figma-code/")
-if html_source:
-    if "ui-html/" not in code_section and "HTML" not in code_section:
-        errors.append("## Design Code must record that target-framework design code was transcribed from the HTML design documents")
-else:
-    if "get_design_context" not in code_section:
-        errors.append("## Design Code must reference get_design_context")
-if require_framework:
-    m_framework = re.search(r"^- (?:目标框架|Target framework)[:：]\s*\S", code_section, re.M)
-    m_ext = re.search(r"^- (?:设计代码扩展名|Design code extension)[:：]\s*(\.(?:vue|tsx|jsx))\s*$", code_section, re.M)
-    if not m_framework:
-        errors.append("## 设计代码 / ## Design Code must declare '- 目标框架：...' / '- Target framework: ...' (technology-decisions.md)")
-    if not m_ext:
-        errors.append("## 设计代码 / ## Design Code must declare '- 设计代码扩展名：.vue/.tsx/.jsx' / '- Design code extension: .vue/.tsx/.jsx'")
-    if not html_source and "figma-design-to-code" not in code_section:
-        errors.append("## 设计代码 must record the official figma-design-to-code Skill usage")
-    if m_framework:
-        framework = code_section[m_framework.start():].splitlines()[0]
-        if "Vue" in framework or "vue" in framework:
-            expected = {".vue"}
-        elif "React" in framework or "react" in framework:
-            expected = {".tsx", ".jsx"}
-        else:
-            expected = set()
-            errors.append("Target framework must name Vue or React so the code extension can be verified")
-        if m_ext and expected and m_ext.group(1) not in expected:
-            errors.append(
-                f"设计代码扩展名 {m_ext.group(1)!r} does not match 目标框架 (expected {sorted(expected)})"
-            )
-        if expected:
-            actual = {p.suffix.lower() for p in CODE_DIR.glob("PAGE-*.*")} if CODE_DIR.is_dir() else set()
-            if not actual.issubset(expected):
+if not lite_skip_code:
+    if "figma-code/" not in code_section:
+        errors.append("## 设计代码 / ## Design Code must reference figma-code/")
+    if html_source:
+        if "ui-html/" not in code_section and "HTML" not in code_section:
+            errors.append("## Design Code must record that target-framework design code was transcribed from the HTML design documents")
+    else:
+        if "get_design_context" not in code_section:
+            errors.append("## Design Code must reference get_design_context")
+    if require_framework:
+        m_framework = re.search(r"^- (?:目标框架|Target framework)[:：]\s*\S", code_section, re.M)
+        m_ext = re.search(r"^- (?:设计代码扩展名|Design code extension)[:：]\s*(\.(?:vue|tsx|jsx))\s*$", code_section, re.M)
+        if not m_framework:
+            errors.append("## 设计代码 / ## Design Code must declare '- 目标框架：...' / '- Target framework: ...' (technology-decisions.md)")
+        if not m_ext:
+            errors.append("## 设计代码 / ## Design Code must declare '- 设计代码扩展名：.vue/.tsx/.jsx' / '- Design code extension: .vue/.tsx/.jsx'")
+        if not html_source and "figma-design-to-code" not in code_section:
+            errors.append("## 设计代码 must record the official figma-design-to-code Skill usage")
+        if m_framework:
+            framework = code_section[m_framework.start():].splitlines()[0]
+            if "Vue" in framework or "vue" in framework:
+                expected = {".vue"}
+            elif "React" in framework or "react" in framework:
+                expected = {".tsx", ".jsx"}
+            else:
+                expected = set()
+                errors.append("Target framework must name Vue or React so the code extension can be verified")
+            if m_ext and expected and m_ext.group(1) not in expected:
                 errors.append(
-                    f"figma-code/ contains {sorted(actual)} but 目标框架 requires {sorted(expected)}"
+                    f"设计代码扩展名 {m_ext.group(1)!r} does not match 目标框架 (expected {sorted(expected)})"
                 )
+            if expected:
+                actual = {p.suffix.lower() for p in CODE_DIR.glob("PAGE-*.*")} if CODE_DIR.is_dir() else set()
+                if not actual.issubset(expected):
+                    errors.append(
+                        f"figma-code/ contains {sorted(actual)} but 目标框架 requires {sorted(expected)}"
+                    )
 assertion_section = section_any(text, *ASSERT_SEC)
-if "figma-layout.csv" not in assertion_section:
+if not lite_skip_layout and "figma-layout.csv" not in assertion_section:
     errors.append("## 断言范围 / ## Assertion Scope must reference figma-layout.csv")
 
 # --- Assets: only real image/SVG files; reference screenshots are not assets ---

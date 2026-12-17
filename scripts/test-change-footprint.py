@@ -730,6 +730,46 @@ class ChangeFootprintTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("frozen path", out + err)
 
+    def test_footprint_delta_allows_reviewer_approved_non_frozen_path_and_blocks_frozen(self):
+        self.write_base()
+        # Modify a non-owned, non-frozen utility file -> fails without delta
+        self.write("web/src/utils/formatDate.ts", "export const fmt = (d: string) => d;\n")
+        code, out, err = self.run_cli("demo")
+        self.assertEqual(1, code)
+        self.assertIn("not owned", out + err)
+
+        # Unapproved delta (missing reviewer) -> fails closed
+        self.write_json("openspec/changes/demo/design/footprint-delta.json", {
+            "change_id": "demo",
+            "deltas": [{"path": "web/src/utils/formatDate.ts", "reason": "shared formatter", "reviewer": "", "approved_at": "2026-12-17"}],
+        })
+        code, out, err = self.run_cli("demo")
+        self.assertEqual(1, code)
+        self.assertIn("reviewer", out + err)
+
+        # Reviewer-approved delta -> PASS both diff and --verify
+        self.write_json("openspec/changes/demo/design/footprint-delta.json", {
+            "change_id": "demo",
+            "deltas": [{"path": "web/src/utils/formatDate.ts", "reason": "shared formatter", "reviewer": "independent-reviewer", "approved_at": "2026-12-17"}],
+        })
+        code, out, err = self.run_cli("demo")
+        self.assertEqual(0, code, out + err)
+        code, out, err = self.run_cli("demo", "--verify")
+        self.assertEqual(0, code, out + err)
+
+        # Frozen path listed in footprint-delta.json MUST STILL FAIL (never bypasses BCR)
+        self.write("docs/architecture/system-context.md", "# modified frozen\n")
+        self.write_json("openspec/changes/demo/design/footprint-delta.json", {
+            "change_id": "demo",
+            "deltas": [
+                {"path": "web/src/utils/formatDate.ts", "reason": "shared formatter", "reviewer": "independent-reviewer", "approved_at": "2026-12-17"},
+                {"path": "docs/architecture/system-context.md", "reason": "try bypass", "reviewer": "independent-reviewer", "approved_at": "2026-12-17"},
+            ],
+        })
+        code, out, err = self.run_cli("demo")
+        self.assertEqual(1, code)
+        self.assertIn("frozen path", out + err)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,7 +18,12 @@ API_MAP="$DIR/design/api-io-mapping.csv"
 IO_CATALOG="$DIR/design/io-catalog.csv"
 INTERFACE_CATALOG="$DIR/design/interface-catalog.csv"
 
-required=("$DESIGN" "$TRACE" "$TEST_CASES")
+GOV_PROFILE="$("$PYTHON" -c "import sys; sys.path.insert(0, r'$ROOT/scripts'); import gate_common as gm; print(gm.get_governance_profile(r'$ROOT'))")"
+if [[ "$GOV_PROFILE" == "lite" ]]; then
+  required=("$DESIGN" "$TEST_CASES")
+else
+  required=("$DESIGN" "$TRACE" "$TEST_CASES")
+fi
 missing=0
 for f in "${required[@]}"; do
   if [[ ! -s "$f" ]]; then echo "ERROR MISSING: ${f#$ROOT/}"; missing=1; fi
@@ -38,10 +43,16 @@ check_section '^## 测试设计$' '^## Test Design$'
 if (( missing )); then echo "design.md is missing unified design sections." >&2; exit 1; fi
 
 # API assets are conditional: required only when OpenAPI actually defines operations.
+# In lite mode, api-io-mapping.csv and io-catalog.csv are optional ceremony artifacts.
 API_SCOPE_NONE=0
 if [[ -f "$OPENAPI" ]] && grep -Eq 'x-api-scope:[[:space:]]*none' "$OPENAPI"; then API_SCOPE_NONE=1; fi
 if [[ ! -f "$OPENAPI" || $API_SCOPE_NONE -eq 0 ]]; then
-  for f in "$OPENAPI" "$API_MAP" "$IO_CATALOG"; do
+  if [[ "$GOV_PROFILE" == "lite" ]]; then
+    api_required=("$OPENAPI")
+  else
+    api_required=("$OPENAPI" "$API_MAP" "$IO_CATALOG")
+  fi
+  for f in "${api_required[@]}"; do
     if [[ ! -s "$f" ]]; then echo "ERROR MISSING: ${f#$ROOT/}"; missing=1; fi
   done
 fi
@@ -54,9 +65,11 @@ for f in "$DESIGN" "$TRACE" "$TEST_CASES" "$API_MAP" "$IO_CATALOG"; do
 done
 if (( STRICT && placeholders )); then echo "Strict mode failed: design placeholders remain." >&2; exit 1; fi
 
-trace_args=(--file "$TRACE")
-if (( STRICT )); then trace_args+=(--strict); fi
-"$PYTHON" "$ROOT/scripts/check-traceability.py" "${trace_args[@]}"
+if [[ -f "$TRACE" || "$GOV_PROFILE" != "lite" ]]; then
+  trace_args=(--file "$TRACE")
+  if (( STRICT )); then trace_args+=(--strict); fi
+  "$PYTHON" "$ROOT/scripts/check-traceability.py" "${trace_args[@]}"
+fi
 
 test_args=(--change "$CHANGE_ID")
 if (( STRICT )); then test_args+=(--strict); fi
@@ -77,9 +90,11 @@ elif grep -qF 'interface-catalog.csv' "$DESIGN"; then
   exit 1
 fi
 
-api_trace_args=(--change "$CHANGE_ID")
-if (( STRICT )); then api_trace_args+=(--strict); fi
-"$PYTHON" "$ROOT/scripts/check-api-traceability.py" "${api_trace_args[@]}"
+if [[ -f "$TRACE" || "$GOV_PROFILE" != "lite" ]]; then
+  api_trace_args=(--change "$CHANGE_ID")
+  if (( STRICT )); then api_trace_args+=(--strict); fi
+  "$PYTHON" "$ROOT/scripts/check-api-traceability.py" "${api_trace_args[@]}"
+fi
 
 # UI-bearing Changes must consume the merged Figma design contract and assets.
 # Contract: design/figma-audit.md (token actual values + per-PAGE specs) +
@@ -105,9 +120,11 @@ if (( STRICT )); then ui_actions_args+=(--strict); fi
 
 if [[ -f "$OPENAPI" && $API_SCOPE_NONE -eq 0 ]]; then
   "$PYTHON" "$ROOT/scripts/check-openapi-schema.py" "$OPENAPI"
-  io_args=("$OPENAPI" "$API_MAP" "$IO_CATALOG")
-  if (( STRICT )); then io_args+=(--strict); fi
-  "$PYTHON" "$ROOT/scripts/check-api-io-mapping.py" "${io_args[@]}"
+  if [[ "$GOV_PROFILE" != "lite" || ( -f "$API_MAP" && -f "$IO_CATALOG" ) ]]; then
+    io_args=("$OPENAPI" "$API_MAP" "$IO_CATALOG")
+    if (( STRICT )); then io_args+=(--strict); fi
+    "$PYTHON" "$ROOT/scripts/check-api-io-mapping.py" "${io_args[@]}"
+  fi
   if (( LINT_API )); then bash "$ROOT/scripts/validate-openapi.sh" "$OPENAPI"; fi
 else
   echo "API scope: none (x-api-scope: none); API→IO checks skipped."
