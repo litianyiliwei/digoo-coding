@@ -11,4 +11,4 @@ Follow `.claude/skills/workflow-orchestrator/SKILL.md` to select **one** safe ne
 
 ## Mandatory Deliverable Handoff
 - Run `workflow.py check-entry` before starting the selected stage.
-- At stage end, run gates, `gen-stage-evidence.py`, `workflow.py request-review`, `render-handoff.py`, and end the turn. Run `workflow.py approve` and `transition` only after the user explicitly approves (never edit `workflow-state.json` directly).
+- At stage end, finalize via `workflow.py finish-stage` (runs `check-stage.py`, `gen-stage-evidence.py`, `workflow.py request-review`, and `render-handoff.py`) and end the turn. Run `workflow.py approve --transition` only after the user explicitly approves (never edit `workflow-state.json` directly).

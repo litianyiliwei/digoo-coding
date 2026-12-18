@@ -65,26 +65,18 @@ REQUIRED_SLICE_FIELDS = {
     ),
 }
 
+# Unified governance requires only substantive architectural & behavioral
+# design subsections; extra reference/pointer subsections remain opt-in and
+# are validated strictly whenever present.
 REQUIRED = {
-    "设计决策": ["### 范围与非目标", "### 关键决策与权衡", "### 开源参考项目", "### 现有代码变更影响", "### 设计任务分解与接口范围", "### 设计缺口与准入结论"],
-    "接口设计": ["### 接口清单", "### 接口边界清单", "### 契约与错误语义", "### 接口追踪"],
-    "前端详细设计": [
-        "### 路由与组件树", "### 设计令牌与实现映射", "### PAGE→BLOCK→Figma 规格",
-        "### PAGE→BLOCK→组件映射", "### 组件职责与状态", "### 事件处理",
-        "### 状态覆盖", "### 测试映射", "### 响应式与视口规则", "### 页面几何与保真断言",
-    ],
-    "后端详细设计": ["### API 执行链", "### API→IO 映射", "### IO 契约", "### 数据模型与迁移", "### 非数据库 IO", "### 领域类型与方法", "### 错误与一致性", "### 共享关注点", "### 测试覆盖", "### 未决决策"],
-    "测试设计": ["### 测试策略", "### 测试环境与替身", "### 人工验证"],
-}
-# In lite mode, drop pointer-only / ceremonial subsections and require only
-# the substantive architectural & behavioral design sections.
-REQUIRED_LITE = {
     "设计决策": ["### 范围与非目标", "### 关键决策与权衡", "### 现有代码变更影响"],
     "接口设计": ["### 接口清单"],
-    "前端详细设计": ["### 设计令牌与实现映射", "### 事件处理", "### 响应式与视口规则"],
+    "前端详细设计": ["### 事件处理", "### 响应式与视口规则"],
     "后端详细设计": ["### 数据模型与迁移", "### 领域类型与方法"],
     "测试设计": ["### 测试策略"],
 }
+REQUIRED_DIRECT_FRONTEND = ["### 事件处理", "### 响应式与视口规则"]
+REQUIRED_LITE = REQUIRED
 VIEWPORT_RE = re.compile(r"\b\d{3,4}\s*[×xX]\s*\d{3,4}\b|\b1440\b")
 SUBSECTION_ALIASES = {
     "### 范围与非目标": ["### 范围与非目标", "### Scope and Non-Goals"],
@@ -408,10 +400,18 @@ def check_slice(design_text: str, errors: list[str]) -> None:
 
 
 # -- legacy full-mode checks --------------------------------------------------
-def check_sections(sections, errors: list[str], *, profile: str = "standard") -> str:
+def check_sections(
+    sections,
+    errors: list[str],
+    *,
+    profile: str = "unified",
+    ui_ctx: dict | None = None,
+) -> str:
     frontend_body = ""
-    spec = REQUIRED_LITE if profile == "lite" else REQUIRED
-    for section, required in spec.items():
+    has_visual_design = True if ui_ctx is None else bool(ui_ctx.get("has_visual_design", True))
+    for section, required in REQUIRED.items():
+        if section == "前端详细设计" and not has_visual_design:
+            required = REQUIRED_DIRECT_FRONTEND
         aliases = SECTION_ALIASES[section]
         present = next((a for a in aliases if a in sections), None)
         if not present:
@@ -493,22 +493,70 @@ def _ui_action_element_ids(change: str) -> set[str]:
         }
 
 
-def check_ui(change: str, sections, frontend_body: str, errors: list[str], warnings: list[str], *, profile: str = "standard") -> None:
-    # UI Changes must carry actual tokens, not only variable names.
-    audit = ROOT / "openspec/changes" / change / "design/figma-audit.md"
-    ui_change = False
-    if audit.is_file():
-        audit_text = audit.read_text(encoding="utf-8")
-        ui_change = not re.search(r"^- (?:设计来源状态|Design source status)[:：]\s*N/A\s*$", audit_text, re.M)
-    if not (ui_change and frontend_body):
+def check_ui(
+    change: str,
+    sections,
+    frontend_body: str,
+    errors: list[str],
+    warnings: list[str],
+    *,
+    profile: str = "unified",
+    ui_ctx: dict | None = None,
+) -> None:
+    ctx = ui_ctx if ui_ctx is not None else gm.resolve_ui_context(ROOT, change)
+    if not ctx.get("has_frontend_ui"):
         return
-    if not re.search(r"--[A-Za-z0-9_-]+", frontend_body):
-        errors.append("UI 前端详细设计必须包含 token → CSS 变量/Element Plus 映射（例如 --color-brand）")
-    if not re.search(r"\d+px", frontend_body):
-        errors.append("UI 前端详细设计必须包含实际尺寸/字号/间距（px），不能只写变量名")
-    # File/command name mentions (figma-layout.csv, figma-code/, ui-actions.csv,
-    # check-*.py) are not required in prose: the files themselves and their
-    # gates are checked directly, so keyword presence proves nothing.
+    if not frontend_body:
+        return
+    if frontend_body.upper().startswith("N/A"):
+        errors.append(
+            f"## 前端详细设计 / ## Frontend Detailed Design cannot be N/A when UI mode is "
+            f"{ctx.get('effective_ui_mode')!r} with frontend UI"
+        )
+        return
+
+    # Visual token tables and figma-layout.csv are opt-in (visual fidelity checks
+    # run as non-blocking advisory checks in Stage 09 rather than blocking Stage 07).
+    # Every frontend UI Change (design-first, requirements-direct, mixed) must declare
+    # PAGE-### IDs (in design.md or figma-audit.md) plus behavioral UI contracts below.
+    audit_pages = gm.extract_audit_pages(ROOT / "openspec/changes" / change / "design/figma-audit.md")
+    if not re.search(r"PAGE-\d{3}", frontend_body) and not audit_pages:
+        errors.append(
+            "## 前端详细设计 / ## Frontend Detailed Design must declare at least one PAGE-### ID "
+            "(e.g. PAGE-001 route & viewport table) for ui-actions.csv, test-cases.csv, and acceptance"
+        )
+
+    layout = ROOT / "openspec/changes" / change / "design/figma-layout.csv"
+    if layout.is_file() and layout.stat().st_size:
+        with layout.open(newline="", encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f)
+            fields = set(reader.fieldnames or [])
+            required_layout = {
+                "page_id", "route", "element_id", "figma_node_id", "x", "y", "width",
+                "height", "dom_selector", "assert_geometry", "assert_text",
+                "tolerance_px", "text_content", "font_size", "font_weight",
+            }
+            missing = required_layout - fields
+            if missing:
+                warnings.append("opt-in figma-layout.csv missing columns: " + ", ".join(sorted(missing)))
+            else:
+                for row in reader:
+                    where = f"{row.get('page_id','?')}/{row.get('element_id','?')}"
+                    route = (row.get("route") or "").strip()
+                    selector = (row.get("dom_selector") or "").strip()
+                    node_id = (row.get("figma_node_id") or "").strip()
+                    has_html_node_id = bool(
+                        node_id
+                        and node_id.upper() not in {"PENDING", "N/A", "NONE"}
+                        and not re.fullmatch(r"\d+\s*:\s*\d+", node_id)
+                        and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]*", node_id)
+                    )
+                    if not route or route.upper() == "PENDING":
+                        warnings.append(f"opt-in figma-layout.csv {where}: route is empty (Stage 09 advisory layout check will need it)")
+                    if (not selector or selector.upper() in {"PENDING", "AUTO"}) and not has_html_node_id:
+                        warnings.append(f"opt-in figma-layout.csv {where}: dom_selector is empty (Stage 09 advisory layout check will need it)")
+
+    # Behavioral UI requirements apply to EVERY frontend UI (design-first, requirements-direct, mixed).
     event_body = extract_subsection(frontend_body, "### 事件处理")
     if not event_body:
         errors.append(
@@ -525,43 +573,6 @@ def check_ui(change: str, sections, frontend_body: str, errors: list[str], warni
             )
     if not VIEWPORT_RE.search(frontend_body):
         errors.append("UI 前端详细设计必须声明具体基准视口（例如 1440×900 或 375×812）")
-    if not re.search(r"(\.css|tokens?\.css|token 文件)", frontend_body, re.I):
-        errors.append("UI 前端详细设计必须声明全局 token 文件路径，供 check-design-tokens.py 比对")
-
-    layout = ROOT / "openspec/changes" / change / "design/figma-layout.csv"
-    if not layout.is_file():
-        errors.append("UI Change missing design/figma-layout.csv (required in both lite and standard profiles to guarantee full UI fidelity)")
-    else:
-        with layout.open(newline="", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
-            fields = set(reader.fieldnames or [])
-            required_layout = {
-                "page_id", "route", "element_id", "figma_node_id", "x", "y", "width",
-                "height", "dom_selector", "assert_geometry", "assert_text",
-                "tolerance_px", "text_content", "font_size", "font_weight",
-            }
-            missing = required_layout - fields
-            if missing:
-                errors.append("figma-layout.csv missing columns: " + ", ".join(sorted(missing)))
-            else:
-                rows = list(reader)
-                if not rows:
-                    errors.append("figma-layout.csv has no assertion rows")
-                for row in rows:
-                    where = f"{row.get('page_id','?')}/{row.get('element_id','?')}"
-                    route = (row.get("route") or "").strip()
-                    selector = (row.get("dom_selector") or "").strip()
-                    node_id = (row.get("figma_node_id") or "").strip()
-                    has_html_node_id = bool(
-                        node_id
-                        and node_id.upper() not in {"PENDING", "N/A", "NONE"}
-                        and not re.fullmatch(r"\d+\s*:\s*\d+", node_id)
-                        and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]*", node_id)
-                    )
-                    if not route or route.upper() == "PENDING":
-                        errors.append(f"{where}: route is not filled by 07")
-                    if (not selector or selector.upper() in {"PENDING", "AUTO"}) and not has_html_node_id:
-                        errors.append(f"{where}: dom_selector is not filled by 07")
 
     actions = ROOT / "openspec/changes" / change / "design/ui-actions.csv"
     if not actions.is_file():
@@ -620,17 +631,17 @@ def main(argv=None):
     errors: list[str] = []
     warnings: list[str] = []
     profile = gm.get_governance_profile(ROOT)
+    ui_ctx = gm.resolve_ui_context(ROOT, change)
 
     if slice_only:
         if not any(alias in sections for alias in SECTION_ALIASES["设计决策"]):
             errors.append("design.md missing section: ## 设计决策")
     else:
-        frontend_body = check_sections(sections, errors, profile=profile)
+        frontend_body = check_sections(sections, errors, profile=profile, ui_ctx=ui_ctx)
         check_interface(sections, errors)
-        if profile != "lite":
-            check_opensource_references(sections, errors)
+        check_opensource_references(sections, errors)
         check_existing_code(sections, errors)
-        check_ui(change, sections, frontend_body, errors, warnings, profile=profile)
+        check_ui(change, sections, frontend_body, errors, warnings, profile=profile, ui_ctx=ui_ctx)
 
     check_slice(text, errors)
 

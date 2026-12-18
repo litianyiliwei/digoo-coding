@@ -78,7 +78,7 @@ Open questions are all registered in `docs/product/open-questions.md`.
 
 ## 10. Target Platforms and Client Forms
 
-> This is the project-level platform inventory. It is a hard gate for Stage 02 and the source for Stage 04/05 per-Change `Target Platforms` declarations. Use the canonical vocabulary `web | h5 | mini-program | app | android | ios | harmonyos | desktop | pda`. Every platform row needs an explicit YES/NO; a NO row needs a reason. At least one platform must be YES.
+> This is the project-level platform inventory. It is a hard gate for Stage 02 and the source for Stage 04/05 per-Change `Target Platforms` declarations. Use the canonical vocabulary: UI platforms (`web | h5 | mini-program | app | android | ios | harmonyos | desktop | pda`) and/or non-UI platforms (`api | backend | cli | service | worker | sdk`). Every listed row needs an explicit YES/NO (or use concise `- In scope: <platforms>` bullets); at least one platform must be in scope. UI design strategy (`design-first | requirements-direct | mixed | no-ui`) is decided later in Stage 03, not here.
 
 | Platform | In scope | Target users/scenarios | Client form/technology preference | Offline/device needs | Notes/reason |
 |---|---|---|---|---|---|

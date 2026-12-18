@@ -349,7 +349,7 @@ try:
                 except (OSError, ValueError) as exc:
                     errors.append(f"{label}: evidence is not readable JSON: {exc}")
                     continue
-                if profile == "lite" and check.get("fingerprint_verified") is True:
+                if check.get("fingerprint_verified") is True:
                     if not verified_diff_sha or _as_str(check.get("diff_sha256")) != verified_diff_sha:
                         errors.append(
                             f"{label}: fingerprint_verified reuse requires matching diff_sha256 and verified_diff_sha256"
@@ -402,94 +402,60 @@ try:
                     + ", ".join(f"{stack}/{tool}" for stack, tool in extra)
                 )
 
-    # UI-bearing Changes require per-PAGE independent runtime geometry evidence.
+    # Visual UI geometry/token verification (check-figma-layout.py / check-design-tokens.py)
+    # is ADVISORY (non-blocking) in Stage 09: diffs or omissions emit advisory warnings
+    # for Stage 10 human reviewers and NEVER block Stage 09 PASS.
+    # Behavioral UI wiring (ui_wiring_check) remains HARD whenever has_frontend_ui is True.
     base = root / "openspec" / "changes" / str(change) / "design"
-    audit = base / "figma-audit.md"
-    ui_change = False
-    expected_pages = []
-    if audit.is_file():
-        audit_text = audit.read_text(encoding="utf-8")
-        ui_change = not re.search(r"^- (?:设计来源状态|Design source status)[:：]\s*N/A\s*$", audit_text, re.M)
-        start = audit_text.find("## PAGE 与节点")
-        if start < 0:
-            start = audit_text.find("## PAGEs and Nodes")
-        if start < 0:
-            start = audit_text.find("## 页面覆盖")
-        if start >= 0:
-            endsec = audit_text.find("\n## ", start + 1)
-            expected_pages = sorted(set(re.findall(
-                r"PAGE-\d{3}", audit_text[start:endsec if endsec >= 0 else len(audit_text)])))
+    ui_ctx = gate_common.resolve_ui_context(root, str(change))
+    has_frontend_ui = bool(ui_ctx.get("has_frontend_ui"))
+    has_visual_design = bool(ui_ctx.get("has_visual_design"))
+    advisories: list[str] = []
 
-    def resolve_artifact(raw):
-        value = str(raw).strip().strip("`").strip().split("#", 1)[0]
-        candidates = [base / value, root / value]
-        if value.startswith("design/"):
-            candidates.append(base / value[len("design/"):])
-        return next((x for x in candidates if x.is_file()), None)
-
-    if ui_change:
-        checks = d.get("layout_checks") or []
-        if "## UI 一致性验证" not in md and "## UI Consistency Verification" not in md:
-            errors.append("UI Change report missing section: ## UI Consistency Verification (UI 一致性验证)")
-        if not checks:
-            errors.append("UI Change requires layout_checks with per-PAGE runtime geometry evidence (mandatory in both lite and standard)")
-        covered = set()
-        for ui in checks:
-            pid = ui.get("page_id")
-            covered.add(pid)
-            if not re.fullmatch(r"PAGE-\d{3}", str(pid or "")):
-                errors.append(f"layout_check has invalid page_id: {pid!r}")
-                continue
-            if not re.search(r"\d+\s*:\s*\d+|[A-Za-z_][A-Za-z0-9_.:-]+", str(ui.get("figma_node", ""))):
-                errors.append(f"{pid}: layout_check missing design source reference (HTML data-node-id or Figma node)")
-            if not isinstance(ui.get("asserted_elements"), int) or ui["asserted_elements"] <= 0:
-                errors.append(f"{pid}: asserted_elements must be a positive integer")
-            if not isinstance(ui.get("max_delta_px"), (int, float)):
-                errors.append(f"{pid}: max_delta_px must be numeric")
-            if not isinstance(ui.get("tolerance_px"), (int, float)) or ui["tolerance_px"] <= 0:
-                errors.append(f"{pid}: tolerance_px must be a positive number")
-            if ui.get("max_delta_px", 0) > ui.get("tolerance_px", 0):
-                errors.append(f"{pid}: max_delta_px exceeds tolerance_px")
-            if ui.get("missing_elements"):
-                errors.append(f"{pid}: missing asserted elements: {ui['missing_elements']}")
-            if ui.get("result") != "PASS":
-                errors.append(f"UI check not PASS: {pid}")
-            if not str(ui.get("evidence", "")).strip():
-                errors.append(f"UI check missing evidence: {pid}")
-            elif not resolve_artifact(ui.get("evidence", "")):
-                errors.append(f"{pid}: layout evidence file not found: {ui.get('evidence')}")
-            elif "figma-layout-check" not in str(ui.get("evidence", "")):
-                errors.append(f"{pid}: layout evidence must reference a figma-layout-check JSON file (08 or independent)")
-            differences = str(ui.get("differences", "")).strip()
-            if differences and differences.lower() not in {"-", "—", "无", "n/a", "none"}:
-                if not ui.get("deviation_approved"):
-                    errors.append(f"{pid}: recorded differences require deviation_approved=true")
-                if not str(ui.get("approved_by", "")).strip():
-                    errors.append(f"{pid}: approved deviation requires approved_by")
-        for pid in expected_pages:
-            if pid not in covered:
-                errors.append(f"UI check missing PAGE: {pid}")
-        extra_pages = sorted(covered - set(expected_pages)) if expected_pages else []
-        if extra_pages:
-            errors.append("layout_checks reference PAGE(s) outside the frozen figma-audit PAGE list: " + ", ".join(extra_pages))
-        if not any("check-figma-layout.py" in str(t.get("command", "")) for t in d["test_runs"]):
-            errors.append("UI Change requires an independent check-figma-layout.py test run")
-        if not any("check-design-tokens.py" in str(t.get("command", "")) for t in d["test_runs"]):
-            errors.append("UI Change requires an independent check-design-tokens.py test run")
+    if has_visual_design:
+        raw_layout = d.get("layout_checks")
+        if isinstance(raw_layout, list) and raw_layout:
+            for ui in raw_layout:
+                if not isinstance(ui, dict):
+                    continue
+                pid = str(ui.get("page_id") or "?")
+                res = str(ui.get("result") or "").upper()
+                if res and res != "PASS":
+                    advisories.append(f"advisory layout_check {pid}: result={res} (non-blocking)")
+                elif isinstance(ui.get("max_delta_px"), (int, float)) and isinstance(ui.get("tolerance_px"), (int, float)) and ui["tolerance_px"] > 0:
+                    if ui["max_delta_px"] > ui["tolerance_px"]:
+                        advisories.append(
+                            f"advisory layout_check {pid}: max_delta_px={ui['max_delta_px']}px exceeds tolerance={ui['tolerance_px']}px (non-blocking)"
+                        )
+                if ui.get("missing_elements"):
+                    advisories.append(f"advisory layout_check {pid}: missing elements {ui['missing_elements']} (non-blocking)")
+        adv_ui = d.get("advisory_ui_checks")
+        if isinstance(adv_ui, dict):
+            for key, item in adv_ui.items():
+                if isinstance(item, dict):
+                    st = str(item.get("status") or item.get("result") or "").upper()
+                    if st in {"WARN", "FAIL"}:
+                        advisories.append(f"advisory_ui_checks.{key}: {st} ({item.get('summary') or item.get('reason') or 'see evidence'})")
+        elif isinstance(adv_ui, list):
+            for item in adv_ui:
+                if isinstance(item, dict):
+                    st = str(item.get("status") or item.get("result") or "").upper()
+                    if st in {"WARN", "FAIL"}:
+                        advisories.append(f"advisory_ui_checks.{item.get('name', 'ui')}: {st} ({item.get('summary') or item.get('reason') or 'see evidence'})")
 
     passing_runs = [
         t for t in d["test_runs"]
         if isinstance(t, dict) and t.get("exit_code") == 0
     ]
 
-    # 1. Independent UI Wiring Check (in lite mode, allows diff_sha256 fingerprint reuse of Stage 08 PASS)
-    if ui_change:
+    # 1. Independent UI Wiring Check (HARD for ALL frontend UI modes; allows diff_sha256 fingerprint reuse)
+    if has_frontend_ui:
         if not (base / "ui-actions.csv").is_file():
             errors.append(
                 f"UI Change requires design/ui-actions.csv: openspec/changes/{change}/design/ui-actions.csv"
             )
         wiring_block = d.get("ui_wiring_check")
-        if profile == "lite" and isinstance(wiring_block, dict) and wiring_block.get("fingerprint_verified") is True:
+        if isinstance(wiring_block, dict) and wiring_block.get("fingerprint_verified") is True:
             validate_fingerprint_reused_evidence(
                 wiring_block, "ui_wiring_check", change, verified_diff_sha, errors
             )
@@ -505,7 +471,7 @@ try:
     # 1b. Cross-layer Field Consistency Check (DB <-> Backend <-> OpenAPI <-> Frontend)
     fc_block = d.get("field_consistency_check")
     if fc_block is not None:
-        if profile == "lite" and isinstance(fc_block, dict) and fc_block.get("fingerprint_verified") is True:
+        if isinstance(fc_block, dict) and fc_block.get("fingerprint_verified") is True:
             validate_fingerprint_reused_evidence(
                 fc_block, "field_consistency_check", change, verified_diff_sha, errors
             )
@@ -641,6 +607,8 @@ try:
                     f"AC {ac_id}: invalid verification_mode {mode!r} (expected 'automated' or 'manual')"
                 )
 
+    for a in advisories:
+        print("WARN (advisory):", a)
     if errors:
         print("INDEPENDENT_VERIFICATION_FAILED")
         for e in errors:

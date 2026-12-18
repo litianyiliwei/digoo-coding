@@ -7,9 +7,11 @@ The rule set follows the project's code-layout strategy:
 
 - ``none`` / missing layout: legacy checks only (Change-ID format, duplicates
   and unresolved placeholder rows); new columns are not required.
-- ``footprint``: the roadmap must carry a ``Code Target`` column; each target is
-  a ``;`` list of repo-relative paths that must stay under a ``code-layout.json``
-  root when roots are declared. Module/capability registries are not required.
+- ``footprint``: ``Code Target`` is optional in the roadmap (actual owned and
+  integration paths are hard-gated at Stage 07 ``### Implementation Slice``);
+  whenever ``Code Target`` is present and non-blank, each ``;``-separated path
+  is strictly validated under ``code-layout.json`` roots. Module/capability
+  registries are not required.
 - ``module-packages``: the main table must carry ``Primary Capability``,
   ``Owner Module``, ``Related Modules``, ``Slice Type``, ``Slice Coverage``,
   ``Code Target``, ``Demo Path`` and ``Slice Budget``. Rows are checked against
@@ -525,6 +527,15 @@ def _validate_slice_row(
                     f"{tag}: Change {change_id!r} Target Platforms names no platform"
                 )
 
+    ui_mode_raw = _cell(row, "UI Mode") or _cell(row, "UI 策略")
+    if ui_mode_raw and not _placeholder_cell(ui_mode_raw):
+        if ui_mode_raw.casefold() not in {"inherit", "default", "沿用基线", "默认", "-"}:
+            if not gm.normalize_ui_mode(ui_mode_raw):
+                errors.append(
+                    f"{tag}: Change {change_id!r} UI Mode has unsupported value "
+                    f"{ui_mode_raw!r}; use {', '.join(gm.UI_MODES)}"
+                )
+
     if not code_target_raw:
         errors.append(f"{tag}: Change {change_id!r} has a blank Code Target")
     else:
@@ -750,6 +761,7 @@ def _run_module_packages(
 def _footprint_rows(
     pairs: list[tuple[int, dict]],
     *,
+    has_code_target: bool = True,
     roots: list[str],
     modules: list[dict],
     modules_available: bool,
@@ -760,16 +772,33 @@ def _footprint_rows(
         change_id = _row_change_id(row)
         if _is_placeholder_id(change_id):
             continue
-        if any(
-            _placeholder_cell(_cell(row, label)) for label in FOOTPRINT_CONTENT_FIELDS
+        platform_raw = _cell(row, "Target Platforms")
+        if platform_raw and not _placeholder_cell(platform_raw):
+            known, unknown = gm.parse_platform_list(platform_raw)
+            for token in unknown:
+                errors.append(
+                    f"line {line_no}: Change {change_id!r} Target Platforms has unsupported value "
+                    f"{token!r}; use {', '.join(sorted(gm.PLATFORMS))}"
+                )
+        ui_mode_raw = _cell(row, "UI Mode") or _cell(row, "UI 策略")
+        if ui_mode_raw and not _placeholder_cell(ui_mode_raw):
+            if ui_mode_raw.casefold() not in {"inherit", "default", "沿用基线", "默认", "-"}:
+                if not gm.normalize_ui_mode(ui_mode_raw):
+                    errors.append(
+                        f"line {line_no}: Change {change_id!r} UI Mode has unsupported value "
+                        f"{ui_mode_raw!r}; use {', '.join(gm.UI_MODES)}"
+                    )
+        if not has_code_target:
+            continue
+        code_target = _cell(row, "Code Target")
+        upper_ct = code_target.upper()
+        if not code_target or code_target in {"-", "—", "–"} or upper_ct.startswith("N/A"):
+            continue
+        if upper_ct == PLACEHOLDER or "TODO" in upper_ct or (
+            code_target.startswith("<") and code_target.endswith(">")
         ):
             warnings.append(
                 f"line {line_no}: placeholder remains in roadmap row {change_id!r}"
-            )
-        code_target = _cell(row, "Code Target")
-        if not code_target:
-            errors.append(
-                f"line {line_no}: Change {change_id!r} has a blank Code Target"
             )
             continue
         slugs: list[str] = []
@@ -830,12 +859,14 @@ def _run_footprint(
     advisories=deps_advisories
 
     main_missing: list[str] = []
+    main_has_code_target = False
     if main_table is None or not roadmap.get("rows"):
         warnings.append("Roadmap table has no data rows yet")
     else:
-        main_missing = _missing_columns(
-            main_table["header"], ("Change ID", "Code Target")
-        )
+        main_missing = _missing_columns(main_table["header"], ("Change ID",))
+        main_has_code_target = _norm("Code Target") in {
+            _norm(cell) for cell in main_table["header"]
+        }
         if main_missing:
             errors.append(
                 f"line {main_table['header_line']}: roadmap table missing required "
@@ -843,10 +874,12 @@ def _run_footprint(
             )
 
     amend_missing: list[str] = []
+    amend_has_code_target = False
     if amend_table is not None:
-        amend_missing = _missing_columns(
-            amend_table["header"], ("Change ID", "Code Target")
-        )
+        amend_missing = _missing_columns(amend_table["header"], ("Change ID",))
+        amend_has_code_target = _norm("Code Target") in {
+            _norm(cell) for cell in amend_table["header"]
+        }
         if amend_missing:
             errors.append(
                 f"line {amend_table['header_line']}: roadmap amendments table "
@@ -893,6 +926,7 @@ def _run_footprint(
     if not main_missing:
         _footprint_rows(
             main_pairs,
+            has_code_target=main_has_code_target,
             roots=roots,
             modules=modules,
             modules_available=modules_available,
@@ -902,6 +936,7 @@ def _run_footprint(
     if not amend_missing:
         _footprint_rows(
             amend_pairs,
+            has_code_target=amend_has_code_target,
             roots=roots,
             modules=modules,
             modules_available=modules_available,

@@ -20,25 +20,28 @@ LEVELS = {"MUST", "SHOULD", "MAY", "PROHIBITED"}
 HEX = re.compile(r"^[0-9a-f]{64}$")
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 CHANGE_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-GOVERNANCE_PROFILES = {"standard", "lite"}
+GOVERNANCE_PROFILES = {"unified", "standard", "lite"}
+UI_MODES = {"design-first", "requirements-direct", "mixed", "no-ui"}
+UI_PLATFORM_MODES = {"design-first", "requirements-direct"}
+UI_PLATFORMS = {"web", "h5", "mini-program", "app", "android", "ios", "harmonyos", "desktop", "pda"}
 
 
 def governance_profile(manifest):
-    """Return the manifest's governance profile; standard is the default."""
-    return str(manifest.get("governance_profile") or "standard").strip().lower()
+    """Return the manifest's normalized governance profile (merged into ``'unified'``)."""
+    raw = str(manifest.get("governance_profile") or "unified").strip().lower()
+    if raw in ("lite", "standard", "unified"):
+        return "unified"
+    return raw
 
 
-def bound_constraints(registry, profile):
-    """Return the ACTIVE constraints a profile binds.
+def bound_constraints(registry, profile=None):
+    """Return the ACTIVE constraints bound by each Change under the unified model.
 
-    standard binds every ACTIVE constraint; lite binds only those explicitly
-    marked ``critical: true`` while still freezing and snapshotting the full
-    baseline.
+    Every ACTIVE constraint is bound unless explicitly marked ``"critical": false``
+    (advisory-only). The ``profile`` argument is kept for call-site compatibility.
     """
     active = [c for c in registry.get("constraints", []) if c.get("status") == "ACTIVE"]
-    if profile == "lite":
-        return [c for c in active if c.get("critical") is True]
-    return active
+    return [c for c in active if c.get("critical", True) is not False]
 
 
 def now():
@@ -113,18 +116,29 @@ def save_json(path: Path, value):
     tmp.replace(path)
 
 
-def _registry_optional_in_lite(manifest) -> bool:
-    """True when lite profile omits constraint-registry.json (no registry path or file absent)."""
-    if governance_profile(manifest) != "lite":
-        return False
+def _registry_optional(manifest) -> bool:
+    """True when the manifest opts out of constraint-registry.json (empty path)."""
     reg_cfg = manifest.get("constraint_registry") or {}
     reg_path = str(reg_cfg.get("path") or "").strip()
-    return (not reg_path) or (not REGISTRY.is_file())
+    return not reg_path
+
+
+# Backward-compatible alias
+_registry_optional_in_lite = _registry_optional
+
+
+def _frontend_na_allowed(manifest, domain: str, cfg: dict) -> bool:
+    """Allow frontend domain status='N/A' when project ui_mode is 'no-ui'."""
+    return (
+        domain == "frontend"
+        and str(manifest.get("ui_mode") or "").strip().lower() == "no-ui"
+        and str(cfg.get("status") or "").strip().upper() == "N/A"
+    )
 
 
 def read_inputs():
     manifest = load_json(MANIFEST)
-    if _registry_optional_in_lite(manifest):
+    if _registry_optional(manifest):
         return manifest, {"schema_version": "1.0", "registry_version": "0.1.0", "constraints": []}
     return manifest, load_json(REGISTRY)
 
@@ -242,6 +256,21 @@ def validate_manifest(manifest, registry, require_frozen=False):
     profile = manifest.get("governance_profile")
     if profile is not None and str(profile).strip().lower() not in GOVERNANCE_PROFILES:
         errors.append(f"baseline manifest governance_profile must be one of {sorted(GOVERNANCE_PROFILES)}")
+    raw_ui_mode = manifest.get("ui_mode")
+    if raw_ui_mode is not None and str(raw_ui_mode).strip().lower() not in UI_MODES:
+        errors.append(f"baseline manifest ui_mode must be one of {sorted(UI_MODES)}")
+    raw_pm = manifest.get("ui_platform_modes")
+    if raw_pm is not None:
+        if not isinstance(raw_pm, dict):
+            errors.append("baseline manifest ui_platform_modes must be an object mapping platform -> design-first|requirements-direct")
+        else:
+            for k, v in raw_pm.items():
+                pk = str(k or "").strip().lower()
+                pv = str(v or "").strip().lower()
+                if pk not in UI_PLATFORMS:
+                    errors.append(f"baseline manifest ui_platform_modes has unknown UI platform {k!r}")
+                if pv not in UI_PLATFORM_MODES:
+                    errors.append(f"baseline manifest ui_platform_modes[{k!r}] must be design-first or requirements-direct")
     domains = manifest.get("domains") or {}
     missing_domains = set(DOMAINS) - set(domains)
     extra_domains = set(domains) - set(DOMAINS)
@@ -252,6 +281,8 @@ def validate_manifest(manifest, registry, require_frozen=False):
     for domain in DOMAINS:
         cfg = domains.get(domain)
         if not isinstance(cfg, dict):
+            continue
+        if _frontend_na_allowed(manifest, domain, cfg):
             continue
         if not VERSION.match(str(cfg.get("version", ""))):
             errors.append(f"{domain}: version must be semantic x.y.z")
@@ -314,7 +345,10 @@ def validate_manifest(manifest, registry, require_frozen=False):
         except Exception as exc:
             errors.append(f"invalid overall baseline approval evidence path: {exc}")
         for domain in DOMAINS:
-            if domains.get(domain, {}).get("status") != "FROZEN":
+            dcfg = domains.get(domain, {})
+            if _frontend_na_allowed(manifest, domain, dcfg):
+                continue
+            if dcfg.get("status") != "FROZEN":
                 errors.append(f"overall baseline is FROZEN but domain {domain} is not FROZEN")
         history = manifest.get("amendment_history", [])
         if history and history[-1].get("status") == "OPEN":
@@ -378,6 +412,16 @@ def make_binding(change_id, manifest, registry):
             "acceptance_verification": {"status": "PENDING", "method": "", "evidence": [], "reason": ""},
             "exception": None
         })
+    active_any = any(c.get("status") == "ACTIVE" for c in (registry.get("constraints") or []))
+    if _registry_optional(manifest) and not entries and not active_any:
+        approval_obj = {
+            "status": "AUTO_NO_CONSTRAINTS",
+            "reviewer": "auto",
+            "reviewed_at": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "evidence": "docs/architecture/baseline-manifest.json",
+        }
+    else:
+        approval_obj = {"status": "PENDING", "reviewer": "", "reviewed_at": "", "evidence": ""}
     return {
         "schema_version": "1.0",
         "change_id": change_id,
@@ -387,12 +431,12 @@ def make_binding(change_id, manifest, registry):
             "overall_version": manifest.get("overall_version", ""),
             "overall_status": manifest.get("status", ""),
             "manifest_sha256": sha256(MANIFEST),
-            "registry_sha256": sha256(REGISTRY),
+            "registry_sha256": sha256(REGISTRY) if (not _registry_optional(manifest) and REGISTRY.is_file()) else "",
             "domains": domain_fingerprints(manifest, registry)
         },
         "constraints": entries,
         "rebase_reviews": {},
-        "approval": {"status": "PENDING", "reviewer": "", "reviewed_at": "", "evidence": ""}
+        "approval": approval_obj
     }
 
 
@@ -429,7 +473,18 @@ def check_change(change_id, phase):
     if binding.get("change_id") != change_id:
         errors.append("baseline binding Change ID mismatch")
     approval = binding.get("approval") or {}
-    if phase in ("requirement", "design", "implementation", "acceptance"):
+    active_all = {c["id"]: c for c in registry.get("constraints", []) if c.get("status") == "ACTIVE"}
+    active = {cid: c for cid, c in active_all.items() if c.get("critical", True) is not False}
+    entries = binding.get("constraints")
+    auto_no_constraints = (
+        not active
+        and not active_all
+        and isinstance(entries, list)
+        and not entries
+        and _registry_optional(manifest)
+        and approval.get("status") == "AUTO_NO_CONSTRAINTS"
+    )
+    if phase in ("requirement", "design", "implementation", "acceptance") and not auto_no_constraints:
         if approval.get("status") != "APPROVED" or not approval.get("reviewer") or not approval.get("reviewed_at"):
             errors.append("baseline binding approval must be APPROVED with reviewer and reviewed_at")
         try:
@@ -469,11 +524,6 @@ def check_change(change_id, phase):
                 except Exception as exc:
                     errors.append(f"{domain}: invalid rebase review evidence: {exc}")
     profile = governance_profile(manifest)
-    if binding.get("governance_profile") and str(binding.get("governance_profile")).strip().lower() != profile:
-        errors.append("baseline binding governance_profile differs from the current manifest; refresh-binding after an approved profile change")
-    active_all = {c["id"]: c for c in registry.get("constraints", []) if c.get("status") == "ACTIVE"}
-    active = {cid: c for cid, c in active_all.items() if profile == "standard" or c.get("critical") is True}
-    entries = binding.get("constraints")
     if not isinstance(entries, list):
         return errors + ["baseline binding constraints must be an array"]
     entry_map = {}
@@ -688,6 +738,8 @@ def cmd_freeze(args):
                 if not str(c.get("approved_at", "")).strip():
                     c["approved_at"] = args.approved_at
         for domain, cfg in candidate_manifest.get("domains", {}).items():
+            if _frontend_na_allowed(candidate_manifest, domain, cfg):
+                continue
             if cfg.get("status") == "DRAFT":
                 cfg["status"] = "FROZEN"
                 promoted_domains += 1
@@ -793,7 +845,7 @@ def cmd_init_binding(args):
     binding = make_binding(args.change_id, manifest, registry)
     save_json(p, binding)
     print(f"BASELINE_BINDING_CREATED={p.relative_to(ROOT)}")
-    print(f"GOVERNANCE_PROFILE={binding.get('governance_profile', 'standard')}")
+    print(f"GOVERNANCE_PROFILE={binding.get('governance_profile', 'unified')}")
     print(f"BOUND_CONSTRAINTS={len(binding['constraints'])}")
     return 0
 
@@ -872,7 +924,8 @@ def render_status_doc(manifest, out_rel="docs/architecture/baseline-status.md") 
         "",
         f"- Overall baseline version: `{manifest.get('overall_version', '0.1.0')}`",
         f"- Overall status: `{manifest.get('status', 'DRAFT')}`",
-        f"- Governance profile: `{manifest.get('governance_profile', 'standard')}`",
+        f"- Governance profile: `{governance_profile(manifest)}`",
+        f"- UI mode: `{manifest.get('ui_mode', 'design-first')}`",
         f"- Approver: `{approval.get('approver') or 'PENDING'}`",
         f"- Last frozen at: `{approval.get('approved_at') or 'PENDING'}`",
         "",

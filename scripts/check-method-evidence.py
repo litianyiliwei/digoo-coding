@@ -21,16 +21,19 @@ def main() -> int:
     ap.add_argument("--root", default=str(ROOT), help="Project root (defaults to this package)")
     args = ap.parse_args()
     root = Path(args.root).resolve()
-    if gm.get_governance_profile(root) == "lite":
-        print(f"METHOD_EVIDENCE_SKIPPED={args.step} (governance_profile=lite)")
-        return 0
     p = Path(args.evidence)
     p = (root / p).resolve() if not p.is_absolute() else p.resolve()
+    if not p.is_file():
+        print(f"METHOD_EVIDENCE_SKIPPED={args.step} (optional under unified governance; evidence file absent)")
+        return 0
     try:
         evidence = json.loads(p.read_text(encoding="utf-8"))
     except Exception as exc:  # noqa: BLE001 - CLI error surface
         print(f"METHOD_EVIDENCE_FAILED: cannot read evidence: {exc}")
         return 1
+    if not isinstance(evidence, dict) or not evidence.get("methods"):
+        print(f"METHOD_EVIDENCE_SKIPPED={args.step} (optional under unified governance; no methods block)")
+        return 0
     if evidence.get("step_id") != args.step:
         print(f"METHOD_EVIDENCE_FAILED: evidence.step_id must be {args.step}")
         return 1

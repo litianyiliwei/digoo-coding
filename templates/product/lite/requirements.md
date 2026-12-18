@@ -1,10 +1,10 @@
-# Product Requirements Baseline (Lite Consolidated)
+# Product Requirements Baseline (Consolidated)
 
 - Change ID: N/A (project-level) | Status: DRAFT | Date: PENDING
 
 ## Target Platforms
 
-- In scope: `web` <!-- canonical tokens: web | h5 | mini-program | app | android | ios | harmonyos | desktop | pda; list only platforms being built -->
+- In scope: `web` <!-- canonical tokens: UI (web | h5 | mini-program | app | android | ios | harmonyos | desktop | pda) and/or non-UI (api | backend | cli | service | worker | sdk); list only platforms being built. UI design strategy is decided later in Stage 03. -->
 - Platform & offline notes: PENDING
 
 ## Goals and Non-Goals

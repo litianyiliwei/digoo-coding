@@ -330,6 +330,40 @@ public class GroupController {
             )
             self.assertEqual(builder_fields, ["memo", "type"])
 
+    def test_wiring_constant_waiver_comment_allows_explicit_domain_default_only(self):
+        waived_java = """package demo;
+public class GroupService {
+    private GroupView buildView(GroupDO g) {
+        return GroupView.builder()
+            .id(g.id())
+            .name(g.name())
+            // @wiring-constant: default group kind per BR-004
+            .type("PROJECT")
+            .memo("default-note") // @wiring-constant: initial empty-note fallback
+            .build();
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup_repo(root, waived_java)
+            res = subprocess.run(
+                [sys.executable, str(SCRIPT), "--change", CHANGE, "--root", str(root), "--src-root", "backend/src"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            # Empty/placeholder waiver reason must NOT waive!
+            bad_waiver = waived_java.replace("default group kind per BR-004", "TODO")
+            (root / "backend/src/main/java/demo/GroupService.java").write_text(bad_waiver, encoding="utf-8")
+            res_bad = subprocess.run(
+                [sys.executable, str(SCRIPT), "--change", CHANGE, "--root", str(root), "--src-root", "backend/src"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_bad.returncode, 1, res_bad.stdout + res_bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

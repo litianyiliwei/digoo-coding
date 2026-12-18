@@ -1,9 +1,9 @@
-# Unified Detailed Design (Lite)
+# Unified Detailed Design
 
 - Change ID: `<change-id>` | Status: DRAFT | Date: `<YYYY-MM-DD>`
 - Related US / AC / FLOW / BR / PAGE: `<IDs>`
 
-> Reference-style only: keep `api/openapi.yaml`, `design/ui-actions.csv`, `design/figma-layout.csv`, and `design/test-cases.csv` as the single source of truth.
+> Reference-style only: keep `api/openapi.yaml`, `design/ui-actions.csv`, and `design/test-cases.csv` as the single source of truth (`design/figma-layout.csv` is optional for Stage 09 advisory checks).
 
 ## Design Decisions
 
@@ -30,10 +30,9 @@
 
 ## Frontend Detailed Design
 
-> Write `N/A + reason` for no-UI Changes. Keep `data-node-id` attributes from `design/ui-html/` on rendered elements so `check-figma-layout.py` auto-resolves `[data-node-id="..."]` selectors.
-
-### Design Tokens and Implementation Mapping
-- Token CSS file: `<path/to/tokens.css>` (maps `--color-*`, typography `px`, spacing `px` matching `design/ui-html/tokens.css`).
+> Write `N/A + reason` for `no-ui` Changes.
+> - All frontend UI modes (`design-first`, `requirements-direct`, `mixed`): declare every `PAGE-00N` route & viewport in `### Responsive and Viewport Rules` and map every interactive control + `element_type=lifecycle` row in `design/ui-actions.csv` (HARD).
+> - Visual tokens and `design/figma-layout.csv` are optional (for Stage 09 non-blocking advisory visual checks).
 
 ### Event Handling
 - Reference `design/ui-actions.csv` by `element_id` (covering page lifecycle initialization and every interactive control); explain non-obvious state flows, modal open/save/cancel refresh, and UI feedback.
@@ -52,7 +51,7 @@
 
 ### Domain Types and Methods
 - Strongly-typed Request/Response DTO/VO classes matching `api/openapi.yaml` (no raw `Map<String, Object>` payloads, no direct DB entity controller exposure).
-- **Field Inventory** (verified by `check-field-consistency.py --design-only`):
+- **Field Inventory** (convention-over-configuration: OpenAPI fields matching inline SQL DDL `snake_case` columns are satisfied automatically; list only aliases, `DERIVED(...)`, or `REQUEST_ONLY` fields when DDL is declared above):
 
 | Entity | Field | Type | Nullable | Constraints | DB Column / Derived Source | API Path | Frontend Field |
 |---|---|---|---|---|---|---|---|
@@ -61,4 +60,4 @@
 ## Test Design
 
 ### Test Strategy
-- Reference `design/test-cases.csv` covering unit, integration, Edit → Reload Round-Trip, UI layout/tokens (`check-figma-layout.py` + `check-design-tokens.py`), and E2E/journey tests.
+- Reference `design/test-cases.csv` covering unit, integration, Edit → Reload Round-Trip, UI wiring, and E2E/journey tests (Stage 09 visual layout/token checks are optional/advisory).

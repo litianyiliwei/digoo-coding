@@ -63,19 +63,7 @@ def _positive_int(value, default: int) -> int:
 
 
 def _ui_is_declared(base: Path, change_id: str) -> bool:
-    design_dir = base / "openspec" / "changes" / change_id / "design"
-    audit = design_dir / "figma-audit.md"
-    if audit.is_file():
-        try:
-            text = audit.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return True
-        return not UI_NA_RE.search(text)
-    return (
-        (design_dir / "ui-actions.csv").is_file()
-        or (design_dir / "figma-layout.csv").is_file()
-        or (design_dir / "figma-code").is_dir()
-    )
+    return bool(gate_common.resolve_ui_context(base, change_id).get("has_frontend_ui"))
 
 
 def _run_shell_command(

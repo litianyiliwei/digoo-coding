@@ -691,12 +691,18 @@ class IndependentVerificationTests(unittest.TestCase):
         res_drift = self.run_checker()
         self.assert_fails(res_drift, "diff_sha256")
 
-        # Switching to standard profile MUST reject fingerprint_verified reuse!
+        # Legacy "standard" alias normalizes to unified (fingerprint_verified reuse with matching diff_sha256 passes),
+        # while omitting fingerprint_verified without independent: true still MUST fail closed!
         self.payload["verified_diff_sha256"] = diff_sha
         manifest.write_text(json.dumps({"schema_version": "1.0", "governance_profile": "standard"}), encoding="utf-8")
         self.write_evidence()
         res_std = self.run_checker()
-        self.assert_fails(res_std, "independent: true")
+        self.assertEqual(0, res_std.returncode, res_std.stdout + res_std.stderr)
+
+        self.payload["static_checks"][0].pop("fingerprint_verified", None)
+        self.write_evidence()
+        res_no_fp = self.run_checker()
+        self.assert_fails(res_no_fp, "independent: true")
 
 
 if __name__ == "__main__":

@@ -10,5 +10,5 @@
 Follow `.claude/skills/project-bootstrap/SKILL.md`.
 
 ## Mandatory Deliverable Handoff
-- Run `check-package.py` and `check-toolchain.py --strict`, generate evidence (`gen-stage-evidence.py --step 01-project-bootstrap`), run `workflow.py request-review`, render handoff via `render-handoff.py`, and end the turn.
-- Run `workflow.py approve` and `transition` only after the user explicitly approves (or under `risk-based` fast-track).
+- Run `python scripts/workflow.py finish-stage --step 01-project-bootstrap --summary "<summary>"` (runs `check-stage.py --step 01`, `gen-stage-evidence.py`, `workflow.py request-review`, and `render-handoff.py`), fill `## Reviewer Focus`, and end the turn.
+- Run `workflow.py approve --transition` only after the user explicitly approves (or under `risk-based` fast-track).

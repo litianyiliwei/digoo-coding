@@ -1,14 +1,14 @@
-# Prompt 06: UI Design and Review (HTML-First, Multi-Tool MCP & User HTML)
+# Prompt 06: UI / Prototype Design and Requirements-UI Consistency Review
 
 - Stage: `06-figma-design-review` | Skill: `.claude/skills/figma-design-review/SKILL.md`
-- Change ID & UI source: `<change-id; User-provided HTML (file/dir/zip) | AI-authored | Design-MCP-to-HTML (Figma/Pencil/MasterGo/...) | N/A (no UI)>`
+- Change ID & UI/prototype source: `<change-id; HTML / Figma / Pencil / MasterGo / Axure / prototype URL or file | requirements-direct (skip Stage 06) | no-ui>`
 
 ## Entry
-1. No-UI Change: `python scripts/workflow.py skip-stage --step 06-figma-design-review --change-id <change-id> --reason "<reason>"`
-2. UI Change: `python scripts/workflow.py check-entry --step 06-figma-design-review --change-id <change-id>` and `python scripts/agent-context.py --stage 06 --change <change-id>`
+1. Conditional Skip (`no-ui` / `requirements-direct` / direct-only `mixed`): auto-skipped at Stage 05→07 transition (or manually via `python scripts/workflow.py skip-stage --step 06-figma-design-review --change-id <change-id> --mode <no-ui|requirements-direct> --reason "<reason>"`)
+2. Visual / Prototype Change (`design-first` / cross-platform `mixed`): `python scripts/workflow.py check-entry --step 06-figma-design-review --change-id <change-id>` and `python scripts/agent-context.py --stage 06 --change <change-id>`
 
-Follow `.claude/skills/figma-design-review/SKILL.md` (HTML SSOT: `design/ui-html/`, `tokens.css`, and measured `figma-layout.csv` are mandatory for full UI fidelity; never compare Figma vs HTML—vendor skills own design-tool-to-HTML conversion; `lite` uses `figma-audit-lite.md` with inline 6-dimension consistency check; never save screenshots).
+Follow `.claude/skills/figma-design-review/SKILL.md` (design software/Skill owns internal artifact structure; Stage 06 authors single-file `design/figma-audit.md` with frozen `PAGE-00N` index, `Requirements Coverage`, inline 6-dimension `Requirements-UI Consistency Check` & `UI-DIFF-###` discrepancies, and user review sign-off; separate `design/evidence/ui-review.md` and `figma-layout.csv` are opt-in; never save screenshots).
 
 ## Mandatory Deliverable Handoff
-- Run `python scripts/check-stage.py --step 06 --change-id <change-id>`, generate evidence (`gen-stage-evidence.py`), run `workflow.py request-review`, render handoff via `render-handoff.py` alongside the 6-dimension consistency table/conclusion, and end the turn.
-- Run `workflow.py approve` and `transition` only after the user explicitly approves (or under `risk-based` fast-track).
+- Run `python scripts/workflow.py finish-stage --step 06-figma-design-review --change-id <change-id> --summary "<summary>"` (runs `check-stage.py --step 06`, `gen-stage-evidence.py`, `workflow.py request-review`, and `render-handoff.py` surfacing the consistency check & `UI-DIFF-###` table directly for user review), fill `## Reviewer Focus`, and end the turn.
+- Run `workflow.py approve --transition` only after the user explicitly approves.

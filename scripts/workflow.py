@@ -7,10 +7,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate_common import (
+    UI_MODE_SET,
+    UI_PLATFORMS,
     extract_warnings,
     get_governance_profile,
     is_lite_optional_path,
     lite_consolidated_replacement,
+    normalize_platform,
+    normalize_ui_mode,
+    parse_audit_ui_status,
+    resolve_ui_context,
+    split_replacement_satisfied,
 )
 from method_evidence import validate_methods, validate_methods_detailed
 from question_coverage import validate_coverage
@@ -432,11 +439,12 @@ def contract_step_num(step_id):
     try:return int(step_id.split('-')[0])
     except (ValueError,IndexError):return None
 
-def output_paths_for_step(step_id,cid=None):
+def output_paths_for_step(step_id,cid=None,*,include_optional=False):
     row=next((r for r in contract_doc().get('steps',[]) if r.get('step')==step_id.split('-')[0]),None)
     if not row:return []
     paths=[]
-    for entry in row.get('outputs',[]):
+    entries=list(row.get('outputs',[]))+(list(row.get('optional_outputs',[])) if include_optional else [])
+    for entry in entries:
         text=str(entry)
         match=PATH_TOKEN.search(text)
         if match:
@@ -476,7 +484,7 @@ def has_later_declared_output(path,sid,cid=None):
     for row in contract_doc().get('steps',[]):
         n=contract_step_num(str(row.get('step','')))
         if n is None or n<=current:continue
-        for candidate in output_paths_for_step(str(row.get('step',''))+'-x',cid):
+        for candidate in output_paths_for_step(str(row.get('step',''))+'-x',cid,include_optional=True):
             if norm_path(candidate)==norm_path(path):return True
     return False
 
@@ -519,11 +527,11 @@ def resolve_archived_change_path(rel_path, step_id=None):
 def missing_declared_outputs(evidence,sid,cid=None,*,ignore_volatile=False):
     declared=output_paths_for_step(sid,cid)
     if not declared:return []
-    gov_profile=get_governance_profile(ROOT)
     try:
         strat=project_strategy()
     except Exception:
         strat='none'
+    ui_ctx=resolve_ui_context(ROOT,cid) if cid else None
     ready={norm_path(o.get('path','')) for o in evidence.get('outputs',[]) if o.get('status') in ('created','updated','verified')}
     waived={norm_path(o.get('path','')) for o in evidence.get('outputs',[]) if o.get('status')=='n/a' and o.get('waiver_reason')}
     def matches_contract(contract_path,artifact_path):
@@ -540,10 +548,19 @@ def missing_declared_outputs(evidence,sid,cid=None,*,ignore_volatile=False):
         p=norm_path(path)
         if ignore_volatile and is_volatile(p):
             return True
-        if gov_profile=='lite' and (is_lite_optional_path(p) or lite_consolidated_replacement(p, ROOT)):
+        if is_lite_optional_path(p) or lite_consolidated_replacement(p, ROOT) or split_replacement_satisfied(p, ROOT):
             return True
         if strat in ('footprint','none') and (p.endswith('capabilities.csv') or p.endswith('modules.csv')):
             return True
+        if ui_ctx is not None:
+            if not ui_ctx.get('has_visual_design') and any(
+                tok in p for tok in ('figma-layout.csv','figma-layout-check.json','independent-figma-layout-check.json','ui-html/','figma-code/','figma-assets/')
+            ):
+                return True
+            if not ui_ctx.get('has_frontend_ui') and any(
+                tok in p for tok in ('ui-actions.csv','ui-wiring-check.json','independent-ui-wiring-check.json','layout-mock-routes.json')
+            ):
+                return True
         if p.endswith('/'):
             # Directory outputs are satisfied by any handed-off file under that directory.
             return p in waived or any(r.startswith(p) for r in ready)
@@ -854,7 +871,7 @@ def parse_evidence(path,step_id,change_id,require_approval=True,include_undeclar
     if change_id and e.get('change_id') not in (None,change_id): raise ValueError('Evidence change_id mismatch')
     outputs=e.get('outputs',[])
     if not outputs: raise ValueError('Evidence must list at least one output artifact')
-    declared=output_paths_for_step(step_id,change_id)
+    declared=output_paths_for_step(step_id,change_id,include_optional=True)
     artifacts=[]
     for o in outputs:
         status=o.get('status','created')
@@ -1025,8 +1042,114 @@ def cmd_request_review(args):
         for w in warnings: print('WARN: '+w)
     print('STATUS=AWAITING_USER_REVIEW')
     print('NEXT_ACTION=End the turn now. Do not read or execute any later stage Prompt/Skill or create later-stage artifacts until the user explicitly approves.')
-    print(f'ON_APPROVAL=python scripts/workflow.py approve --step {sid} --change-id {cid} --approver "<user>" --approved-at <YYYY-MM-DD> --evidence <approval evidence path>' if cid else f'ON_APPROVAL=python scripts/workflow.py approve --step {sid} --approver "<user>" --approved-at <YYYY-MM-DD> --evidence <approval evidence path>')
+    on_approve = f'python scripts/workflow.py approve --step {sid}' + (f' --change-id {cid}' if cid else '') + ' --approver "<user>"'
+    if sid != '03-project-architecture-baseline':
+        on_approve += ' --transition'
+    print('ON_APPROVAL=' + on_approve)
     return 0
+
+def cmd_finish_stage(args):
+    """Run check-stage -> gen-stage-evidence -> request-review -> render-handoff in one pass."""
+    s=load_state(); sid=args.step; stage=BY_ID[sid]
+    lane,cid=lane_for(s,sid,getattr(args,'change_id',None))
+    if lane.get('current_step')!=sid:
+        raise ValueError(f"current_step is {lane.get('current_step')}, not {sid}")
+    missing=[d for d in stage['dependencies'] if not lane_dependencies_met(s,lane,BY_ID[d])]
+    if missing: raise ValueError('Uncompleted dependencies: '+', '.join(missing))
+
+    scripts_dir=ROOT/'scripts' if (ROOT/'scripts'/'check-stage.py').is_file() else Path(__file__).resolve().parent
+    ev_scope=cid if stage['scope']=='change' else 'project'
+    ev_dir=ROOT/'workflow'/'evidence'/ev_scope
+    ev_dir.mkdir(parents=True,exist_ok=True)
+    ev_rel=getattr(args,'evidence',None) or default_evidence_path(s,sid,cid)
+    ev_path=(ROOT/ev_rel).resolve()
+    try: ev_rel=ev_path.relative_to(ROOT.resolve()).as_posix()
+    except ValueError: raise ValueError('Stage evidence path escapes project root')
+
+    check_log_rel=None
+    check_cmd_display=None
+    if not getattr(args,'skip_check',False):
+        cs_cmd=[sys.executable,str(scripts_dir/'check-stage.py'),'--step',sid,'--root',str(ROOT)]
+        if stage['scope']=='change' and cid:
+            cs_cmd.extend(['--change-id',cid])
+        if getattr(args,'require_frozen',False):
+            cs_cmd.append('--require-frozen')
+        if getattr(args,'require_superpowers',False):
+            cs_cmd.append('--require-superpowers')
+        if getattr(args,'static_identity',''):
+            cs_cmd.extend(['--static-identity',args.static_identity])
+        for tok in getattr(args,'tokens',[]) or []:
+            cs_cmd.extend(['--tokens',tok])
+        if getattr(args,'base_url',''):
+            cs_cmd.extend(['--base-url',args.base_url])
+        proc=subprocess.run(cs_cmd,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',errors='replace',check=False)
+        combined=(proc.stdout or '')+('\n'+proc.stderr if proc.stderr else '')
+        check_log=ev_dir/f'{sid}-check-stage.log'
+        check_log.write_text(combined,encoding='utf-8')
+        check_log_rel=relpath(check_log)
+        check_cmd_display='python scripts/check-stage.py --step '+sid+(f' --change-id {cid}' if stage['scope']=='change' and cid else '')
+        if proc.returncode!=0:
+            if combined.strip():
+                print(combined.strip())
+            print(f'FINISH_STAGE_BLOCKED=check-stage failed (exit {proc.returncode}); log={check_log_rel}',file=sys.stderr)
+            return 1
+
+    # Generate or refresh stage evidence JSON (preserving user-authored custom checks when --skip-check and file exists).
+    if not (getattr(args,'skip_check',False) and ev_path.is_file()):
+        gen_cmd=[sys.executable,str(scripts_dir/'gen-stage-evidence.py'),'--step',sid,'--output',str(ev_path),'--root',str(ROOT),'--force']
+        if stage['scope']=='change' and cid:
+            gen_cmd.extend(['--change-id',cid])
+        if getattr(args,'with_methods',False):
+            gen_cmd.append('--with-methods')
+        gproc=subprocess.run(gen_cmd,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',errors='replace',check=False)
+        if gproc.returncode!=0:
+            raise ValueError('gen-stage-evidence.py failed: '+((gproc.stderr or gproc.stdout).strip()))
+        if check_log_rel and ev_path.is_file():
+            doc=json.loads(ev_path.read_text(encoding='utf-8'))
+            checks=doc.get('checks') or []
+            matched=False
+            for chk in checks:
+                if isinstance(chk,dict) and norm_path(chk.get('log',''))==norm_path(check_log_rel):
+                    chk['command']=check_cmd_display
+                    chk['status']='passed'
+                    chk['exit_code']=0
+                    matched=True
+            if not matched:
+                checks.append({
+                    'name':f'{sid}-check-stage',
+                    'kind':'automated',
+                    'status':'passed',
+                    'command':check_cmd_display,
+                    'exit_code':0,
+                    'log':check_log_rel,
+                })
+            doc['checks']=checks
+            atomic_json(ev_path,doc)
+
+    rr_args=argparse.Namespace(
+        step=sid,
+        change_id=cid if stage['scope']=='change' else None,
+        summary=getattr(args,'summary','') or '',
+        target=list(getattr(args,'target',[]) or []),
+        evidence=ev_rel,
+    )
+    rc=cmd_request_review(rr_args)
+    if rc!=0:
+        return rc
+
+    rh_script=scripts_dir/'render-handoff.py'
+    if rh_script.is_file():
+        rh_cmd=[sys.executable,str(rh_script),'--step',sid,'--evidence',ev_rel,'--root',str(ROOT)]
+        if stage['scope']=='change' and cid:
+            rh_cmd.extend(['--change-id',cid])
+        if getattr(args,'handoff_out',''):
+            rh_cmd.extend(['--out',args.handoff_out])
+        rproc=subprocess.run(rh_cmd,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',errors='replace',check=False)
+        if rproc.returncode==0 and rproc.stdout:
+            print('')
+            print(rproc.stdout,end='')
+    return 0
+
 
 def default_approval_evidence_path(state, sid, cid=None):
     scope = 'project' if BY_ID[sid]['scope'] == 'project' else (cid or '')
@@ -1172,8 +1295,19 @@ def verify_review_targets(rec):
         if target.get('sha256') and hash_file(path)!=target['sha256']:
             raise ValueError('Artifact changed since approval; re-run request-review: '+raw)
 
+def _looks_like_unfilled_template(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        text=path.read_text(encoding='utf-8',errors='replace')
+    except OSError:
+        return False
+    if not text.strip():
+        return True
+    return bool(re.search(r'<change-id>|PENDING|TODO|TBD|replace-with-change-id',text,re.I))
+
 def cmd_skip_stage(args):
-    """Skip a conditional stage with machine evidence (currently Stage 06 no-UI)."""
+    """Skip a conditional stage with machine evidence (Stage 06 no-ui or requirements-direct)."""
     s=load_state(); sid=args.step; stage=BY_ID[sid]
     if not stage.get('conditional'):
         raise ValueError(f'{sid} is not a conditional stage and cannot be skipped')
@@ -1192,32 +1326,69 @@ def cmd_skip_stage(args):
     try: ev_rel=ep.relative_to(ROOT.resolve()).as_posix()
     except ValueError: raise ValueError('Skip evidence must be inside project root')
     reason_arg=str(getattr(args,'reason','') or '').strip()
+    raw_mode=str(getattr(args,'mode','') or '').strip().lower()
+    if raw_mode and raw_mode not in ('no-ui','requirements-direct'):
+        raise ValueError(f'Unknown skip --mode {raw_mode!r}; expected no-ui or requirements-direct')
     if not ep.is_file() and reason_arg and sid=='06-figma-design-review' and cid:
-        audit_path=ROOT/'openspec/changes'/cid/'design/figma-audit.md'
-        if not audit_path.is_file() or audit_path.stat().st_size==0:
+        skip_mode=raw_mode
+        if not skip_mode:
+            ui_ctx=resolve_ui_context(ROOT,cid)
+            if ui_ctx.get('has_frontend_ui') and not ui_ctx.get('has_visual_design'):
+                skip_mode='requirements-direct'
+            else:
+                skip_mode='no-ui'
+        design_dir=ROOT/'openspec/changes'/cid/'design'
+        audit_path=design_dir/'figma-audit.md'
+        audit_status=parse_audit_ui_status(audit_path)
+        if not audit_path.is_file() or audit_path.stat().st_size==0 or audit_status=='pending':
             audit_path.parent.mkdir(parents=True,exist_ok=True)
-            audit_path.write_text(
-                f'# UI Design Audit\n\n- Change ID: {cid}\n- Status: N/A\n\n'
-                f'## Design Source and Selection\n\n'
-                f'- Design source status: N/A\n- Reason for no UI: {reason_arg}\n',
-                encoding='utf-8',
-            )
+            if skip_mode=='requirements-direct':
+                audit_path.write_text(
+                    f'# UI Design Audit\n\n- Change ID: {cid}\n- Status: DIRECT_FROM_REQUIREMENTS\n\n'
+                    f'## Design Source and Selection\n\n'
+                    f'- Design source status: DIRECT_FROM_REQUIREMENTS\n'
+                    f'- Reason for skipping UI design: {reason_arg}\n',
+                    encoding='utf-8',
+                )
+            else:
+                audit_path.write_text(
+                    f'# UI Design Audit\n\n- Change ID: {cid}\n- Status: N/A\n\n'
+                    f'## Design Source and Selection\n\n'
+                    f'- Design source status: N/A\n- Reason for no UI: {reason_arg}\n',
+                    encoding='utf-8',
+                )
+        # Clean up untouched template UI files from new-change-assets.sh so downstream gates stay clean.
+        for tpl_rel in ('figma-layout.csv',):
+            cand=design_dir/tpl_rel
+            if _looks_like_unfilled_template(cand):
+                try: cand.unlink()
+                except OSError: pass
+        if skip_mode=='no-ui':
+            act=design_dir/'ui-actions.csv'
+            if _looks_like_unfilled_template(act):
+                try: act.unlink()
+                except OSError: pass
         ep.parent.mkdir(parents=True,exist_ok=True)
-        log_path=ep.parent/'06-figma-audit-no-ui.log'
-        cmd=[sys.executable,str(ROOT/'scripts/check-figma-audit.py'),
-             '--change',cid,'--strict','--no-ui','--reason',reason_arg]
+        flag='--requirements-direct' if skip_mode=='requirements-direct' else '--no-ui'
+        log_name='06-figma-audit-requirements-direct.log' if skip_mode=='requirements-direct' else '06-figma-audit-no-ui.log'
+        log_path=ep.parent/log_name
+        checker_script=(ROOT/'scripts/check-figma-audit.py')
+        if not checker_script.is_file():
+            checker_script=Path(__file__).resolve().parent/'check-figma-audit.py'
+        cmd=[sys.executable,str(checker_script),
+             '--root',str(ROOT),'--change',cid,'--strict',flag,'--reason',reason_arg]
         proc=subprocess.run(cmd,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',errors='replace',check=False)
         log_text=(proc.stdout or '')+('\n'+proc.stderr if proc.stderr else '')
         log_path.write_text(log_text,encoding='utf-8')
         if proc.returncode!=0:
-            raise ValueError(f'Auto check-figma-audit --no-ui failed (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()}')
+            raise ValueError(f'Auto check-figma-audit {flag} failed (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()}')
         auto_ev={
             'step_id':sid,'change_id':cid,'skip':True,'reason':reason_arg,
-            'conditional_reason':'no-ui',
+            'conditional_reason':skip_mode,
             'checks':[{
-                'name':'check-figma-audit-no-ui','kind':'automated','status':'passed',
+                'name':f'check-figma-audit-{skip_mode}','kind':'automated','status':'passed',
                 'exit_code':0,
-                'command':f'python scripts/check-figma-audit.py --change {cid} --strict --no-ui --reason {json.dumps(reason_arg,ensure_ascii=False)}',
+                'command':f'python scripts/check-figma-audit.py --change {cid} --strict {flag} --reason {json.dumps(reason_arg,ensure_ascii=False)}',
                 'log':relpath(log_path),
             }],
         }
@@ -1235,8 +1406,8 @@ def cmd_skip_stage(args):
         if check.get('kind','automated')!='automated': raise ValueError('Skip checks must be automated')
         if check.get('exit_code')!=0: raise ValueError('Skip automated checks must exit 0')
         command=str(check.get('command',''))
-        if 'check-figma-audit' not in command or '--no-ui' not in command:
-            raise ValueError('Stage 06 skip requires a real check-figma-audit --no-ui check')
+        if 'check-figma-audit' not in command or ('--no-ui' not in command and '--requirements-direct' not in command):
+            raise ValueError('Stage 06 skip requires a real check-figma-audit --no-ui or --requirements-direct check')
         proof=str(check.get('log','')).strip()
         if not proof: raise ValueError('Skip checks require a log path')
         pp=(ROOT/proof).resolve()
@@ -1275,7 +1446,17 @@ def cmd_skip_stage(args):
                         'evidence':ev_rel,'checks':checks,'artifacts':[],
                         'approval':{'status':'skipped','required':False}})
         print(f'HANDOFF_CREATED={relpath(mp)}')
+    skip_mode_out=str(e.get('conditional_reason') or '').strip()
+    if not skip_mode_out and sid=='06-figma-design-review':
+        for check in checks:
+            c=str(check.get('command',''))
+            if '--requirements-direct' in c:
+                skip_mode_out='requirements-direct'; break
+            if '--no-ui' in c:
+                skip_mode_out='no-ui'; break
     print(f'SKIPPED={sid}')
+    if skip_mode_out:
+        print(f'SKIP_MODE={skip_mode_out}')
     print('CURRENT_STEP='+(lane['current_step'] if is_v2(s) else s['current_step']))
     return 0
 
@@ -1460,7 +1641,19 @@ def cmd_transition(args):
     if sid=='03-project-architecture-baseline':
         run_baseline_gate(['audit','--require-frozen'],label='Baseline freeze gate')
         artifact_paths={a['path'] for a in artifacts}
-        required_baseline_artifacts={'docs/architecture/baseline-manifest.json','docs/architecture/constraint-registry.json'}
+        required_baseline_artifacts={'docs/architecture/baseline-manifest.json'}
+        manifest_file=ROOT/'docs/architecture/baseline-manifest.json'
+        require_registry=True
+        if manifest_file.is_file():
+            try:
+                m_doc=json.loads(manifest_file.read_text(encoding='utf-8'))
+                reg_cfg=m_doc.get('constraint_registry') if isinstance(m_doc,dict) else None
+                if isinstance(reg_cfg,dict) and not str(reg_cfg.get('path') or '').strip():
+                    require_registry=False
+            except Exception:
+                pass
+        if require_registry:
+            required_baseline_artifacts.add('docs/architecture/constraint-registry.json')
         missing=required_baseline_artifacts-artifact_paths
         if missing:
             raise ValueError('03-project-architecture-baseline evidence must hand off machine baseline artifacts: '+', '.join(sorted(missing)))
@@ -1516,7 +1709,34 @@ def cmd_transition(args):
         atomic_json(mp,manifest)
         print(f'HANDOFF_CREATED={relpath(mp)}')
     print(f"COMPLETED={sid}")
-    print('NEXT_STEP='+(lane.get('current_step') if is_v2(s) else s['current_step']))
+    next_step_out=lane.get('current_step') if is_v2(s) else s['current_step']
+    if sid=='05-feature-requirements' and cid and next_step_out=='06-figma-design-review':
+        ui_ctx=resolve_ui_context(ROOT,cid)
+        eff_mode=str(ui_ctx.get('effective_ui_mode') or '').strip()
+        should_auto_skip=(
+            ui_ctx.get('audit_status')!='design-first'
+            and (
+                eff_mode in ('no-ui','requirements-direct')
+                or (eff_mode=='mixed' and bool(ui_ctx.get('declared_platforms')) and not ui_ctx.get('has_visual_design'))
+            )
+        )
+        if should_auto_skip:
+            auto_mode='requirements-direct' if ui_ctx.get('has_frontend_ui') else 'no-ui'
+            auto_reason=f'Auto-skipped at 05->07 transition (ui_mode={eff_mode})'
+            print('AUTO_SKIPPED=06-figma-design-review')
+            skip_rc=cmd_skip_stage(argparse.Namespace(
+                step='06-figma-design-review',
+                change_id=cid,
+                evidence=None,
+                mode=auto_mode,
+                reason=auto_reason,
+            ))
+            if skip_rc!=0:
+                return skip_rc
+            s_after=load_state()
+            lane_after,_=lane_for(s_after,'06-figma-design-review',cid)
+            next_step_out=lane_after.get('current_step') if is_v2(s_after) else s_after['current_step']
+    print('NEXT_STEP='+next_step_out)
     return 0
 
 def cmd_handoff_create(args):
@@ -2081,33 +2301,90 @@ def cmd_set_approval_policy(args):
     print(f'PREVIOUS_APPROVAL_POLICY={old}')
     return 0
 
+def _manifest_is_frozen() -> bool:
+    manifest=ROOT/'docs/architecture/baseline-manifest.json'
+    if not manifest.is_file():
+        return False
+    try:
+        mdata=json.loads(manifest.read_text(encoding='utf-8'))
+    except Exception:
+        return False
+    return str(mdata.get('status') or mdata.get('overall_status') or '').upper()=='FROZEN'
+
+def cmd_set_ui_mode(args):
+    """Set project ui_mode (design-first | requirements-direct | mixed | no-ui) in workflow-state.json."""
+    s=load_state()
+    mode=normalize_ui_mode(args.mode)
+    if mode not in UI_MODE_SET:
+        raise ValueError(f'Unknown ui_mode: {args.mode}; expected one of {", ".join(sorted(UI_MODE_SET))}')
+    if all_pending_items(s):
+        raise ValueError('Cannot change ui_mode while reviews are pending; approve or clear them first')
+    if _manifest_is_frozen():
+        raise ValueError('Baseline manifest is FROZEN; open a baseline amendment before changing ui_mode')
+    platform_modes={}
+    for pair in getattr(args,'platform_mode',None) or []:
+        if '=' not in pair:
+            raise ValueError(f'Invalid --platform-mode {pair!r}; expected <platform>=<design-first|requirements-direct>')
+        raw_p,raw_m=pair.split('=',1)
+        p=normalize_platform(raw_p)
+        m=normalize_ui_mode(raw_m)
+        if p not in UI_PLATFORMS:
+            raise ValueError(f'Unknown UI platform in --platform-mode: {raw_p!r}')
+        if m not in ('design-first','requirements-direct'):
+            raise ValueError(f'Invalid platform mode {raw_m!r}; expected design-first or requirements-direct')
+        platform_modes[p]=m
+    old=str(s.get('ui_mode') or 'design-first')
+    s['ui_mode']=mode
+    if platform_modes:
+        s['ui_platform_modes']=platform_modes
+    elif mode!='mixed':
+        s.pop('ui_platform_modes',None)
+    s.setdefault('ui_mode_history',[]).append({
+        'from':old,'to':mode,'platform_modes':platform_modes,'reason':args.reason,'by':getattr(args,'by','') or '','at':now()})
+    s['last_updated']=now()
+    atomic_json(STATE,s)
+    append_event('ui_mode_set',old=old,new=mode,reason=args.reason)
+    print(f'UI_MODE={mode}')
+    print(f'PREVIOUS_UI_MODE={old}')
+    if platform_modes:
+        print('UI_PLATFORM_MODES='+json.dumps(platform_modes,ensure_ascii=False,sort_keys=True))
+    manifest_path=ROOT/'docs/architecture/baseline-manifest.json'
+    if manifest_path.is_file():
+        try:
+            mdata=json.loads(manifest_path.read_text(encoding='utf-8'))
+        except Exception:
+            mdata=None
+        if isinstance(mdata,dict):
+            mdata['ui_mode']=mode
+            if platform_modes:
+                mdata['ui_platform_modes']=platform_modes
+            elif mode!='mixed':
+                mdata.pop('ui_platform_modes',None)
+            atomic_json(manifest_path,mdata)
+            print('BASELINE_MANIFEST_SYNCED=docs/architecture/baseline-manifest.json')
+    return 0
+
 def cmd_set_governance_profile(args):
-    """Set governance_profile (lite | standard) in workflow-state.json without manual JSON edits."""
+    """Deprecated compatibility command: lite and standard are merged into the unified governance model."""
     s=load_state()
     profile=str(args.profile).strip().lower()
-    if profile not in ('lite','standard'):
+    if profile not in ('unified','lite','standard'):
         raise ValueError(f'Unknown governance profile: {args.profile}')
     if all_pending_items(s):
         raise ValueError('Cannot change governance_profile while reviews are pending; approve or clear them first')
-    manifest=ROOT/'docs/architecture/baseline-manifest.json'
-    if manifest.is_file():
-        try:
-            mdata=json.loads(manifest.read_text(encoding='utf-8'))
-        except Exception:
-            mdata={}
-        if str(mdata.get('overall_status','')).upper()=='FROZEN':
-            raise ValueError('Baseline manifest is FROZEN; open a baseline amendment before changing governance_profile')
-    old=str(s.get('governance_profile') or 'lite')
-    s['governance_profile']=profile
+    if _manifest_is_frozen():
+        raise ValueError('Baseline manifest is FROZEN; open a baseline amendment before changing governance_profile')
+    old=str(s.get('governance_profile') or 'unified')
+    s['governance_profile']='unified'
     s.setdefault('governance_profile_history',[]).append({
-        'from':old,'to':profile,'reason':args.reason,'by':getattr(args,'by','') or '','at':now()})
+        'from':old,'to':'unified','requested':profile,'reason':args.reason,'by':getattr(args,'by','') or '','at':now()})
     s['last_updated']=now()
     atomic_json(STATE,s)
-    append_event('governance_profile_set',old=old,new=profile,reason=args.reason)
-    print(f'GOVERNANCE_PROFILE={profile}')
+    append_event('governance_profile_set',old=old,new='unified',requested=profile,reason=args.reason)
+    print('GOVERNANCE_PROFILE=unified')
     print(f'PREVIOUS_GOVERNANCE_PROFILE={old}')
-    if manifest.is_file():
-        print('HINT=Sync governance_profile in docs/architecture/baseline-manifest.json before Stage 03 freeze.')
+    if profile!='unified':
+        print(f'NOTE=lite and standard are merged into the unified behavioral-first governance model (requested {profile!r} normalized to unified).')
     return 0
 
 def main():
@@ -2118,16 +2395,18 @@ def main():
     p=sub.add_parser('handoff-create'); p.add_argument('--from-step',required=True,choices=ORDER); p.add_argument('--to-step',required=True,choices=ORDER); p.add_argument('--change-id'); p.add_argument('--baseline-version'); p.add_argument('--evidence',required=True)
     p=sub.add_parser('transition'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True); p.add_argument('--change-id')
     p=sub.add_parser('request-review'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--change-id'); p.add_argument('--summary',default=''); p.add_argument('--target',action='append',default=[]); p.add_argument('--evidence')
+    p=sub.add_parser('finish-stage'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--change-id'); p.add_argument('--summary',default=''); p.add_argument('--target',action='append',default=[]); p.add_argument('--evidence'); p.add_argument('--skip-check',action='store_true'); p.add_argument('--with-methods',action='store_true'); p.add_argument('--require-frozen',action='store_true'); p.add_argument('--require-superpowers',action='store_true'); p.add_argument('--static-identity',default=''); p.add_argument('--tokens',action='append',default=[]); p.add_argument('--base-url',default=''); p.add_argument('--handoff-out',default='')
     p=sub.add_parser('approve'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--approver',required=True); p.add_argument('--approved-at',default=None); p.add_argument('--evidence',default=None); p.add_argument('--note','--approval-note',dest='note',default=''); p.add_argument('--transition',action='store_true'); p.add_argument('--stage-evidence',default=None); p.add_argument('--change-id')
     p=sub.add_parser('set-project-name'); p.add_argument('--name',required=True)
     p=sub.add_parser('check-methods'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
     p=sub.add_parser('check-coverage'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
     p=sub.add_parser('set-approval-policy'); p.add_argument('--policy',required=True,choices=('standard','risk-based')); p.add_argument('--reason',required=True); p.add_argument('--by')
-    p=sub.add_parser('set-governance-profile'); p.add_argument('--profile',required=True,choices=('lite','standard')); p.add_argument('--reason',required=True); p.add_argument('--by')
+    p=sub.add_parser('set-ui-mode'); p.add_argument('--mode',required=True,choices=('design-first','requirements-direct','mixed','no-ui')); p.add_argument('--platform-mode',action='append',default=[]); p.add_argument('--reason',required=True); p.add_argument('--by')
+    p=sub.add_parser('set-governance-profile'); p.add_argument('--profile',required=True,choices=('unified','lite','standard')); p.add_argument('--reason',required=True); p.add_argument('--by')
     p=sub.add_parser('migrate-state'); p.add_argument('--reason',required=True); p.add_argument('--note'); p.add_argument('--reset-step',action='append',default=[],choices=ORDER); p.add_argument('--change-id')
     p=sub.add_parser('recover-state'); p.add_argument('--backup',required=True); p.add_argument('--reason',default='')
     p=sub.add_parser('reopen'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--reason',required=True); p.add_argument('--note'); p.add_argument('--change-id')
-    p=sub.add_parser('skip-stage'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--change-id'); p.add_argument('--evidence'); p.add_argument('--reason',default='')
+    p=sub.add_parser('skip-stage'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--change-id'); p.add_argument('--evidence'); p.add_argument('--reason',default=''); p.add_argument('--mode',default='',choices=('','no-ui','requirements-direct'))
     p=sub.add_parser('reset-state'); p.add_argument('--reason',required=True); p.add_argument('--note'); p.add_argument('--clean',action='store_true')
     p=sub.add_parser('next-change'); p.add_argument('--change-id',required=True); p.add_argument('--note')
     p=sub.add_parser('abandon-change'); p.add_argument('--change-id',required=True); p.add_argument('--reason',required=True); p.add_argument('--note')
@@ -2137,11 +2416,11 @@ def main():
     sub.add_parser('list-changes')
     sub.add_parser('sync-baseline-index')
     args=ap.parse_args()
-    mutating={'transition','request-review','approve','set-project-name','set-approval-policy','set-governance-profile','migrate-state','recover-state','reopen','skip-stage','reset-state','next-change','abandon-change','archive-change','upgrade-state','start-change','handoff-create','sync-baseline-index'}
+    mutating={'transition','request-review','finish-stage','approve','set-project-name','set-approval-policy','set-ui-mode','set-governance-profile','migrate-state','recover-state','reopen','skip-stage','reset-state','next-change','abandon-change','archive-change','upgrade-state','start-change','handoff-create','sync-baseline-index'}
     context=state_transaction() if args.cmd in mutating else nullcontext()
     try:
         with context:
-            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'set-governance-profile':cmd_set_governance_profile,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'archive-change':cmd_archive_change,'upgrade-state':cmd_upgrade_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
+            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'finish-stage':cmd_finish_stage,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'set-ui-mode':cmd_set_ui_mode,'set-governance-profile':cmd_set_governance_profile,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'archive-change':cmd_archive_change,'upgrade-state':cmd_upgrade_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
     except Exception as exc:
         print(f'ERROR: {exc}',file=sys.stderr); return 2
 if __name__=='__main__': raise SystemExit(main())

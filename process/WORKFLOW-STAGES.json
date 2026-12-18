@@ -61,7 +61,7 @@
     },
     {
       "id": "06-figma-design-review",
-      "title": "UI design and review (HTML-first, Figma optional)",
+      "title": "UI/prototype design and Requirements-UI consistency review",
       "skill": "figma-design-review",
       "prompt": "prompts/06-figma-design-review.md",
       "dependencies": [
@@ -69,8 +69,8 @@
       ],
       "scope": "change",
       "conditional": true,
-      "human_approval_required": false,
-      "risk_level": "low"
+      "human_approval_required": true,
+      "risk_level": "high"
     },
     {
       "id": "07-detailed-design",
@@ -86,7 +86,7 @@
     },
     {
       "id": "08-implementation-orchestrator",
-      "title": "Implementation, TDD, verification, and code review",
+      "title": "Implementation, TDD, and Builder verification",
       "skill": "implementation-orchestrator",
       "prompt": "prompts/08-implementation-orchestrator.md",
       "dependencies": [

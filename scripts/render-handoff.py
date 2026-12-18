@@ -44,6 +44,146 @@ def _resolve_stage(stages: list[dict], raw_step: str) -> tuple[dict, dict | None
     raise ValueError(f"Unknown stage: {raw_step!r}")
 
 
+def _section_any(text: str, *titles: str) -> str:
+    for title in titles:
+        start = text.find(title)
+        if start >= 0:
+            end = text.find("\n## ", start + len(title))
+            return text[start:end if end >= 0 else len(text)]
+    return ""
+
+
+def _parse_md_table(section_text: str) -> tuple[list[str], list[list[str]]]:
+    header: list[str] = []
+    rows: list[list[str]] = []
+    for line in section_text.splitlines():
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        if re.match(r"^\|[\s:|-]+\|$", s):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if not header:
+            header = cells
+        else:
+            rows.append(cells)
+    return header, rows
+
+
+def _extract_stage06_consistency_summary(base: Path, change_id: str) -> list[str]:
+    """Extract Requirements-UI consistency review summary for Stage 06 user review."""
+    design_dir = base / "openspec" / "changes" / change_id / "design"
+    audit_path = design_dir / "figma-audit.md"
+    if not audit_path.is_file():
+        return []
+    audit_text = audit_path.read_text(encoding="utf-8", errors="replace")
+    if re.search(r"^- (?:设计来源状态|Design source status)[:：]\s*(?:N/A|DIRECT_FROM_REQUIREMENTS)\s*$", audit_text, re.M | re.I):
+        return []
+
+    source_sec = _section_any(audit_text, "## 设计来源与选择", "## Design Source and Selection")
+    m_src = re.search(r"^- (?:设计来源|Design source(?: selection)?)[:：]\s*(.+)$", source_sec, re.M | re.I)
+    design_source = m_src.group(1).strip() if m_src else "—"
+    pages = gm.extract_audit_pages(audit_path)
+
+    # Locate review report (explicit Review evidence path, default ui-review.md, or inline)
+    review_path: Path | None = None
+    ui_sec = _section_any(audit_text, "## UI 评审", "## UI Review")
+    m_ev = re.search(r"^- (?:评审证据|Review evidence)[:：]\s*(.+)$", ui_sec, re.M | re.I)
+    if m_ev:
+        raw = m_ev.group(1).strip().split("(", 1)[0].strip().strip("`").strip()
+        if raw.lower() in {"inline", "self"} or raw.endswith("figma-audit.md"):
+            review_path = audit_path
+        else:
+            for cand in (design_dir / raw, base / raw, design_dir / raw.removeprefix("design/")):
+                if cand.is_file():
+                    review_path = cand
+                    break
+    if review_path is None:
+        for cand in (
+            design_dir / "evidence" / "ui-review.md",
+            base / "workflow" / "evidence" / change_id / "06-figma-ui-review.md",
+            base / "workflow" / "evidence" / "06-figma-ui-review.md",
+            audit_path,
+        ):
+            if cand.is_file():
+                txt = cand.read_text(encoding="utf-8", errors="replace")
+                if "## Requirements-UI Consistency Check" in txt or "## 需求与 UI 一致性检查" in txt:
+                    review_path = cand
+                    break
+
+    review_text = review_path.read_text(encoding="utf-8", errors="replace") if review_path else ""
+    m_overall = re.search(r"^- (?:总体一致性结论|Overall consistency)[:：]\s*`?([A-Za-z_]+)`?\s*$", review_text, re.M | re.I)
+    overall = m_overall.group(1).strip().upper() if m_overall else "NOT_RECORDED"
+
+    cons_sec = _section_any(review_text, "## 需求与 UI 一致性检查", "## Requirements-UI Consistency Check")
+    _, cons_rows = _parse_md_table(cons_sec)
+    disc_sec = _section_any(review_text, "## 差异与评审决策", "## Discrepancies & Decisions")
+    _, disc_rows = _parse_md_table(disc_sec)
+    if not disc_rows:
+        diff_sec = _section_any(audit_text, "## 差异与待确认", "## Differences and Pending Confirmation")
+        _, disc_rows = _parse_md_table(diff_sec)
+
+    review_rel = (
+        review_path.relative_to(base).as_posix()
+        if review_path and review_path.is_relative_to(base)
+        else (review_path.name if review_path else "N/A")
+    )
+    out = [
+        "## Requirements-UI Consistency Review (For User Sign-Off)",
+        f"- Design source: {design_source} | Pages: {', '.join(pages) if pages else 'None'}",
+        f"- Overall consistency: `{overall}` | Review report: `{review_rel}`",
+    ]
+    if cons_rows:
+        out.append("| Dimension | Status | Findings / Discrepancy |")
+        out.append("|---|---|---|")
+        for r in cons_rows:
+            dim = r[0] if len(r) > 0 else "—"
+            status = r[3] if len(r) > 3 else (r[1] if len(r) > 1 else "—")
+            finding = r[4] if len(r) > 4 else (r[-1] if len(r) > 2 else "—")
+            out.append(f"| {dim} | {status} | {finding} |")
+    real_diffs = [
+        r for r in disc_rows
+        if any(c.strip().strip("`").lower() not in {"", "-", "—", "none", "n/a", "无"} for c in r)
+    ]
+    if real_diffs:
+        out.append("")
+        out.append("### Discrepancies Requiring User Confirmation")
+        out.append("| Diff ID | Dimension | Requirement vs UI | Impact | Decision / Disposition |")
+        out.append("|---|---|---|---|---|")
+        for r in real_diffs:
+            padded = (r + ["—"] * 5)[:5]
+            out.append(f"| {padded[0]} | {padded[1]} | {padded[2]} | {padded[3]} | {padded[4]} |")
+    else:
+        out.append("- Discrepancies: None")
+    out.append("")
+    return out
+
+
+def _extract_stage09_advisory_ui(base: Path, change_id: str) -> list[str]:
+    """Summarize non-blocking advisory UI visual checks from Stage 09 verification JSON."""
+    iv_path = base / "openspec" / "changes" / change_id / "design" / "evidence" / "independent-verification.json"
+    iv = _load_json(iv_path)
+    if not iv:
+        return []
+    notes: list[str] = []
+    adv = iv.get("advisory_ui_checks")
+    if isinstance(adv, dict):
+        for key in ("figma_layout", "design_tokens"):
+            item = adv.get(key)
+            if isinstance(item, dict):
+                status = str(item.get("status") or item.get("result") or "SKIPPED")
+                detail = str(item.get("summary") or item.get("reason") or item.get("evidence") or "").strip()
+                notes.append(f"[Advisory UI / {key}] {status}" + (f" — {detail}" if detail else ""))
+    elif isinstance(adv, list):
+        for item in adv:
+            if isinstance(item, dict):
+                name = str(item.get("name") or item.get("check") or "ui-visual")
+                status = str(item.get("status") or item.get("result") or "SKIPPED")
+                detail = str(item.get("summary") or item.get("reason") or item.get("evidence") or "").strip()
+                notes.append(f"[Advisory UI / {name}] {status}" + (f" — {detail}" if detail else ""))
+    return notes
+
+
 def _extract_impact_fields(impact_path: Path) -> tuple[str, str]:
     if not impact_path.is_file():
         return "N/A", "N/A"
@@ -79,6 +219,7 @@ def render_report(
     packet = _load_json(base / "workflow" / "evidence" / ev_scope / f"{sid}-review.json") or {}
     manifest = _load_json(base / "docs" / "architecture" / "baseline-manifest.json") or {}
     profile = gm.get_governance_profile(base)
+    ui_mode = gm.resolve_ui_context(base, effective_cid)["effective_ui_mode"]
     baseline_ver = str(manifest.get("overall_version") or manifest.get("version") or "N/A")
     baseline_status = str(manifest.get("status") or "N/A")
 
@@ -92,7 +233,7 @@ def render_report(
     lines: list[str] = [
         f"# Stage Handoff Report: {sid}",
         "",
-        f"- Skill: `{stage.get('skill', '—')}` | Scope: `{effective_cid or 'project'}` | Profile: `{profile}`",
+        f"- Skill: `{stage.get('skill', '—')}` | Scope: `{effective_cid or 'project'}` | Governance: `{profile}` | UI mode: `{ui_mode}`",
         f"- Baseline: `{baseline_ver}` ({baseline_status})",
     ]
     if effective_cid:
@@ -132,12 +273,18 @@ def render_report(
     lines.append("")
 
     lines.append("## 3. Advisory Warnings (Non-Blocking)")
-    if warnings:
-        for w in warnings:
+    all_warnings = list(warnings)
+    if sid == "09-independent-verification" and effective_cid:
+        all_warnings.extend(_extract_stage09_advisory_ui(base, effective_cid))
+    if all_warnings:
+        for w in all_warnings:
             lines.append(f"- {w}")
     else:
         lines.append("- None")
     lines.append("")
+
+    if sid == "06-figma-design-review" and effective_cid:
+        lines.extend(_extract_stage06_consistency_summary(base, effective_cid))
 
     next_id = next_stage["id"] if next_stage else "COMPLETE"
     lines.append("## 4. Next-Stage Handoff")

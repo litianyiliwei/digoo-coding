@@ -6,12 +6,12 @@ description: Perform independent, read-only verification of implemented code aga
 # Stage 09: Unified Independent Code Review and Verification
 
 ## Role
-Act as the **unified independent Reviewer & Verifier** (all modes: `lite` and `standard`) in a separate read-only session from the Stage 08 Builder. Perform both deep code review (`design/evidence/code-review.md`) and independent black-box verification of the exact implemented revision against specs, ACs, API/HTML-SSOT UI contracts, real tests, and footprint without modifying business code or `baseline-binding.json`.
+Act as the **unified independent Reviewer & Verifier** in a separate read-only session from the Stage 08 Builder. Perform both deep code review (`design/evidence/code-review.md`) and independent black-box verification of the exact implemented revision against specs, ACs, API/UI contracts, real tests, and footprint without modifying business code or `baseline-binding.json`.
 
 ## Hard Red Lines
 - **Strict independence & read-only**: Never run Stage 09 in the Builder session (`Reviewer/Verifier != Builder` identity); never modify business code, tests, or `baseline-binding.json`.
 - **Built-in `verification-before-completion`**: Every PASS claim requires a freshly executed command and real exit code; never anchor on Builder prose or save screenshots. Any failed AC/test, blocking review finding, unapproved deviation, or footprint/static failure must yield Verdict `FAIL` or `BLOCKED`.
-- **HTML-SSOT UI comparison**: Compare UI fidelity strictly against `design/ui-html/` (`tokens.css` + DOM-measured `figma-layout.csv`); never compare Figma vs HTML.
+- **Advisory visual UI checks (non-blocking)**: `check-figma-layout.py` and `check-design-tokens.py` run optionally in Stage 09 as **advisory (non-blocking)** reference checks (`advisory_ui_checks` in `independent-verification.json` & `## UI Visual Reference Checks` in the report); visual diffs NEVER block Stage 09 `PASS` and are surfaced to Stage 10 human acceptance for final sign-off.
 
 ## Execution Flow
 1. **Entry**: Run `workflow.py check-entry --step 09-independent-verification --change-id <change-id>` and `agent-context.py --stage 09 --change <change-id>`. Load `references/code-review-checklist.md`.
@@ -20,15 +20,15 @@ Act as the **unified independent Reviewer & Verifier** (all modes: `lite` and `s
    - Confirm unchanged `diff_sha256` via `python scripts/check-change-footprint.py <change-id> --verify`.
 3. **Independent Black-Box Verification**:
    - Independently execute affected-stack tests (`e2e`/`journey`/`session` via `playwright-json` or `junit`, never mocked request stubs), run `check-test-execution.py --change <change-id> --independent --identity <verifier-id> --builder-identity <builder-id>`, and perform adversarial smoke/API/Edit→Reload/authz walkthroughs.
-   - For UI Changes (mandatory in both `lite` and `standard` against `design/ui-html/` HTML SSOT): independently run `check-figma-layout.py --out .../independent-figma-layout-check.json` and `check-design-tokens.py`.
-   - In `lite` profile, once `diff_sha256` & `quality-gates.json` hashes are unchanged, fingerprint-verify Stage 08 PASS `static-analysis.json`, `ui-wiring-check.json`, and `field-consistency-check.json` (still run `check-backend-wiring.py --independent` for APIs if not yet verified). In `standard` profile, re-run all static/wiring/field-consistency checks independently.
+   - **Visual UI checks (Stage 09 Advisory / Non-Blocking)**: when visual artifacts exist (`design/figma-layout.csv` and/or CSS token sources), optionally run `check-stage.py --step 09 --change-id <change-id> [--tokens <token.css>] [--base-url <url>]` (or invoke `check-figma-layout.py --out .../independent-figma-layout-check.json` / `check-design-tokens.py` directly). Results are captured in `advisory_ui_checks` for human review in Stage 10 and **never block Stage 09 `PASS`**.
+   - **Behavioral UI & Deterministic Checks (HARD)**: `ui_wiring_check` is **HARD for all frontend UI modes** (`design-first`, `requirements-direct`, `mixed`). Once `diff_sha256` & `quality-gates.json` hashes are verified unchanged, `gen-verification-bundle.py` may reuse Stage 08 PASS `static-analysis.json`, `ui-wiring-check.json`, and `field-consistency-check.json` via `fingerprint_verified: true` (or you may re-run any of them with `--independent`).
 4. **Auto-Generate Verification Bundle & Stage-End Gate**:
    - Run `python scripts/gen-verification-bundle.py <change-id> --verifier <verifier-id> --builder <builder-id>` to auto-aggregate `design/evidence/independent-verification.json` and auto-render `design/evidence/independent-verification-report.md` (eliminating manual JSON/table copying).
-   - Run `python scripts/check-stage.py --step 09 --change-id <change-id>` (verifies footprint, `check-code-review.py --strict`, `check-independent-verification.py`, and output budget) and fix every reported issue until exit 0.
+   - Finalize via `python scripts/workflow.py finish-stage --step 09-independent-verification --change-id <change-id> --summary "<summary>"` (runs `check-stage.py --step 09` → `gen-stage-evidence.py` → `request-review` → `render-handoff.py`) and fix every reported issue until exit 0.
 
 ## Input/Output/Handoff Contract
 - **Inputs**: `python scripts/agent-context.py --stage 09 --change <change-id>` (code diff, truth contracts, `references/code-review-checklist.md`).
-- **Outputs**: `design/evidence/code-review.md`, `design/evidence/independent-verification-report.md`, `design/evidence/independent-verification.json`, `design/evidence/independent-test-execution-check.json`, and conditional/profile-scoped independent wiring/static/layout JSONs.
+- **Outputs**: `design/evidence/code-review.md`, `design/evidence/independent-verification-report.md`, `design/evidence/independent-verification.json`, `design/evidence/independent-test-execution-check.json`, and conditional/advisory independent wiring/static/layout JSONs.
 - **Downstream Handoff**: Independent `PASS` code review + verification report, verified diff fingerprint, and AC/test evidence for Stage 10.
 - **Review & Boundaries**:
-  - Generate evidence (`gen-stage-evidence.py --step 09-independent-verification --change-id <change-id>`), run `workflow.py request-review`, render handoff (`render-handoff.py`), fill `## Reviewer Focus`, and end the turn. Advance only after explicit user approval (`PASS` required). Follow `AGENTS.md`.
+  - Finalize via `workflow.py finish-stage --step 09-independent-verification --change-id <change-id> --summary "<summary>"`, fill `## Reviewer Focus`, and end the turn. Advance only after explicit user approval (`workflow.py approve --step 09-independent-verification --change-id <change-id> --approver "<user>" --transition`; `PASS` required). Follow `AGENTS.md`.

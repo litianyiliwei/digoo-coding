@@ -27,21 +27,27 @@ _FALLBACK_LITE_OPTIONAL = ("rd-matrix.csv", "reference-research.md")
 def _governance_profile(root: Path) -> str:
     if gm is not None:
         return gm.get_governance_profile(root)
-    manifest = root / "docs" / "architecture" / "baseline-manifest.json"
-    if not manifest.is_file():
-        return "standard"
-    try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-        val = str(data.get("governance_profile") or "standard").strip().lower() if isinstance(data, dict) else "standard"
-        return "lite" if val == "lite" else "standard"
-    except Exception:
-        return "standard"
+    return "unified"
 
 
-def _is_lite_optional(rel: str) -> bool:
+def _is_optional(rel: str) -> bool:
     if gm is not None:
-        return gm.is_lite_optional_path(rel)
+        return gm.is_optional_artifact_path(rel)
     return any(opt in rel for opt in _FALLBACK_LITE_OPTIONAL)
+
+
+def _ui_mode(root: Path) -> str:
+    if gm is not None:
+        return gm.get_project_ui_mode(root)[0]
+    manifest = root / "docs" / "architecture" / "baseline-manifest.json"
+    if manifest.is_file():
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("ui_mode"):
+                return str(data["ui_mode"]).strip().lower()
+        except Exception:
+            pass
+    return "design-first"
 
 REQUIRED_FILES = [
     "docs/product/requirements-analysis.md",
@@ -93,29 +99,30 @@ def has_placeholder(text: str) -> bool:
 def check_required_files(root: Path, *, strict: bool = False) -> int:
     missing = False
     placeholders = False
-    profile = _governance_profile(root)
+    ui_mode = _ui_mode(root)
     checked_consolidated: set[str] = set()
     for rel in REQUIRED_FILES:
         path = root / rel
         if not path.is_file() or path.stat().st_size == 0:
-            if profile == "lite":
-                if _is_lite_optional(rel):
-                    continue
-                replacement = gm.lite_consolidated_replacement(rel, root) if gm is not None else None
-                if replacement:
-                    rep_path = root / replacement
-                    if replacement not in checked_consolidated and rep_path.is_file() and rep_path.stat().st_size > 0:
-                        checked_consolidated.add(replacement)
-                        try:
-                            rep_content = rep_path.read_text(encoding="utf-8", errors="replace")
-                        except OSError as exc:
-                            print(f"ERROR READ: {replacement}: {exc}")
-                            missing = True
-                        else:
-                            if has_placeholder(rep_content):
-                                print(f"WARN PLACEHOLDER: {replacement}")
-                                placeholders = True
-                    continue
+            if _is_optional(rel):
+                continue
+            if ui_mode == "no-ui" and rel == "docs/architecture/frontend-conventions.md":
+                continue
+            replacement = gm.consolidated_replacement(rel, root) if gm is not None else None
+            if replacement:
+                rep_path = root / replacement
+                if replacement not in checked_consolidated and rep_path.is_file() and rep_path.stat().st_size > 0:
+                    checked_consolidated.add(replacement)
+                    try:
+                        rep_content = rep_path.read_text(encoding="utf-8", errors="replace")
+                    except OSError as exc:
+                        print(f"ERROR READ: {replacement}: {exc}")
+                        missing = True
+                    else:
+                        if has_placeholder(rep_content):
+                            print(f"WARN PLACEHOLDER: {replacement}")
+                            placeholders = True
+                continue
             print(f"ERROR MISSING: {rel}")
             missing = True
             continue

@@ -11,19 +11,23 @@
 
 - **阶段完成 ≠ 可进入下一阶段。** 未获用户明确批准前，禁止读取/执行下一阶段 Prompt/Skill 或创建下一阶段产物。
 - **阶段结束顺序不可变：**
-  1. 产物落盘到契约路径（不得仅聊天输出），并在 `request-review` 之前通过 `python scripts/check-stage.py --step <NN> [--change-id <id>]` 跑完所有阶段门禁（评审包会锁定产物 SHA-256）；
-  2. 生成证据（`python scripts/gen-stage-evidence.py --step <step-id> [--change-id <id>]`，自动豁免 `lite`/`footprint` 可选产物）并运行 `python scripts/workflow.py request-review --step <step-id> [--change-id <id>] --evidence <证据路径> --summary "<摘要>"`；
-  3. 运行 `python scripts/render-handoff.py --step <step-id> [--change-id <id>]` 自动生成交接报告（仅补写 `## Reviewer Focus` 决策/风险/待决问题，不手抄表格）后**立即结束回合**。
-- 仅在用户明确批准后运行 `workflow.py approve` 与 `workflow.py transition`；不得把沉默或门禁通过视为批准，禁止直接编辑 `workflow-state.json`（仅 `workflow.py` 可写）。
-- `approval_policy` 默认为 `standard`；`risk-based` 需通过 `workflow.py set-approval-policy` 主动开启。**所有模式（`lite` 与 `standard`）均将独立代码审查与独立验证合并在阶段 09（`09-independent-verification`）**，**始终**要求独立 Reviewer/Verifier 在独立会话中完成并等待用户审批（Builder 禁止代跑 09）。
-- 阶段 06 为条件阶段：无 UI Change 通过 `workflow.py skip-stage --step 06-figma-design-review --change-id <id> --reason "<理由>"` 跳过。
+  1. 产物落盘到契约路径（不得仅聊天输出），通过单命令 `python scripts/workflow.py finish-stage --step <step-id> [--change-id <id>] --summary "<摘要>"` 一键收尾（原子串行执行 `check-stage.py` → `gen-stage-evidence.py --force` → `workflow.py request-review` → `render-handoff.py`；评审包锁定产物 SHA-256；分步执行等价保留）；
+  2. 在交接报告中仅补写 `## Reviewer Focus` 决策/风险/待决问题（不手抄表格）后**立即结束回合**。
+- 仅在用户明确批准后运行 `python scripts/workflow.py approve --step <step-id> [--change-id <id>] --approver "<user>" --transition`（阶段 03 除外，须在 `approve` 与 `transition` 之间先运行 `baseline-governance.py freeze --promote-drafts`）；不得把沉默或门禁通过视为批准，禁止直接编辑 `workflow-state.json`（仅 `workflow.py` 可写）。
+- `approval_policy` 默认为 `standard`；`risk-based` 需通过 `workflow.py set-approval-policy` 主动开启。独立代码审查与独立验证统一合并在阶段 09（`09-independent-verification`），**始终**要求独立 Reviewer/Verifier 在独立会话中完成并等待用户审批（Builder 禁止代跑 09）。
+- 阶段 06 按解析后的 UI 策略条件执行：当 `ui_mode` 为 `no-ui`、`requirements-direct` 或纯直出 `mixed` 时，阶段 05→07 执行 `transition` 会**自动跳过阶段 06** 并生成完整审计证据（手动 `workflow.py skip-stage` 保持兼容）。
 - Claude Code 下 `.claude/settings.json` PreToolUse hook 会拦截越阶段写入、已批准产物修改、待评审期间修改及直接改 `workflow-state.json`；被拦截时立即停止说明，禁止绕过。
 
-## 治理档位与核心行为门禁
+## 统一治理、原生 4 种 UI 策略与 Milestone 级提案
 
-- **治理档位（默认 `lite` vs `standard`）**：阶段 01–02 由 `workflow-state.json` 生效，阶段 03 起以 `docs/architecture/baseline-manifest.json` 为准（`code-layout.json` 默认 `strategy: "footprint"`）。
-  - `lite` 模式下**阶段 02/03 基线合并瘦身**（`requirements.md` + `domain-model.csv` + `BASELINE-BRIEF.md` + `open-questions.md`；`architecture.md` + `technology-decisions.md` + `conventions.md` + `code-layout.json`），同时**真实行为与 HTML 真源 UI 还原门禁保持强制**（全栈测试、`check-test-execution.py`、覆盖全量交互及页面数据初始化 `lifecycle` 的 12 列精简 `ui-actions.csv`、`check-ui-wiring.py`、`check-backend-wiring.py`、`check-field-consistency.py`、`check-openapi-schema.py`、`static-analysis.json`、`smoke-check.json`、`check-design-tokens.py`、UI Change 自动推导 `[data-node-id]` 的 `figma-layout.csv` / `check-figma-layout.py` / `figma-layout-check.json`、统一阶段 09 独立审查+验证与 footprint/slice 检查）。标记 `[OPTIONAL in lite]` 的仪式产物/门禁降级为可选；09/10 报告通过 `gen-verification-bundle.py` 与 `gen-acceptance.py` 自动生成。
-- **HTML 真源 UI 还原边界**：开发与验证还原 UI 仅对照 `design/ui-html/`（转出或用户提供的 HTML + `tokens.css` + `figma-layout.csv`）比对，不做 Figma 与 HTML 的比对（由设计工具厂商 Skill 保证），且永不保存截图作为证据。
+- **统一治理标准（`unified`）**：原 `lite` 与 `standard` 已合并为单一“重行为、低仪式”治理标准（`code-layout.json` 默认 `strategy: "footprint"`）。阶段 02/03 基线原生兼容合并版（`requirements.md` + `domain-model.csv`；`architecture.md` + `technology-decisions.md` + `conventions.md`）与拆分版。**所有拦截真实缺陷的行为门禁保持强制**（全栈测试、`check-test-execution.py`、`check-backend-wiring.py`、`check-field-consistency.py`、`check-openapi-schema.py`、`static-analysis.json`、`smoke-check.json`、统一阶段 09 独立审查+验证与 footprint/slice 检查）。额外审计/仪式文件与手抄表格（`reference-research.md`、`rd-matrix.csv`、`BASELINE-INDEX.md`、`traceability.csv`、`api-io-mapping.csv`、`io-catalog.csv`、`figma-code/`、`check-method-evidence.py`、开源参考正文节）改为 **opt-in（写则严查，不写干净跳过）**。阶段 09/10 报告通过 `gen-verification-bundle.py` 与 `gen-acceptance.py` 自动生成。
+- **原生 4 种 UI 策略（`ui_mode`）**：阶段 01/02 对 4 种策略完全一致（阶段 02 支持 UI 平台及非 UI 平台 `api | backend | cli | service | worker | sdk`）。阶段 03 在 `docs/architecture/baseline-manifest.json` 确定项目 `ui_mode`（可用 `workflow.py set-ui-mode`），阶段 04/05 可按 Change 覆写：
+  1. `design-first`（先设计再开发）：阶段 06 落地单文件 `design/figma-audit.md`（`PAGE-00N` 索引 + 需求覆盖 + 内联 **6 维需求-UI 一致性核对**，经 `render-handoff.py` 直接呈送用户评审；独立 `design/evidence/ui-review.md` 可选；设计稿内部结构由设计软件/设计 Skill 保证）+ 行为接线硬门禁（`ui-actions.csv`、`check-ui-wiring.py`）+ **阶段 09 非阻断视觉参考检查**（`check-figma-layout.py`、`check-design-tokens.py`）。
+  2. `requirements-direct`（无 UI 稿按需求直出前端）：05→07 自动跳过阶段 06（`--mode requirements-direct`），但 **`design/ui-actions.csv`、`check-ui-actions.py`、`check-ui-wiring.py`、`test-cases.csv` 页面覆盖与阶段 10 人工 UI 验收保持强制**。
+  3. `mixed`（前台设计 + 后台直出）：通过 `ui_platform_modes` 分端配置（默认前台/移动端 `app/mini-program/h5/android/ios/harmonyos` 走 `design-first`，后台 `web/desktop` 走 `requirements-direct`）。阶段 06 一致性核对与阶段 09 视觉参考检查仅覆盖 `design-first` 端/页面（纯直出 Change 自动跳过阶段 06），行为门禁覆盖所有前端 UI。
+  4. `no-ui`（纯后端/API/CLI/Worker/SDK）：阶段 03 `frontend` 域可标 `N/A`，05→07 自动跳过阶段 06（`--mode no-ui`），所有 UI 门禁干净跳过。
+- **Milestone 级提案粒度**：所有开发仍走提案闭环（`04 → 05 → (06) → 07 → 08 → 09 → 10`），阶段 04 推荐按业务域/里程碑粗粒度划分（典型中型系统 2–5 个 Change，默认 AC 预算 ≤ 30；阶段 08 分批实现）。
+- **UI 检查分层（行为硬门禁 / 视觉 09 软报）**：设计稿内部格式交由设计软件/Skill 保证；阶段 06 强制做需求-UI 一致性核对并呈送用户评审；阶段 07 `ui-actions.csv` 与阶段 08/09/10 `check-ui-wiring.py` 对所有前端 UI 常硬；`check-figma-layout.py` 与 `check-design-tokens.py` 统一收口到**阶段 09 作为非硬门禁（Advisory）**按需输出参考报告（`figma-layout.csv` 为可选），最终视觉拍板权归阶段 10 人工验收。全流程不使用截图作为证据。
 - **模块/切片硬门禁**：`07→08` 校验 `### Implementation Slice` 并获取实现租约；`08→09` 校验 footprint（`check-change-footprint.py --verify`；非冻结微调可在阶段 08 登记 `design/footprint-delta.json` 交阶段 09 审批）。`strategy=none` 时显式跳过。
 
 ## 产物、OpenSpec 与行为边界

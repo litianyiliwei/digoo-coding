@@ -65,7 +65,9 @@ PROPOSAL_CAP_BULLET_RE = re.compile(r"^-\s+`([^`]+)`")
 HEADING_TITLE_RE = re.compile(r"^#+\s+(.*?)\s*$")
 
 SLICE_POSITIONS = {"entry", "behavior", "result"}
-AC_BUDGET = 12
+# Milestone-aligned proposal budget (allows cohesive domain milestones of ~10-30 ACs;
+# larger proposals require an explicit `Budget exception: <approver> — <reason>`).
+AC_BUDGET = 30
 
 PLATFORM_SECTION_RE = re.compile(
     r"^##\s+(?:[0-9]+\.\s*)?(Target Platforms(?:\s+and\s+Client\s+Forms)?|目标平台(?:与客户端形态)?)\s*$",
@@ -76,6 +78,9 @@ PROPOSAL_PLATFORM_HEADING_RE = re.compile(
 )
 TARGET_PLATFORM_LINE_RE = re.compile(
     r"^- (?:Target platforms|目标平台)[:：]\s*(.+?)\s*$", re.M | re.I
+)
+UI_MODE_LINE_RE = re.compile(
+    r"^-\s*(?:UI\s*mode|UI\s*策略|界面策略)[:：]\s*(.+?)\s*$", re.M | re.I
 )
 
 
@@ -129,11 +134,9 @@ def placeholders(lines, label):
 
 
 def project_context():
-    profile = gm.get_governance_profile(ROOT)
-    lite_reqs_path = ROOT / 'docs/product/requirements.md'
-    use_lite_consolidated = (profile == 'lite' and lite_reqs_path.is_file())
-    if use_lite_consolidated:
-        reqs = read_lines(lite_reqs_path)
+    consolidated_reqs = ROOT / 'docs/product/requirements.md'
+    if consolidated_reqs.is_file():
+        reqs = read_lines(consolidated_reqs)
         workflows = reqs
         rules = reqs
         do_path = ROOT / 'docs/product/domain-model.csv'
@@ -150,7 +153,8 @@ def project_context():
         do_path = ROOT / 'docs/product/data-objects.csv'
         objects = read_lines(do_path)
         rd_path = ROOT / 'docs/product/rd-matrix.csv'
-        rd_optional_absent = (profile == 'lite' and not rd_path.is_file())
+        # rd-matrix.csv is opt-in under unified governance: validated strictly when present, skipped when absent.
+        rd_optional_absent = not rd_path.is_file()
         rd = [] if rd_optional_absent else read_lines(rd_path)
         rules = read_lines(ROOT / 'docs/product/business-rules.md')
         reqs = read_lines(ROOT / 'docs/product/requirements-analysis.md')
@@ -187,11 +191,10 @@ def _platform_cell_index(header: list[str], needles: tuple[str, ...]) -> int:
 
 
 def _check_project_platforms() -> None:
-    """Stage 02 must name which client platforms the project develops."""
-    profile = gm.get_governance_profile(ROOT)
-    path = ROOT / "docs/product/requirements-analysis.md"
-    if profile == "lite" and (ROOT / "docs/product/requirements.md").is_file():
-        path = ROOT / "docs/product/requirements.md"
+    """Stage 02 must name which delivery platforms the project develops (UI or non-UI)."""
+    path = ROOT / "docs/product/requirements.md"
+    if not path.is_file():
+        path = ROOT / "docs/product/requirements-analysis.md"
     if not path.is_file():
         return
     label = path.name
@@ -209,7 +212,7 @@ def _check_project_platforms() -> None:
     if section is None:
         ERRORS.append(
             f"{label}: missing ## Target Platforms and Client Forms "
-            "(目标平台与客户端形态); name web/h5/app/android/ios/harmonyos/mini-program/desktop/pda "
+            f"(目标平台与客户端形态); name target platform(s) ({'/'.join(sorted(gm.PLATFORMS))}) "
             "and whether each is in scope"
         )
         return
@@ -219,10 +222,10 @@ def _check_project_platforms() -> None:
         for line in body
         if line.strip().startswith("|")
     ]
-    if not table and profile == "lite":
-        # Lite allows a concise `- In scope: web; app` declaration without 8 forced NO rows.
+    if not table:
+        # Concise `- In scope: web; app` (or `api; cli`) declaration is accepted under unified governance.
         in_scope_re = re.compile(r"^-\s*(?:In scope|Target platforms|目标平台|开发平台)[:：]\s*(.+)$", re.I)
-        selected_lite: list[str] = []
+        selected_concise: list[str] = []
         for raw in body:
             m = in_scope_re.match(raw.strip())
             if not m:
@@ -232,19 +235,13 @@ def _check_project_platforms() -> None:
             for u in unknown:
                 ERRORS.append(f"{label}:{line_no}: unknown platform {u!r}; use {', '.join(sorted(gm.PLATFORMS))}")
             for k in known:
-                if k not in selected_lite:
-                    selected_lite.append(k)
-        if not selected_lite:
+                if k not in selected_concise:
+                    selected_concise.append(k)
+        if not selected_concise:
             ERRORS.append(
                 f"{label}:{line_no}: Target Platforms must declare at least one in-scope platform "
-                "(e.g. `- In scope: web; app` or a platform table)"
+                "(e.g. `- In scope: web; app`, `- In scope: api`, or a Platform/In scope table)"
             )
-        return
-    if not table:
-        ERRORS.append(
-            f"{label}:{line_no}: Target Platforms section needs a table "
-            "(Platform / In scope / Reason or notes)"
-        )
         return
     header = table[0]
     platform_index = _platform_cell_index(header, ("platform", "平台"))
@@ -300,7 +297,7 @@ def _check_project_platforms() -> None:
     if not selected:
         ERRORS.append(
             f"{label}: Target Platforms must select at least one platform "
-            "to develop (web/h5/app/android/ios/harmonyos/mini-program/desktop/pda)"
+            f"to develop ({'/'.join(sorted(gm.PLATFORMS))})"
         )
 
 
@@ -337,18 +334,54 @@ def _platforms_from_section(lines: list[str], heading_re) -> tuple[list[str], li
             name = gm.normalize_platform(candidate)
             if name and name not in known:
                 known.append(name)
-            elif not name and candidate and re.search(r"端|app|web|android|ios|harmony|mini", candidate, re.I):
+            elif not name and candidate and re.search(
+                r"端|app|web|android|ios|harmony|mini|api|backend|cli|service|worker|sdk",
+                candidate,
+                re.I,
+            ):
                 if candidate not in unknown:
                     unknown.append(candidate)
     return known, unknown
+
+
+def _extract_ui_mode_decl(text: str) -> tuple[str, str]:
+    """Return (raw_value, normalized_mode) if an explicit UI mode bullet is present."""
+    m = UI_MODE_LINE_RE.search(text)
+    if not m:
+        return "", ""
+    raw = re.sub(r"<!--.*?-->", "", m.group(1)).strip().strip("`").strip()
+    if not raw or raw.casefold() in {"n/a", "inherit", "default", "沿用基线", "默认", "-"}:
+        return "", ""
+    return raw, gm.normalize_ui_mode(raw)
+
+
+def _check_change_ui_mode(change: str, us_lines: list[str]) -> None:
+    us_raw, us_mode = _extract_ui_mode_decl("\n".join(us_lines))
+    if us_raw and not us_mode:
+        ERRORS.append(
+            f"user-stories.md: unsupported UI mode {us_raw!r}; use {', '.join(gm.UI_MODES)}"
+        )
+    proposal_path = ROOT / "openspec/changes" / change / "proposal.md"
+    prop_raw, prop_mode = "", ""
+    if proposal_path.is_file():
+        prop_raw, prop_mode = _extract_ui_mode_decl(proposal_path.read_text(encoding="utf-8"))
+        if prop_raw and not prop_mode:
+            ERRORS.append(
+                f"proposal.md: unsupported UI mode {prop_raw!r}; use {', '.join(gm.UI_MODES)}"
+            )
+    if us_mode and prop_mode and us_mode != prop_mode:
+        ERRORS.append(
+            f"proposal.md UI mode ({prop_mode}) disagrees with user-stories.md ({us_mode})"
+        )
 
 
 def _check_change_platforms(change: str, lines: list[str]) -> list[str]:
     declared_result = _change_platform_line(lines)
     if declared_result is None:
         ERRORS.append(
-            "user-stories.md: missing '- Target platforms: <web|h5|app|android|ios|"
-            "harmonyos|mini-program|desktop|pda> ...'"
+            "user-stories.md: missing '- Target platforms: <"
+            + "|".join(sorted(gm.PLATFORMS))
+            + "> ...'"
         )
         return []
     declared, declared_unknown = declared_result
@@ -704,6 +737,73 @@ def _ac_sections(lines: list[str]) -> list[dict]:
     return sections
 
 
+def _ac_table_entries(lines: list[str]) -> list[dict]:
+    """Parse compact Markdown AC index tables (`| AC-001 | <Scenario> | ... |`).
+
+    Only tables outside Acceptance Walkthrough / Data Object Operations sections
+    whose header starts with an AC column are recognized so walkthrough tables
+    are never mistaken for AC definitions.
+    """
+    entries: list[dict] = []
+    in_excluded_section = False
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("## "):
+            in_excluded_section = bool(
+                WALKTHROUGH_HEADING_RE.match(line) or DO_OPS_HEADING_RE.match(line)
+            )
+            i += 1
+            continue
+        if in_excluded_section:
+            i += 1
+            continue
+        stripped = line.strip()
+        if stripped.startswith("|") and i + 1 < len(lines):
+            next_cells = [c.strip() for c in lines[i + 1].strip().strip("|").split("|")]
+            if lines[i + 1].strip().startswith("|") and _is_separator_row(next_cells):
+                header = [c.strip() for c in stripped.strip("|").split("|")]
+                first_col = _norm(header[0]) if header else ""
+                if first_col in {"ac", "ac id", "ac编号", "ac 编号", "验收标准"} or first_col.startswith("ac "):
+                    scen_i = -1
+                    pos_i = -1
+                    for idx, col in enumerate(header):
+                        low = _norm(col)
+                        if scen_i < 0 and ("scenario" in low or "场景" in low):
+                            scen_i = idx
+                        if pos_i < 0 and ("slice position" in low or "切片位置" in low):
+                            pos_i = idx
+                    j = i + 2
+                    while j < len(lines) and lines[j].strip().startswith("|"):
+                        cells = [c.strip() for c in lines[j].strip().strip("|").split("|")]
+                        if cells:
+                            m = re.match(r"^(AC-\d{3})\b", cells[0].strip().strip("`"))
+                            if m:
+                                scen_vals: list[tuple[int, str]] = []
+                                if 0 <= scen_i < len(cells):
+                                    raw_scen = cells[scen_i].strip()
+                                    for part in re.split(r"[;；]", raw_scen):
+                                        title = _scenario_title(part)
+                                        if title:
+                                            scen_vals.append((j + 1, title))
+                                pos_val = None
+                                if 0 <= pos_i < len(cells):
+                                    raw_pos = cells[pos_i].strip().strip("`").strip()
+                                    if raw_pos and raw_pos not in {"-", "—", "–"} and not raw_pos.upper().startswith("N/A"):
+                                        pos_val = (j + 1, raw_pos)
+                                entries.append({
+                                    "id": m.group(1),
+                                    "line": j + 1,
+                                    "scenarios": scen_vals,
+                                    "position": pos_val,
+                                })
+                        j += 1
+                    i = j
+                    continue
+        i += 1
+    return entries
+
+
 def _find_section(lines: list[str], heading_re) -> tuple[int, list[str]] | None:
     for index, line in enumerate(lines):
         if heading_re.match(line):
@@ -740,21 +840,22 @@ def _check_walkthrough(
                 f"user-stories.md:{line_no}: Acceptance Walkthrough references "
                 f"undefined {ac}"
             )
-    covered = {positions[ac] for ac in listed if ac in positions}
-    missing = SLICE_POSITIONS - covered
-    if missing:
-        # Advisory: small, backend-only or fix Changes may legitimately lack a
-        # position. Recommend coverage and a one-line reason; do not fail.
-        reason_given = any(
-            re.search(r"(理由|原因|reason|not applicable|N/A)", line, re.I)
-            for _, line in body
-        )
-        if not reason_given:
-            ADVISORIES.append(
-                f"user-stories.md:{line_no}: Acceptance Walkthrough does not cover Slice "
-                "position(s) " + ", ".join(sorted(missing))
-                + "; cover them or add a one-line reason (理由 / Reason)"
+    if positions:
+        covered = {positions[ac] for ac in listed if ac in positions}
+        missing = SLICE_POSITIONS - covered
+        if missing:
+            # Advisory: small, backend-only or fix Changes may legitimately lack a
+            # position. Recommend coverage and a one-line reason; do not fail.
+            reason_given = any(
+                re.search(r"(理由|原因|reason|not applicable|N/A)", line, re.I)
+                for _, line in body
             )
+            if not reason_given:
+                ADVISORIES.append(
+                    f"user-stories.md:{line_no}: Acceptance Walkthrough does not cover Slice "
+                    "position(s) " + ", ".join(sorted(missing))
+                    + "; cover them or add a one-line reason (理由 / Reason)"
+                )
 
 
 def _check_budget(lines: list[str], ac_count: int) -> None:
@@ -783,25 +884,24 @@ def _check_budget(lines: list[str], ac_count: int) -> None:
 
 def _check_stories_and_scenarios(change: str, lines: list[str]) -> None:
     sections = _ac_sections(lines)
+    table_entries = _ac_table_entries(lines)
     scenario_titles, spec_files = _spec_scenarios(change)
-    referenced: set[str] = set()
+    norm_scenarios = {_norm(title): title for title in scenario_titles}
+    matched_titles: set[str] = set()
     positions: dict[str, str] = {}
+    all_ac_ids: set[str] = set()
 
-    for section in sections:
-        ac = section["id"]
-        scenario_values = []
-        position_value = None
-        for number, line in section["body"]:
-            match = SCENARIO_LINE_RE.match(line)
-            if match:
-                scenario_values.append((number, _scenario_title(match.group(1))))
-            match = SLICE_POSITION_RE.match(line)
-            if match:
-                position_value = (number, match.group(1).strip())
+    def _validate_ac_item(
+        ac: str,
+        line_no: int,
+        scenario_values: list[tuple[int, str]],
+        position_value: tuple[int, str] | None,
+    ) -> None:
+        all_ac_ids.add(ac)
         if not scenario_values:
             ERRORS.append(
-                f'user-stories.md:{section["line"]}: {ac} is missing '
-                '"- Scenario: <spec Scenario title>"'
+                f'user-stories.md:{line_no}: {ac} is missing '
+                '"- Scenario: <spec Scenario title>" (or Scenario column)'
             )
         for number, value in scenario_values:
             if not value:
@@ -809,18 +909,16 @@ def _check_stories_and_scenarios(change: str, lines: list[str]) -> None:
                     f"user-stories.md:{number}: {ac} has a blank Scenario reference"
                 )
                 continue
-            referenced.add(value)
-            if spec_files and value not in scenario_titles:
+            key = _norm(value)
+            if key in norm_scenarios:
+                matched_titles.add(norm_scenarios[key])
+            elif spec_files:
                 ERRORS.append(
                     f"user-stories.md:{number}: {ac} references unknown spec "
                     f"Scenario {value!r}"
                 )
-        if position_value is None:
-            ERRORS.append(
-                f'user-stories.md:{section["line"]}: {ac} is missing '
-                '"- Slice position: entry|behavior|result"'
-            )
-        else:
+        # Slice position is optional; validate strictly when present.
+        if position_value is not None:
             value = position_value[1].casefold()
             if value not in SLICE_POSITIONS:
                 ERRORS.append(
@@ -830,17 +928,36 @@ def _check_stories_and_scenarios(change: str, lines: list[str]) -> None:
             else:
                 positions[ac] = value
 
-    for title in sorted(scenario_titles - referenced):
+    for section in sections:
+        scenario_values = []
+        position_value = None
+        for number, line in section["body"]:
+            match = SCENARIO_LINE_RE.match(line)
+            if match:
+                scenario_values.append((number, _scenario_title(match.group(1))))
+            match = SLICE_POSITION_RE.match(line)
+            if match:
+                position_value = (number, match.group(1).strip())
+        _validate_ac_item(section["id"], section["line"], scenario_values, position_value)
+
+    for entry in table_entries:
+        _validate_ac_item(
+            entry["id"], entry["line"], entry["scenarios"], entry["position"]
+        )
+
+    for title in sorted(scenario_titles - matched_titles):
         ERRORS.append(
             f"spec Scenario {title!r} is not referenced by any AC - Scenario: line"
         )
 
-    _check_walkthrough(lines, positions, {section["id"] for section in sections})
-    _check_budget(lines, len(sections))
+    _check_walkthrough(lines, positions, all_ac_ids)
+    _check_budget(lines, len(sections) + len(table_entries))
 
 
 def _load_project_do_ids() -> set[str]:
-    path = ROOT / "docs/product/data-objects.csv"
+    path = ROOT / "docs/product/domain-model.csv"
+    if not path.is_file():
+        path = ROOT / "docs/product/data-objects.csv"
     if not path.is_file():
         return set()
     with path.open(newline="", encoding="utf-8-sig") as f:
@@ -901,10 +1018,10 @@ def _check_do_operations(lines: list[str], ac_ids: set[str]) -> None:
                 f"user-stories.md:{row_num}: Data Object Operations & Events row "
                 f"has {len(cells)} column(s); expected at least 9"
             )
-        if any(not c or c in {"-", "—", "–"} for c in cells):
+        if any(not c for c in cells) or not cells[0] or cells[0] in {"-", "—", "–"}:
             ERRORS.append(
                 f"user-stories.md:{row_num}: Data Object Operations & Events row "
-                "has blank cell(s); fill AC-xxx or 'N/A + reason'"
+                "has blank cell(s); fill AC-xxx, '-', or 'N/A'"
             )
         if known_dos:
             for do_ref in sorted(set(re.findall(r"DO-\d{3}", raw))):
@@ -926,11 +1043,14 @@ def check_change(change):
     us_lines = read_lines(base / 'user-stories.md')
     placeholders(us_lines, 'user-stories.md')
     uss = report_duplicates(ids_from(us_lines, r'^\|\s*(US-\d{3})\s*\|'), 'user-stories.md')
-    acs = report_duplicates(ids_from(us_lines, r'^###\s+(AC-\d{3})\b'), 'user-stories.md')
+    ac_pairs = ids_from(us_lines, r'^###\s+(AC-\d{3})\b') + [
+        (entry["id"], entry["line"]) for entry in _ac_table_entries(us_lines)
+    ]
+    acs = report_duplicates(ac_pairs, 'user-stories.md')
     if not uss:
         ERRORS.append('user-stories.md: no US-xxx table rows found')
     if not acs:
-        ERRORS.append('user-stories.md: no AC-xxx sections found')
+        ERRORS.append('user-stories.md: no AC-xxx sections or AC index table rows found')
     # US rows are markdown tables, not CSV; parse AC references directly.
     for n, line in enumerate(us_lines, 1):
         m = re.match(r'^\|\s*(US-\d{3})\s*\|', line)
@@ -946,10 +1066,17 @@ def check_change(change):
         if len(cells) < 6:
             WARNINGS.append(f'user-stories.md:{n}: {m.group(1)} row has fewer than 6 columns')
     # Cross-check project IDs referenced by the proposal-level artifacts.
-    workflows = read_lines(ROOT / 'docs/product/workflows.md')
-    flows = set(re.findall(r'^##\s+(FLOW-\d{3})\b', '\n'.join(workflows), re.M))
+    consolidated_reqs = ROOT / 'docs/product/requirements.md'
+    wf_path = ROOT / 'docs/product/workflows.md'
+    if not wf_path.is_file() and consolidated_reqs.is_file():
+        wf_path = consolidated_reqs
+    workflows = read_lines(wf_path)
+    flows = set(re.findall(r'^#{2,3}\s+(FLOW-\d{3})\b', '\n'.join(workflows), re.M))
     nodes = set(re.findall(r'NODE-\d{3}-\d{2}', '\n'.join(workflows)))
-    rules = read_lines(ROOT / 'docs/product/business-rules.md')
+    br_path = ROOT / 'docs/product/business-rules.md'
+    if not br_path.is_file() and consolidated_reqs.is_file():
+        br_path = consolidated_reqs
+    rules = read_lines(br_path)
     brs = set(re.findall(r'BR-\d{3}', '\n'.join(rules)))
     for ref in set(re.findall(r'FLOW-\d{3}', '\n'.join(us_lines))):
         if flows and ref not in flows:
@@ -961,6 +1088,7 @@ def check_change(change):
         if brs and ref not in brs:
             ERRORS.append(f'user-stories.md: references unknown {ref}')
 
+    _check_change_ui_mode(change, us_lines)
     try:
         strategy = gm.strategy(root=ROOT)
     except RuntimeError as exc:

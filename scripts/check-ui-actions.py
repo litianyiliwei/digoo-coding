@@ -53,6 +53,11 @@ import re
 import sys
 from pathlib import Path
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common as gm  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 
 LEGACY_REQUIRED_COLUMNS = [
@@ -235,15 +240,16 @@ def parse_response_field_tokens(raw: str) -> list[str]:
     return tokens
 
 
-def ui_is_declared(base: Path) -> bool:
+def ui_is_declared(base: Path, *, root: Path | None = None, change: str | None = None) -> bool:
+    if root is not None and change:
+        return bool(gm.resolve_ui_context(root, change).get("has_frontend_ui"))
     audit = base / "figma-audit.md"
     if audit.is_file():
-        text = audit.read_text(encoding="utf-8")
-        if re.search(
-            r"^- (?:设计来源状态|Design source status)[:：]\s*N/A\s*$", text, re.M
-        ):
+        status = gm.parse_audit_ui_status(audit)
+        if status == "no-ui":
             return False
-        return True
+        if status in ("design-first", "requirements-direct"):
+            return True
     if (base / "ui-actions.csv").is_file():
         return True
     if (base / "figma-layout.csv").is_file():
@@ -282,7 +288,9 @@ def is_control_tag(tag: str, *, has_dropdown_items: bool = False) -> bool:
         lower,
     ):
         return True
-    if re.search(r"<(router-link|nuxt-link|el-link|link|routerlink)(?=[\s/>])", lower):
+    if re.search(r"<(router-link|nuxt-link|el-link|routerlink)(?=[\s/>])", lower):
+        return True
+    if re.search(r"<link(?=[\s/>])", lower) and not re.search(r"rel\s*=\s*[\"']?(?:stylesheet|icon|preload|preconnect)", lower):
         return True
     if re.search(r"<a\b", lower) and "href" in lower:
         return True
@@ -337,8 +345,9 @@ def main() -> int:
     if not (root / "openspec/changes" / args.change).is_dir():
         fail(f"Change not found: openspec/changes/{args.change}")
 
-    if not ui_is_declared(base):
-        print("UI action check skipped: no UI declared for this Change (N/A).")
+    ui_ctx = gm.resolve_ui_context(root, args.change)
+    if not ui_ctx.get("has_frontend_ui"):
+        print(f"UI action check skipped: no frontend UI declared for this Change (N/A, ui_mode={ui_ctx.get('effective_ui_mode')}).")
         return 0
 
     actions_path = base / "ui-actions.csv"
@@ -387,6 +396,10 @@ def main() -> int:
     known_pages = {
         row.get("page_id", "") for row in layout if PAGE_RE.fullmatch(row.get("page_id", ""))
     }
+    for pid in gm.extract_design_pages(base.parent / "design.md"):
+        known_pages.add(pid)
+    for pid in gm.extract_audit_pages(base / "figma-audit.md"):
+        known_pages.add(pid)
     code_dir = base / "figma-code"
     if code_dir.is_dir():
         for path in code_dir.iterdir():
@@ -412,8 +425,8 @@ def main() -> int:
             errors.append(f"{where}: page_id must look like PAGE-001")
         elif known_pages and page not in known_pages:
             errors.append(
-                f"{where}: page_id {page} is not in figma-layout.csv or figma-code/; "
-                "use a frozen PAGE ID"
+                f"{where}: page_id {page} is not declared in figma-audit.md, figma-layout.csv, figma-code/, ui-html/, or design.md; "
+                "use a frozen/declared PAGE ID"
             )
         if not element:
             errors.append(f"{where}: element_id is required")

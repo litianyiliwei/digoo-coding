@@ -83,15 +83,12 @@ def main() -> int:
     ap.add_argument("--strict", action="store_true")
     args = ap.parse_args()
     root = Path(args.root).resolve()
-    if gm.get_governance_profile(root) == "lite":
-        print("REFERENCE_RESEARCH_SKIPPED (governance_profile=lite)")
-        return 0
     path = Path(args.file)
     path = (root / path).resolve() if not path.is_absolute() else path.resolve()
     if not path.is_file():
-        print(f"ERROR: missing reference research artifact: {path}")
-        print("Stage 02 must produce docs/product/reference-research.md.")
-        return 1
+        # Opt-in under unified governance: validate strictly when present, skip cleanly when absent.
+        print("REFERENCE_RESEARCH_SKIPPED (optional under unified governance; file absent)")
+        return 0
     text = path.read_text(encoding="utf-8")
     data = sections(text)
     errors: list[str] = []

@@ -311,19 +311,18 @@ class RequirementsChangeTests(unittest.TestCase):
         self.assertEqual(0, code, out)
         self.assertNotIn("docs/product/capabilities.csv", out)
 
-    def test_footprint_requires_slice_position(self):
+    def test_footprint_allows_omitted_slice_position(self):
         self.layout("footprint")
         self.project_docs()
+        self.proposal()
         self.specs(scenarios=("Normal export", "Unauthorized export"))
-        self.stories()
         acs = self.default_acs()
-        acs[1]["position"] = None
+        for item in acs:
+            item["position"] = None
         self.stories(acs=acs)
-        code, out = self.run_check("--change", "chg-a")
-        self.assertEqual(1, code, out)
-        self.assertIn("ERROR:", out)
-        self.assertIn("Slice position", out)
-        self.assertIn("AC-002", out)
+        code, out = self.run_check("--change", "chg-a", "--strict")
+        self.assertEqual(0, code, out)
+        self.assertNotIn("Slice position", out)
 
     # -- proposal capabilities -------------------------------------------------
     def test_unknown_primary_capability_fails(self):
@@ -394,16 +393,33 @@ class RequirementsChangeTests(unittest.TestCase):
         self.assertIn("Scenario", out)
 
     # -- Slice position -------------------------------------------------------
-    def test_missing_slice_position_fails(self):
+    def test_missing_slice_position_passes_and_compact_ac_table_supported(self):
         self.valid_setup()
         acs = self.default_acs()
         acs[1]["position"] = None
         self.stories(acs=acs)
         code, out = self.run_check("--change", "chg-a")
-        self.assertEqual(1, code, out)
-        self.assertIn("ERROR:", out)
-        self.assertIn("AC-002", out)
-        self.assertIn("Slice position", out)
+        self.assertEqual(0, code, out)
+
+        # Compact AC index table works end-to-end (including scenario coverage & walkthrough)
+        self.write(
+            "openspec/changes/chg-a/design/user-stories.md",
+            "# User Stories\n\n"
+            "- Target platforms: web\n\n"
+            "| US ID | Role | Story | Flow | AC IDs | Status |\n"
+            "|---|---|---|---|---|---|\n"
+            "| US-001 | tester | Export report | FLOW-001 / NODE-001-01 | AC-001; AC-002 | APPROVED |\n\n"
+            "## Acceptance Criteria\n\n"
+            "| AC ID | Scenario | Notes |\n"
+            "|---|---|---|\n"
+            "| AC-001 | normal export | case-insensitive match |\n"
+            "| AC-002 | Unauthorized export | denied |\n\n"
+            "## Acceptance Walkthrough\n\n"
+            "1. Verify AC-001 and AC-002.\n",
+        )
+        code2, out2 = self.run_check("--change", "chg-a", "--strict")
+        self.assertEqual(0, code2, out2)
+        self.assertIn("AC=2", out2)
 
     def test_invalid_slice_position_fails(self):
         self.valid_setup()
@@ -450,11 +466,25 @@ class RequirementsChangeTests(unittest.TestCase):
         self.roadmap(main_rows=[self.main_row()])
         self.proposal()
         self.specs(scenarios=("Normal export",))
+        # Milestone-aligned budget allows up to 30 ACs without exception
         self.stories(
             acs=[
                 {"id": f"AC-{index:03d}", "scenario": "Normal export",
                  "position": POSITIONS[index % 3]}
-                for index in range(1, 14)
+                for index in range(1, 31)
+            ],
+            walkthrough=["AC-001", "AC-002", "AC-003"],
+            budget_lines=["- Budget exception: N/A"],
+        )
+        code_ok, out_ok = self.run_check("--change", "chg-a")
+        self.assertEqual(0, code_ok, out_ok)
+
+        # Exceeding 30 ACs without an approved Budget exception must fail
+        self.stories(
+            acs=[
+                {"id": f"AC-{index:03d}", "scenario": "Normal export",
+                 "position": POSITIONS[index % 3]}
+                for index in range(1, 32)
             ],
             walkthrough=["AC-001", "AC-002", "AC-003"],
             budget_lines=["- Budget exception: N/A"],
@@ -463,7 +493,7 @@ class RequirementsChangeTests(unittest.TestCase):
         self.assertEqual(1, code, out)
         self.assertIn("ERROR:", out)
         self.assertIn("Budget exception", out)
-        self.assertIn("12", out)
+        self.assertIn("30", out)
 
     # -- roadmap registration / amendment -------------------------------------
     def test_late_change_without_amendment_fails(self):
@@ -670,7 +700,7 @@ class RequirementsChangeTests(unittest.TestCase):
         self.assertIn("ERROR:", out)
         self.assertIn("AC-999", out)
 
-    def test_do_operations_blank_cell_fails(self):
+    def test_do_operations_blank_cell_fails_and_dash_passes(self):
         self.valid_setup()
         self._write_data_objects(("DO-001",))
         self._append_section(
@@ -683,6 +713,18 @@ class RequirementsChangeTests(unittest.TestCase):
         self.assertEqual(1, code, out)
         self.assertIn("ERROR:", out)
         self.assertIn("blank cell", out)
+
+        # Explicit '-' in untouched CRUD/event cells is allowed cleanly
+        self.valid_setup()
+        self._write_data_objects(("DO-001",))
+        self._append_section(
+            "## Data Object Operations & Events\n\n"
+            "| DO ID | Data object | Create (C) | Read (R: list/detail) | Update (U) | Delete/Void (D) | Source | Destination | Key events / state transitions |\n"
+            "|---|---|---|---|---|---|---|---|---|\n"
+            "| DO-001 | Report | AC-001 | AC-001 | - | - | Manual | Export | - |"
+        )
+        code2, out2 = self.run_check("--change", "chg-a", "--strict")
+        self.assertEqual(0, code2, out2)
 
 
 if __name__ == "__main__":

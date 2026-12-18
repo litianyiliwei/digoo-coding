@@ -55,13 +55,17 @@ NESTED_BULLET_RE = re.compile(r"^\s+-\s+(.*)$")
 CHANGE_ID_KEYS = {"change id", "change-id", "change_id", "变更 id", "变更id", "变更编号"}
 STRATEGIES = {"none", "footprint", "module-packages"}
 
-# Canonical client-platform vocabulary used by Stage 02/04/05 declarations and
-# Stage 06 PAGE coverage. HTML-first UI design: one PAGE set per declared
-# platform, with Figma as an optional supplementary source.
-PLATFORMS = {
+# Canonical platform vocabulary used by Stage 02/04/05 declarations and
+# Stage 06/07 UI routing. UI_PLATFORMS carry user-facing UI; NON_UI_PLATFORMS
+# support backend/API/CLI/worker/SDK projects cleanly without forcing a fake UI.
+UI_PLATFORMS = {
     "web", "h5", "mini-program", "app", "android", "ios", "harmonyos",
     "desktop", "pda",
 }
+NON_UI_PLATFORMS = {
+    "api", "backend", "cli", "service", "worker", "sdk",
+}
+PLATFORMS = UI_PLATFORMS | NON_UI_PLATFORMS
 PLATFORM_ALIASES = {
     "web端": "web", "pc": "web", "pc端": "web", "浏览器": "web",
     "h5端": "h5", "小程序": "mini-program", "weapp": "mini-program",
@@ -71,8 +75,74 @@ PLATFORM_ALIASES = {
     "app-ios": "ios", "ios端": "ios", "苹果": "ios",
     "harmony": "harmonyos", "鸿蒙": "harmonyos", "app-harmony": "harmonyos",
     "桌面端": "desktop", "pda端": "pda",
+    "后端": "backend", "后端服务": "backend", "server": "backend",
+    "接口": "api", "纯接口": "api", "rest": "api", "graphql": "api",
+    "命令行": "cli", "工具": "cli",
+    "服务端": "service", "微服务": "service",
+    "后台任务": "worker", "批处理": "worker", "定时任务": "worker", "job": "worker", "batch": "worker",
+    "库": "sdk", "组件库": "sdk", "lib": "sdk",
 }
 PLATFORM_SPLIT_RE = re.compile(r"[;,；，、]")
+
+# Native 4-strategy UI model (Stage 03 project default + per-Change override).
+# Stage 01/02 are UI-strategy-agnostic; Stage 03 selects ui_mode; downstream
+# scripts read resolve_ui_context() capability flags instead of branching on 4 modes.
+UI_MODES = ("design-first", "requirements-direct", "mixed", "no-ui")
+UI_MODE_SET = set(UI_MODES)
+UI_MODE_ALIASES = {
+    "design-first": "design-first",
+    "design_first": "design-first",
+    "ui-first": "design-first",
+    "先设计ui": "design-first",
+    "requirements-direct": "requirements-direct",
+    "requirements_direct": "requirements-direct",
+    "direct": "requirements-direct",
+    "direct-from-requirements": "requirements-direct",
+    "需求直出": "requirements-direct",
+    "无ui稿直出": "requirements-direct",
+    "mixed": "mixed",
+    "hybrid": "mixed",
+    "混合": "mixed",
+    "前台设计后台直出": "mixed",
+    "no-ui": "no-ui",
+    "no_ui": "no-ui",
+    "none": "no-ui",
+    "纯后端": "no-ui",
+    "无ui": "no-ui",
+}
+DEFAULT_MIXED_DESIGN_FIRST_PLATFORMS = {
+    "app", "android", "ios", "harmonyos", "mini-program", "h5",
+}
+DEFAULT_MIXED_DIRECT_PLATFORMS = {"web", "desktop", "pda"}
+_PAGE_ID_RE = re.compile(r"\bPAGE-\d{3}\b")
+_UI_MODE_LINE_RE = re.compile(
+    r"^-\s*(?:UI\s*mode|UI\s*策略|UI\s*开发模式)[:：]\s*`?([^`\n]+?)`?\s*$",
+    re.M | re.I,
+)
+_DIRECT_PLATFORMS_LINE_RE = re.compile(
+    r"^-\s*(?:Direct\s*platforms(?:\s*\([^)]*\))?|直出平台(?:\s*（[^）]*）)?)[:：]\s*(.+)$",
+    re.M | re.I,
+)
+_AUDIT_NA_RE = re.compile(
+    r"^-\s*(?:设计来源状态|Design source status)[:：]\s*N/A\s*$", re.M | re.I
+)
+_AUDIT_DIRECT_RE = re.compile(
+    r"^-\s*(?:设计来源状态|Design source status)[:：]\s*DIRECT_FROM_REQUIREMENTS\s*$",
+    re.M | re.I,
+)
+_AUDIT_PENDING_RE = re.compile(
+    r"^-\s*(?:设计来源状态|Design source status)[:：]\s*PENDING\b", re.M | re.I
+)
+
+
+def normalize_ui_mode(value: str) -> str:
+    """Return canonical ui_mode ('design-first'|'requirements-direct'|'mixed'|'no-ui') or ''."""
+    text = str(value or "").strip().strip("`").strip().casefold()
+    if not text:
+        return ""
+    if text in UI_MODE_SET:
+        return text
+    return UI_MODE_ALIASES.get(text, "")
 
 
 def normalize_platform(value: str) -> str:
@@ -893,7 +963,10 @@ def extract_warnings(text: str) -> list[str]:
     return found
 
 
-LITE_OPTIONAL_ARTIFACTS = (
+# Unified governance model: lite and standard have been merged into a single
+# behavioral-first, low-ceremony governance standard. Extra audit/ceremony
+# artifacts are opt-in (validated whenever present, skipped cleanly when absent).
+OPTIONAL_ARTIFACTS = (
     "rd-matrix.csv",
     "reference-research.md",
     "BASELINE-INDEX.md",
@@ -915,10 +988,17 @@ LITE_OPTIONAL_ARTIFACTS = (
     "interface-catalog.csv",
     "traceability.csv",
     "figma-code/",
+    "ui-html/",
+    "figma-layout.csv",
+    "figma-layout-check.json",
+    "independent-figma-layout-check.json",
+    "design-tokens-check.json",
 )
+# Backward-compatible alias
+LITE_OPTIONAL_ARTIFACTS = OPTIONAL_ARTIFACTS
 
-# In lite profile, consolidated baseline files may replace legacy split files.
-LITE_CONSOLIDATED_MAP: dict[str, str] = {
+# Consolidated baseline files may replace legacy split files (both layouts supported).
+CONSOLIDATED_MAP: dict[str, str] = {
     "docs/product/requirements-analysis.md": "docs/product/requirements.md",
     "docs/product/workflows.md": "docs/product/requirements.md",
     "docs/product/business-rules.md": "docs/product/requirements.md",
@@ -932,22 +1012,56 @@ LITE_CONSOLIDATED_MAP: dict[str, str] = {
     "docs/architecture/frontend-conventions.md": "docs/architecture/conventions.md",
     "docs/architecture/test-strategy.md": "docs/architecture/conventions.md",
 }
+LITE_CONSOLIDATED_MAP = CONSOLIDATED_MAP
 
 
-def lite_consolidated_replacement(path: str, root: Path | None = None) -> str | None:
-    """Return the existing consolidated lite file path that supersedes ``path``, if any."""
+def consolidated_replacement(path: str, root: Path | None = None) -> str | None:
+    """Return the existing consolidated baseline file path that supersedes ``path``, if any."""
     norm = str(path or "").replace("\\", "/").strip().lstrip("./")
-    replacement = LITE_CONSOLIDATED_MAP.get(norm)
+    replacement = CONSOLIDATED_MAP.get(norm)
     if not replacement:
         return None
     base = Path(root).resolve() if root is not None else ROOT
     return replacement if (base / replacement).is_file() else None
 
 
-def is_lite_optional_path(path: str) -> bool:
-    """Return True when ``path`` matches a declared lite-optional artifact."""
-    norm = str(path or "").replace("\\", "/").strip()
-    return any(opt in norm for opt in LITE_OPTIONAL_ARTIFACTS)
+def split_equivalents_for(path: str) -> list[str]:
+    """Return legacy split file paths that correspond to a consolidated baseline path."""
+    norm = str(path or "").replace("\\", "/").strip().lstrip("./")
+    return [split for split, cons in CONSOLIDATED_MAP.items() if cons == norm]
+
+
+def split_replacement_satisfied(path: str, root: Path | None = None) -> list[str]:
+    """Return existing legacy split files that satisfy consolidated ``path`` on disk."""
+    base = Path(root).resolve() if root is not None else ROOT
+    return [rel for rel in split_equivalents_for(path) if (base / rel).is_file()]
+
+
+# Backward-compatible alias
+lite_consolidated_replacement = consolidated_replacement
+
+
+def optional_artifact_matches(text: str) -> list[str]:
+    """Return OPTIONAL_ARTIFACTS entries matched on path/word boundaries.
+
+    Avoids substring false positives such as matching ``decisions.md`` inside
+    ``docs/architecture/technology-decisions.md``.
+    """
+    norm = str(text or "").replace("\\", "/").strip()
+    hits: list[str] = []
+    for opt in OPTIONAL_ARTIFACTS:
+        if re.search(r"(?<![A-Za-z0-9_-])" + re.escape(opt) + r"(?![A-Za-z0-9_.-])", norm):
+            hits.append(opt)
+    return hits
+
+
+def is_optional_artifact_path(path: str) -> bool:
+    """Return True when ``path`` matches an opt-in audit/ceremony artifact."""
+    return bool(optional_artifact_matches(path))
+
+
+# Backward-compatible alias
+is_lite_optional_path = is_optional_artifact_path
 
 
 def detect_stack_references(root: Path | None = None) -> list[str]:
@@ -991,24 +1105,35 @@ def detect_stack_references(root: Path | None = None) -> list[str]:
             add("stack-vue.md")
     return refs
 
-LITE_OPTIONAL_GATES = (
+OPTIONAL_GATES = (
     "check-reference-research.py",
     "check-api-io-mapping.py",
     "check-interface-catalog.py",
     "check-traceability.py",
     "check-api-traceability.py",
     "check-method-evidence.py",
+    "check-figma-layout.py",
+    "check-design-tokens.py",
 )
+LITE_OPTIONAL_GATES = OPTIONAL_GATES
 
 
 def get_governance_profile(root: Path | None = None) -> str:
-    """Return ``'lite'`` or ``'standard'`` from baseline-manifest.json or workflow-state.json.
+    """Return ``'unified'`` (lite and standard are merged into one unified governance model).
+
+    Kept as a backward-compatible helper; legacy manifests declaring ``'lite'``
+    or ``'standard'`` are accepted and governed under the unified model.
+    """
+    return "unified"
+
+
+def get_project_ui_mode(root: Path | None = None) -> tuple[str, dict[str, str]]:
+    """Return ``(ui_mode, ui_platform_modes)`` from baseline-manifest.json or workflow-state.json.
 
     Resolution order:
-      1. ``docs/architecture/baseline-manifest.json`` (authoritative once Stage 03 creates it)
-      2. ``workflow-state.json`` (authoritative during Stages 01-02 before Stage 03 exists)
-      3. ``'standard'`` fallback when neither file declares ``governance_profile``, so
-         legacy/standard test fixtures remain backward compatible.
+      1. ``docs/architecture/baseline-manifest.json`` (authoritative once Stage 03 defines it)
+      2. ``workflow-state.json`` (optional override via ``workflow.py set-ui-mode``)
+      3. ``'design-first'`` fallback when omitted so legacy projects/fixtures stay compatible.
     """
     base = Path(root).resolve() if root is not None else ROOT
     for rel in ("docs/architecture/baseline-manifest.json", "workflow-state.json"):
@@ -1019,8 +1144,338 @@ def get_governance_profile(root: Path | None = None) -> str:
             data = json.loads(candidate.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if isinstance(data, dict) and data.get("governance_profile") is not None:
-            val = str(data.get("governance_profile") or "").strip().lower()
-            if val in ("lite", "standard"):
-                return val
-    return "standard"
+        if not isinstance(data, dict):
+            continue
+        raw_mode = data.get("ui_mode")
+        if raw_mode is not None:
+            mode = normalize_ui_mode(str(raw_mode))
+            if mode:
+                raw_pm = data.get("ui_platform_modes")
+                pm: dict[str, str] = {}
+                if isinstance(raw_pm, dict):
+                    for k, v in raw_pm.items():
+                        pk = normalize_platform(str(k))
+                        pv = normalize_ui_mode(str(v))
+                        if pk in UI_PLATFORMS and pv in ("design-first", "requirements-direct"):
+                            pm[pk] = pv
+                return mode, pm
+    return "design-first", {}
+
+
+def parse_audit_ui_status(audit_path: Path) -> str:
+    """Inspect figma-audit.md and return '' | 'pending' | 'no-ui' | 'requirements-direct' | 'design-first'."""
+    if not audit_path.is_file() or audit_path.stat().st_size == 0:
+        return ""
+    try:
+        text = audit_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    if _AUDIT_NA_RE.search(text):
+        return "no-ui"
+    if _AUDIT_DIRECT_RE.search(text):
+        return "requirements-direct"
+    if _AUDIT_PENDING_RE.search(text):
+        return "pending"
+    return "design-first"
+
+
+def _extract_audit_direct_platforms(audit_path: Path) -> list[str]:
+    if not audit_path.is_file():
+        return []
+    try:
+        text = audit_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    m = _DIRECT_PLATFORMS_LINE_RE.search(text)
+    if not m:
+        return []
+    known, _ = parse_platform_list(m.group(1))
+    return [p for p in known if p in UI_PLATFORMS]
+
+
+def extract_audit_pages(audit_path: Path) -> list[str]:
+    """Extract sorted unique PAGE-### IDs from figma-audit.md PAGE table."""
+    if not audit_path.is_file():
+        return []
+    try:
+        text = audit_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    start = -1
+    for heading in ("## PAGE 与节点", "## PAGEs and Nodes", "## 页面覆盖"):
+        pos = text.find(heading)
+        if pos >= 0:
+            start = pos
+            break
+    if start < 0:
+        if parse_audit_ui_status(audit_path) == "design-first":
+            return sorted(set(_PAGE_ID_RE.findall(text)))
+        return []
+    end = text.find("\n## ", start + 1)
+    scope = text[start:end if end >= 0 else len(text)]
+    return sorted(set(_PAGE_ID_RE.findall(scope)))
+
+
+def extract_design_pages(design_md_path: Path) -> list[str]:
+    """Extract sorted unique PAGE-### IDs from design.md ## Frontend Detailed Design."""
+    if not design_md_path.is_file():
+        return []
+    try:
+        text = design_md_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    start = -1
+    for heading in ("## 前端详细设计", "## Frontend Detailed Design"):
+        pos = text.find(heading)
+        if pos >= 0:
+            start = pos
+            break
+    if start < 0:
+        return []
+    end = text.find("\n## ", start + 1)
+    scope = text[start:end if end >= 0 else len(text)]
+    body_lines = [ln.strip() for ln in scope.splitlines()[1:] if ln.strip() and not ln.lstrip().startswith(">")]
+    if body_lines and body_lines[0].upper().startswith("N/A"):
+        return []
+    return sorted(set(_PAGE_ID_RE.findall(scope)))
+
+
+def extract_action_pages(actions_csv_path: Path) -> list[str]:
+    """Extract sorted unique PAGE-### IDs from design/ui-actions.csv."""
+    if not actions_csv_path.is_file():
+        return []
+    pages: set[str] = set()
+    try:
+        with actions_csv_path.open(newline="", encoding="utf-8-sig") as handle:
+            for row in csv.DictReader(handle):
+                pid = (row.get("page_id") or "").strip()
+                if re.fullmatch(r"PAGE-\d{3}", pid):
+                    pages.add(pid)
+    except OSError:
+        return []
+    return sorted(pages)
+
+
+def declared_change_platforms(root: Path | None, change_id: str) -> list[str]:
+    """Return canonical platform list declared in user-stories.md (fallback proposal.md)."""
+    base = _resolve(root)
+    change_dir = base / "openspec" / "changes" / change_id
+    us = change_dir / "design" / "user-stories.md"
+    if us.is_file():
+        try:
+            text = us.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        m = re.search(r"^-\s*(?:Target platforms|目标平台)[:：]\s*(.+)$", text, re.M | re.I)
+        if m:
+            known, _ = parse_platform_list(m.group(1))
+            if known:
+                return known
+    prop = change_dir / "proposal.md"
+    if prop.is_file():
+        try:
+            lines = prop.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+        in_sec = False
+        known: list[str] = []
+        for line in lines:
+            s = line.strip()
+            if re.match(r"^##\s+(?:Target Platforms|目标平台)\s*$", s, re.I):
+                in_sec = True
+                continue
+            if in_sec and s.startswith("## "):
+                break
+            if not in_sec or not s or s.startswith("<!--"):
+                continue
+            parts = [c.strip() for c in s.strip("|").split("|")] if s.startswith("|") else [s.lstrip("-0123456789. ").strip()]
+            for part in parts:
+                cand = re.split(r"[:：]", part, maxsplit=1)[0].strip().strip("`").strip()
+                name = normalize_platform(cand)
+                if name and name not in known:
+                    known.append(name)
+        if known:
+            return known
+    return []
+
+
+def parse_change_ui_mode_override(root: Path | None, change_id: str) -> str:
+    """Read optional per-Change UI mode override from proposal.md, user-stories.md, or proposal-roadmap.md."""
+    base = _resolve(root)
+    change_dir = base / "openspec" / "changes" / change_id
+    for rel in ("proposal.md", "design/user-stories.md"):
+        p = change_dir / rel
+        if p.is_file():
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            m = _UI_MODE_LINE_RE.search(text)
+            if m:
+                mode = normalize_ui_mode(m.group(1))
+                if mode:
+                    return mode
+    try:
+        roadmap = parse_roadmap(root=base)
+    except RuntimeError:
+        roadmap = None
+    if roadmap:
+        row = find_change(roadmap, change_id)
+        if isinstance(row, dict):
+            for key, val in row.items():
+                if " ".join(key.strip().casefold().split()) in {"ui mode", "ui_mode", "ui 策略", "ui策略"}:
+                    mode = normalize_ui_mode(str(val or ""))
+                    if mode:
+                        return mode
+    return ""
+
+
+def _has_legacy_ui_files(design_dir: Path) -> bool:
+    if (design_dir / "ui-actions.csv").is_file() or (design_dir / "figma-layout.csv").is_file():
+        return True
+    code_dir = design_dir / "figma-code"
+    if code_dir.is_dir() and any(
+        p.is_file() and p.suffix.lower() in {".vue", ".tsx", ".jsx", ".js", ".ts", ".html"}
+        for p in code_dir.iterdir()
+    ):
+        return True
+    html_dir = design_dir / "ui-html"
+    if html_dir.is_dir() and any(
+        p.is_file() and p.name.lower() != "index.html" and p.suffix.lower() == ".html"
+        for p in html_dir.rglob("*.html")
+    ):
+        return True
+    return False
+
+
+def resolve_ui_context(root: Path | None = None, change_id: str | None = None) -> dict:
+    """Resolve unified UI capability flags for a project or Change.
+
+    Collapses the 4 user-facing UI strategies (``design-first``,
+    ``requirements-direct``, ``mixed``, ``no-ui``) into two orthogonal flags
+    consumed by all downstream gate scripts:
+      * ``has_frontend_ui``   -> enables behavioral UI gates (ui-actions, ui-wiring)
+      * ``has_visual_design`` -> enables Stage 06 & visual fidelity gates on
+                                 ``design_first_platforms`` / ``design_first_pages``
+    """
+    base = _resolve(root)
+    project_mode, platform_modes = get_project_ui_mode(base)
+    if not change_id:
+        return {
+            "project_ui_mode": project_mode,
+            "effective_ui_mode": project_mode,
+            "platform_modes": platform_modes,
+            "declared_platforms": [],
+            "ui_platforms": [],
+            "non_ui_platforms": [],
+            "design_first_platforms": [],
+            "direct_platforms": [],
+            "has_frontend_ui": project_mode != "no-ui",
+            "has_visual_design": project_mode in ("design-first", "mixed"),
+            "design_first_pages": [],
+            "direct_pages": [],
+            "all_pages": [],
+            "audit_status": "",
+        }
+
+    change_dir = base / "openspec" / "changes" / change_id
+    design_dir = change_dir / "design"
+    audit_path = design_dir / "figma-audit.md"
+    audit_status = parse_audit_ui_status(audit_path)
+    override_mode = parse_change_ui_mode_override(base, change_id)
+    declared = declared_change_platforms(base, change_id)
+    ui_platforms = [p for p in declared if p in UI_PLATFORMS]
+    non_ui_platforms = [p for p in declared if p in NON_UI_PLATFORMS]
+
+    if audit_status == "no-ui":
+        effective_mode = "no-ui"
+    elif audit_status == "requirements-direct":
+        effective_mode = "requirements-direct"
+    elif override_mode:
+        effective_mode = override_mode
+    elif declared and not ui_platforms:
+        effective_mode = "no-ui"
+    else:
+        effective_mode = project_mode
+
+    audit_direct_platforms = set(_extract_audit_direct_platforms(audit_path))
+    design_first_platforms: list[str] = []
+    direct_platforms: list[str] = []
+    if effective_mode == "design-first":
+        design_first_platforms = [p for p in ui_platforms if p not in audit_direct_platforms]
+        direct_platforms = [p for p in ui_platforms if p in audit_direct_platforms]
+    elif effective_mode == "requirements-direct":
+        direct_platforms = list(ui_platforms)
+    elif effective_mode == "mixed":
+        for p in ui_platforms:
+            if p in audit_direct_platforms:
+                direct_platforms.append(p)
+                continue
+            pm = platform_modes.get(p, "")
+            if not pm:
+                pm = "requirements-direct" if p in DEFAULT_MIXED_DIRECT_PLATFORMS else "design-first"
+            if pm == "design-first":
+                design_first_platforms.append(p)
+            else:
+                direct_platforms.append(p)
+
+    legacy_ui = _has_legacy_ui_files(design_dir)
+    if effective_mode == "no-ui":
+        has_frontend_ui = False
+        has_visual_design = False
+    elif effective_mode == "requirements-direct":
+        has_frontend_ui = True
+        has_visual_design = False
+    elif effective_mode == "design-first":
+        if audit_status == "design-first":
+            has_frontend_ui = True
+            has_visual_design = True
+        elif ui_platforms:
+            has_frontend_ui = True
+            has_visual_design = bool(design_first_platforms)
+        elif legacy_ui:
+            has_frontend_ui = True
+            has_visual_design = (design_dir / "figma-layout.csv").is_file()
+        else:
+            has_frontend_ui = False
+            has_visual_design = False
+    else:  # mixed
+        if ui_platforms:
+            has_frontend_ui = True
+            has_visual_design = bool(design_first_platforms)
+        elif audit_status == "design-first":
+            has_frontend_ui = True
+            has_visual_design = True
+        elif legacy_ui:
+            has_frontend_ui = True
+            has_visual_design = (design_dir / "figma-layout.csv").is_file()
+        else:
+            has_frontend_ui = False
+            has_visual_design = False
+
+    design_first_pages = extract_audit_pages(audit_path) if has_visual_design else []
+    design_md_pages = extract_design_pages(change_dir / "design.md") if has_frontend_ui else []
+    action_pages = extract_action_pages(design_dir / "ui-actions.csv") if has_frontend_ui else []
+    direct_pages = (
+        sorted((set(design_md_pages) | set(action_pages)) - set(design_first_pages))
+        if has_frontend_ui
+        else []
+    )
+    all_pages = sorted(set(design_first_pages) | set(direct_pages))
+
+    return {
+        "project_ui_mode": project_mode,
+        "effective_ui_mode": effective_mode,
+        "platform_modes": platform_modes,
+        "declared_platforms": declared,
+        "ui_platforms": ui_platforms,
+        "non_ui_platforms": non_ui_platforms,
+        "design_first_platforms": design_first_platforms,
+        "direct_platforms": direct_platforms,
+        "has_frontend_ui": has_frontend_ui,
+        "has_visual_design": has_visual_design,
+        "design_first_pages": design_first_pages,
+        "direct_pages": direct_pages,
+        "all_pages": all_pages,
+        "audit_status": audit_status,
+    }

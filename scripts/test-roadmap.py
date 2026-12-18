@@ -826,7 +826,7 @@ class RoadmapCheckerTests(unittest.TestCase):
         self.assertIn("not registered", out)
 
     # -- footprint strategy ---------------------------------------------------
-    def test_footprint_requires_code_target(self):
+    def test_footprint_code_target_optional_and_validated_when_present(self):
         self.layout(strategy="footprint")
         self.write(
             "docs/product/proposal-roadmap.md",
@@ -837,15 +837,24 @@ class RoadmapCheckerTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertIn("Roadmap footprint check passed: 1 Change(s).", out)
 
+        # Under footprint strategy, omitting Code Target (actual footprint is declared
+        # at Stage 07 ### Implementation Slice) or marking '-' is allowed.
         self.write(
             "docs/product/proposal-roadmap.md",
             "# Roadmap\n\n## Candidate Changes\n\n"
             + table("| Change ID | Demo Path |", ["| chg-a | demo |"]),
         )
-        code, out = self.run_check()
-        self.assertEqual(1, code)
-        self.assertIn("missing required column", out)
-        self.assertIn("Code Target", out)
+        code, out = self.run_check("--strict")
+        self.assertEqual(0, code, out)
+        self.assertIn("Roadmap footprint check passed: 1 Change(s).", out)
+
+        self.write(
+            "docs/product/proposal-roadmap.md",
+            "# Roadmap\n\n## Candidate Changes\n\n"
+            + table("| Change ID | Code Target |", ["| chg-a | - |"]),
+        )
+        code, out = self.run_check("--strict")
+        self.assertEqual(0, code, out)
 
     def test_footprint_code_target_outside_root_fails(self):
         self.layout(strategy="footprint")

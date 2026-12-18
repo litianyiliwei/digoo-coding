@@ -1056,16 +1056,10 @@ def main(argv: list[str] | None = None) -> int:
         if not design_md.is_file():
             print(f"ERROR: missing design.md: {design_md.relative_to(root)}")
             return 1
-        if not inv["has_table"]:
-            findings.append({
-                "layer": "design_field_inventory",
-                "rule": "missing_field_inventory_table",
-                "message": (
-                    "design.md is missing a Field Inventory table mapping OpenAPI fields to DB columns or DERIVED sources "
-                    "(Expected Markdown table with columns: Entity | Field | Type | DB Column / Derived Source | API Path)"
-                ),
-            })
-        else:
+        inline_sql_tables = parse_design_inline_sql(design_md)
+        all_sql_cols = {col for cols in inline_sql_tables.values() for col in cols}
+
+        if inv["has_table"]:
             for mf, raw_src in inv["missing_source_fields"]:
                 findings.append({
                     "layer": "design_field_inventory",
@@ -1073,24 +1067,6 @@ def main(argv: list[str] | None = None) -> int:
                     "field": mf,
                     "message": f"Field Inventory entry {mf!r} has empty/placeholder DB Column / Derived Source ({raw_src!r}); specify table.column or DERIVED(<expr>).",
                 })
-            # Check every OpenAPI business field is covered in Field Inventory
-            doc_norm = {norm_key(f): f for f in inv["documented_api_fields"]}
-            for af in sorted(openapi_all_fields):
-                if af in inv["documented_api_fields"]:
-                    continue
-                suggestion = doc_norm.get(norm_key(af))
-                hint = f" (did you mean {suggestion!r} vs {af!r}?)" if suggestion else ""
-                findings.append({
-                    "layer": "design_field_inventory",
-                    "rule": "openapi_field_missing_from_inventory",
-                    "field": af,
-                    "message": (
-                        f"OpenAPI field {af!r} is not documented in design.md Field Inventory{hint}; "
-                        "bind it to a real `table.column` or explicit `DERIVED(...)` / `REQUEST_ONLY` source."
-                    ),
-                })
-            # Cross-check inline SQL DDL in design.md if present
-            inline_sql_tables = parse_design_inline_sql(design_md)
             if inline_sql_tables:
                 for tbl, col, label in inv["db_refs"]:
                     if tbl in inline_sql_tables and col not in inline_sql_tables[tbl]:
@@ -1104,13 +1080,55 @@ def main(argv: list[str] | None = None) -> int:
                             "message": f"Field Inventory ({label}) references {tbl}.{col}, which is not in design.md SQL table `{tbl}`{hint}.",
                         })
 
+        # Convention-over-configuration: OpenAPI fields matching an inline SQL DDL
+        # snake_case column pass automatically; Field Inventory is only required for
+        # aliases, DERIVED/REQUEST_ONLY fields, or when no inline SQL DDL covers them.
+        doc_norm = {norm_key(f): f for f in inv["documented_api_fields"]}
+        sql_norm = {norm_key(c): c for c in all_sql_cols}
+        unmapped: list[str] = []
+        convention_matched = 0
+        for af in sorted(openapi_all_fields):
+            if af in inv["documented_api_fields"]:
+                continue
+            if to_snake(af) in all_sql_cols or af.lower() in all_sql_cols:
+                convention_matched += 1
+                continue
+            unmapped.append(af)
+
+        if unmapped:
+            if not inv["has_table"] and not inline_sql_tables:
+                findings.append({
+                    "layer": "design_field_inventory",
+                    "rule": "missing_field_inventory_table",
+                    "message": (
+                        "design.md has neither inline SQL DDL nor a Field Inventory table mapping OpenAPI fields "
+                        "to DB columns or DERIVED sources (add ```sql CREATE TABLE ...``` and/or a Field Inventory "
+                        "table for aliases/DERIVED/REQUEST_ONLY fields)"
+                    ),
+                })
+            else:
+                for af in unmapped:
+                    suggestion = doc_norm.get(norm_key(af)) or sql_norm.get(norm_key(af))
+                    hint = f" (did you mean {suggestion!r} vs {af!r}?)" if suggestion else ""
+                    findings.append({
+                        "layer": "design_field_inventory",
+                        "rule": "openapi_field_missing_from_inventory",
+                        "field": af,
+                        "message": (
+                            f"OpenAPI field {af!r} matches no inline SQL DDL column (snake_case `{to_snake(af)}`) "
+                            f"and is not documented in design.md Field Inventory{hint}; "
+                            "add the SQL column or bind it in Field Inventory to `table.column` / `DERIVED(...)` / `REQUEST_ONLY`."
+                        ),
+                    })
+
         if findings:
             for item in findings:
                 print(f"ERROR [{item['layer']}]: {item['message']}")
             print(f"Field consistency design check FAILED: {len(findings)} issue(s).")
             return 1
         print(
-            f"Field consistency design check PASSED: {len(openapi_all_fields)} OpenAPI field(s) bound in Field Inventory."
+            f"Field consistency design check PASSED: {len(openapi_all_fields)} OpenAPI field(s) verified "
+            f"({convention_matched} via inline SQL convention, {len(openapi_all_fields) - convention_matched} via Field Inventory)."
         )
         return 0
 

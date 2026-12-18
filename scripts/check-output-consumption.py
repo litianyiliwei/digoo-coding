@@ -69,7 +69,8 @@ for rec in records:
         errors.append(f'unknown source step in consumption map: {step}')
         continue
     row = next(r for r in ROWS if r['step'] == step)
-    if not any(art in o for o in row.get('outputs', [])):
+    all_row_outputs = list(row.get('outputs', [])) + list(row.get('optional_outputs', []))
+    if not any(art in o for o in all_row_outputs):
         errors.append(f'{step}: consumption artifact not listed in outputs: {art}')
     if not consumers and not evidence_only:
         errors.append(f'{step}: output has no consumer and is not evidence_only: {art}')
@@ -87,10 +88,10 @@ for rec in records:
         if not any(art in inp or base in inp for inp in target.get('inputs', [])):
             errors.append(f'{step}: consumer {c} inputs do not reference {art}')
 
-# Producers: artifact path -> earliest step that declares it as an output.
+# Producers: artifact path -> earliest step that declares it as an output (core or opt-in).
 producers = {}
 for row in ROWS:
-    for output in row.get('outputs', []):
+    for output in list(row.get('outputs', [])) + list(row.get('optional_outputs', [])):
         art = extract(output)
         if art:
             producers.setdefault(art, []).append(row['step'])
@@ -122,6 +123,12 @@ for row in ROWS:
             if not candidates:
                 continue
             source, artifact = min(candidates, key=lambda pair: ORDER.index(pair[0]))
+            # Opt-in / legacy split artifacts listed only in optional_outputs do not require
+            # an output_consumption entry unless explicitly registered.
+            source_row = next(r for r in ROWS if r['step'] == source)
+            in_core = any(artifact in o for o in source_row.get('outputs', []))
+            if not in_core and (source, artifact) not in by_key:
+                continue
             key = (source, artifact, consumer)
             if consumer in registered_consumers(source, artifact) or key in seen:
                 continue

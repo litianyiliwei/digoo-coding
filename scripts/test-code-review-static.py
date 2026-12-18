@@ -205,14 +205,15 @@ class CodeReviewStaticTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("Code review check passed", result.stdout)
 
-    def test_missing_static_section_fails(self):
+    def test_missing_static_section_allowed_when_machine_evidence_passes(self):
+        # Unified governance: prose ## Static analysis is opt-in, while static-analysis.json remains HARD.
         self.write_gates()
         self.write_review(static_section=False)
         self.write_static_evidence()
 
         result = self.run_checker()
 
-        self.assert_fails(result, "Static analysis")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_nonzero_evidence_exit_code_fails(self):
         self.write_gates()
@@ -283,11 +284,13 @@ class CodeReviewStaticTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_opensource_references_gate(self):
-        # Missing section fails
+        # Unified governance: omitting ## Open-Source Implementation References is opt-in (passes),
+        # while writing it without URL or NONE+reason still fails strictly.
         base = review_text(static_section=False)
         no_oss = base.split("## Open-Source Implementation References")[0].strip() + "\n"
         (self.evidence_dir / "code-review.md").write_text(no_oss, encoding="utf-8")
-        self.assert_fails(self.run_checker(), "Open-Source Implementation References")
+        res_omitted = self.run_checker()
+        self.assertEqual(0, res_omitted.returncode, res_omitted.stdout + res_omitted.stderr)
 
         # Missing URL without NONE fails
         (self.evidence_dir / "code-review.md").write_text(

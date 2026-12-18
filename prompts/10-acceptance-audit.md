@@ -11,5 +11,5 @@
 Follow `.claude/skills/acceptance-audit/SKILL.md` (render `acceptance.md` via `scripts/gen-acceptance.py`; no global mutations or `openspec archive` before user approval; lazy write-back after approval).
 
 ## Mandatory Deliverable Handoff
-- Run `python scripts/check-stage.py --step 10 --change-id <change-id>`, generate evidence (`gen-stage-evidence.py`), run `workflow.py request-review`, render handoff via `render-handoff.py`, and end the turn.
-- Run `workflow.py approve`, lazy write-back, `transition`, and `workflow.py archive-change` only after the user explicitly approves.
+- Run `python scripts/workflow.py finish-stage --step 10-acceptance-audit --change-id <change-id> --summary "<summary>"` (runs `check-stage.py --step 10`, `gen-stage-evidence.py`, `workflow.py request-review`, and `render-handoff.py`), fill `## Reviewer Focus`, and end the turn.
+- Only after the user explicitly approves: perform lazy write-back (if needed), run `workflow.py approve --transition`, and run `workflow.py archive-change --change-id <change-id>`.

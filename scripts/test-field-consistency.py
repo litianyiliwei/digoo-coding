@@ -213,15 +213,27 @@ class FieldConsistencyTests(unittest.TestCase):
             self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
             self.assertIn("PASSED", ok.stdout)
 
-            # Drop plotArea from Field Inventory -> FAIL
-            bad_design = DESIGN_MD_VALID.replace(
+            # Convention-over-configuration: dropping plotArea from Field Inventory STILL PASSES
+            # because inline SQL DDL declares `plot_area`.
+            conv_design = DESIGN_MD_VALID.replace(
                 "| FarmPlot | plotArea | BigDecimal | N | >0 | `farm_plot.plot_area` | `data[].plotArea` |\n",
                 "",
             )
-            write_file(root, f"openspec/changes/{CHANGE}/design.md", bad_design)
+            write_file(root, f"openspec/changes/{CHANGE}/design.md", conv_design)
+            ok_conv = run_checker(root, "--design-only")
+            self.assertEqual(ok_conv.returncode, 0, ok_conv.stdout + ok_conv.stderr)
+            self.assertIn("inline SQL convention", ok_conv.stdout)
+
+            # Dropping an alias/DERIVED field (`ownerMobile` -> `owner_tel`) MUST FAIL because
+            # `owner_mobile` does not exist in inline SQL DDL.
+            bad_alias_design = DESIGN_MD_VALID.replace(
+                "| FarmPlot | ownerMobile | String | Y | phone | `farm_plot.owner_tel` | `data[].ownerMobile` |\n",
+                "",
+            )
+            write_file(root, f"openspec/changes/{CHANGE}/design.md", bad_alias_design)
             bad = run_checker(root, "--design-only")
             self.assertEqual(bad.returncode, 1)
-            self.assertIn("plotArea", bad.stdout)
+            self.assertIn("ownerMobile", bad.stdout)
 
             # Inline SQL missing owner_tel column -> FAIL
             bad_sql_design = DESIGN_MD_VALID.replace("  owner_tel VARCHAR(32)\n", "")

@@ -18,12 +18,9 @@ API_MAP="$DIR/design/api-io-mapping.csv"
 IO_CATALOG="$DIR/design/io-catalog.csv"
 INTERFACE_CATALOG="$DIR/design/interface-catalog.csv"
 
-GOV_PROFILE="$("$PYTHON" -c "import sys; sys.path.insert(0, r'$ROOT/scripts'); import gate_common as gm; print(gm.get_governance_profile(r'$ROOT'))")"
-if [[ "$GOV_PROFILE" == "lite" ]]; then
-  required=("$DESIGN" "$TEST_CASES")
-else
-  required=("$DESIGN" "$TRACE" "$TEST_CASES")
-fi
+# Unified governance: core design assets are always required; traceability.csv,
+# api-io-mapping.csv, and io-catalog.csv are opt-in (validated whenever present).
+required=("$DESIGN" "$TEST_CASES")
 missing=0
 for f in "${required[@]}"; do
   if [[ ! -s "$f" ]]; then echo "ERROR MISSING: ${f#$ROOT/}"; missing=1; fi
@@ -43,15 +40,11 @@ check_section '^## 测试设计$' '^## Test Design$'
 if (( missing )); then echo "design.md is missing unified design sections." >&2; exit 1; fi
 
 # API assets are conditional: required only when OpenAPI actually defines operations.
-# In lite mode, api-io-mapping.csv and io-catalog.csv are optional ceremony artifacts.
+# api-io-mapping.csv and io-catalog.csv are opt-in (validated strictly when both exist).
 API_SCOPE_NONE=0
 if [[ -f "$OPENAPI" ]] && grep -Eq 'x-api-scope:[[:space:]]*none' "$OPENAPI"; then API_SCOPE_NONE=1; fi
 if [[ ! -f "$OPENAPI" || $API_SCOPE_NONE -eq 0 ]]; then
-  if [[ "$GOV_PROFILE" == "lite" ]]; then
-    api_required=("$OPENAPI")
-  else
-    api_required=("$OPENAPI" "$API_MAP" "$IO_CATALOG")
-  fi
+  api_required=("$OPENAPI")
   for f in "${api_required[@]}"; do
     if [[ ! -s "$f" ]]; then echo "ERROR MISSING: ${f#$ROOT/}"; missing=1; fi
   done
@@ -65,7 +58,7 @@ for f in "$DESIGN" "$TRACE" "$TEST_CASES" "$API_MAP" "$IO_CATALOG"; do
 done
 if (( STRICT && placeholders )); then echo "Strict mode failed: design placeholders remain." >&2; exit 1; fi
 
-if [[ -f "$TRACE" || "$GOV_PROFILE" != "lite" ]]; then
+if [[ -f "$TRACE" ]]; then
   trace_args=(--file "$TRACE")
   if (( STRICT )); then trace_args+=(--strict); fi
   "$PYTHON" "$ROOT/scripts/check-traceability.py" "${trace_args[@]}"
@@ -90,30 +83,28 @@ elif grep -qF 'interface-catalog.csv' "$DESIGN"; then
   exit 1
 fi
 
-if [[ -f "$TRACE" || "$GOV_PROFILE" != "lite" ]]; then
+if [[ -f "$TRACE" ]]; then
   api_trace_args=(--change "$CHANGE_ID")
   if (( STRICT )); then api_trace_args+=(--strict); fi
   "$PYTHON" "$ROOT/scripts/check-api-traceability.py" "${api_trace_args[@]}"
 fi
 
-# UI-bearing Changes must consume the merged Figma design contract and assets.
-# Contract: design/figma-audit.md (token actual values + per-PAGE specs) +
-# design/figma-code/ (all visible node geometry) + design/figma-layout.csv
-# (runtime assertion mapping). Reference screenshots are not part of the contract.
-# No-UI Changes either carry a figma-audit.md with 设计来源状态：N/A + 理由, or closed
-# stage 06 explicitly with --no-ui; in the latter case there is no file to re-check here.
+# UI-bearing design-first/mixed Changes consume the Stage 06 design contract.
+# No-UI Changes carry Design source status: N/A (or closed stage 06 via --no-ui);
+# requirements-direct Changes carry Design source status: DIRECT_FROM_REQUIREMENTS
+# (or closed stage 06 via --requirements-direct).
 if [[ -f "$DIR/design/figma-audit.md" ]]; then
   figma_args=(--change "$CHANGE_ID")
   if (( STRICT )); then figma_args+=(--strict --require-framework); fi
   "$PYTHON" "$ROOT/scripts/check-figma-audit.py" "${figma_args[@]}"
 else
-  echo "Figma design contract: design/figma-audit.md absent; stage 06 must have declared no UI."
+  echo "UI design contract: design/figma-audit.md absent; stage 06 was skipped (no-ui or requirements-direct)."
 fi
 
 # Every functional UI button/icon/link/menu/tab must map to a navigation route
 # with input parameters, an OpenAPI operationId, or a user-confirmed local-only
-# action. The checker cross-checks figma-layout.csv and figma-code/ and passes
-# with N/A when the Change declares no UI.
+# action. Runs for ALL frontend UI strategies (design-first, requirements-direct,
+# mixed) and skips only when the Change has no frontend UI (no-ui).
 ui_actions_args=(--change "$CHANGE_ID")
 if (( STRICT )); then ui_actions_args+=(--strict); fi
 "$PYTHON" "$ROOT/scripts/check-ui-actions.py" "${ui_actions_args[@]}"
@@ -121,7 +112,7 @@ if (( STRICT )); then ui_actions_args+=(--strict); fi
 if [[ -f "$OPENAPI" && $API_SCOPE_NONE -eq 0 ]]; then
   "$PYTHON" "$ROOT/scripts/check-openapi-schema.py" "$OPENAPI"
   "$PYTHON" "$ROOT/scripts/check-field-consistency.py" --change "$CHANGE_ID" --root "$ROOT" --design-only
-  if [[ "$GOV_PROFILE" != "lite" || ( -f "$API_MAP" && -f "$IO_CATALOG" ) ]]; then
+  if [[ -f "$API_MAP" && -f "$IO_CATALOG" ]]; then
     io_args=("$OPENAPI" "$API_MAP" "$IO_CATALOG")
     if (( STRICT )); then io_args+=(--strict); fi
     "$PYTHON" "$ROOT/scripts/check-api-io-mapping.py" "${io_args[@]}"

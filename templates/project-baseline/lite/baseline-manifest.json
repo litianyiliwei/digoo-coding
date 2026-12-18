@@ -1,6 +1,8 @@
 {
   "schema_version": "1.0",
-  "governance_profile": "lite",
+  "governance_profile": "unified",
+  "ui_mode": "design-first",
+  "ui_platform_modes": {},
   "project_id": "REPLACE_WITH_PROJECT_ID",
   "overall_version": "0.1.0",
   "status": "DRAFT",

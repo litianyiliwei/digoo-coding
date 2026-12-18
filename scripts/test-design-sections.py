@@ -232,7 +232,8 @@ class DesignSectionsTests(unittest.TestCase):
         )
         code, output = self.run_main(slice_only=False)
         self.assertEqual(1, code, output)
-        self.assertIn("token", output)
+        self.assertIn("PAGE-###", output)
+        self.assertIn("ui-actions.csv", output)
 
     # -- module-packages required fields --------------------------------------
     def test_module_packages_requires_all_fields(self):
@@ -553,11 +554,11 @@ class DesignSectionsTests(unittest.TestCase):
             "### 开源参考项目\n- https://github.com/example/report-export (accessed 2026-12-04, MIT) — adopt streaming CSV pattern\n\n",
             "",
         )
-        # Missing subsection fails in full mode
+        # Unified governance: omitting ### 开源参考项目 passes cleanly (opt-in),
+        # while writing it without URL or NONE+reason still fails strictly.
         self.design("# Design\n\n## Design Decisions\n\n" + base_no_oss + "\n" + OTHER_SECTIONS)
         code, output = self.run_main(slice_only=False)
-        self.assertEqual(1, code, output)
-        self.assertIn("### 开源参考项目", output)
+        self.assertEqual(0, code, output)
 
         # Missing URL without NONE fails
         self.design(

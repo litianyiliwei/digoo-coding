@@ -52,7 +52,7 @@ def main() -> int:
         print(f"OUTPUT_CONTEXT_FAILED: unknown stage {args.stage}")
         return 1
     declared = []
-    for output in row.get("outputs", []):
+    for output in list(row.get("outputs", [])) + list(row.get("optional_outputs", [])):
         match = PATH_TOKEN.search(str(output))
         if match:
             path = norm_path(match.group(0))

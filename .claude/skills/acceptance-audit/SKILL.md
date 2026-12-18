@@ -10,19 +10,18 @@ Facilitate human acceptance in `## Acceptance Walkthrough` order using Stage 09'
 
 ## Hard Red Lines
 - **Zero pre-approval global mutations**: Never run `approve`, `transition`, `openspec archive`, or mutate global registries/baseline docs before explicit user approval. Never pass `-y` directly to `openspec archive`.
-- **Evidence-first (`verification-before-completion` + `baseline-impact-classification`)**: Require Stage 09 `verdict == "PASS"` on unchanged code (plus `PASS` `independent-figma-layout-check.json` / `figma-layout-check.json` for every UI Change in both `lite` and `standard`); cite Stage 09/08 evidence without re-running static analysis a third time or saving screenshots.
+- **Evidence-first (`verification-before-completion` + `baseline-impact-classification`)**: Require Stage 09 `verdict == "PASS"` on unchanged code and **HARD `PASS` `ui-wiring-check.json`** for all frontend UI Changes (`design-first`, `requirements-direct`, `mixed`). Stage 09 visual geometry/token checks (`figma-layout-check.json`, `advisory_ui_checks`) are **advisory reference notes only** and never block human sign-off (`side-by-side verification`, `prototype review`, `functional verification`, or `machine evidence sign-off`). Cite Stage 09/08 evidence without re-running static analysis a third time or saving screenshots.
 
 ## Execution Flow
 
 ### Phase 1: Pre-Approval Walkthrough & Gate
 1. **Entry**: Run `workflow.py check-entry --step 10-acceptance-audit --change-id <change-id>` and `agent-context.py --stage 10 --change <change-id>`.
-2. **Walkthrough & Sign-Off**: Render `design/evidence/acceptance.md` via `python scripts/gen-acceptance.py <change-id> --owner "<user>" [--base-url <url>]`, walk through the running system in `## Acceptance Walkthrough` order (`entry` → `behavior` → `result`), note any user-approved deviations, record `acceptance_verification` in `design/baseline-binding.json`, and classify any write-back via `baseline-impact-classification`.
-3. **Stage-End Gate & Stop**: Run `python scripts/check-stage.py --step 10 --change-id <change-id>` until exit 0. Generate evidence (`gen-stage-evidence.py`), run `workflow.py request-review`, render handoff (`render-handoff.py`), fill `## Reviewer Focus`, and **end the turn**.
+2. **Walkthrough & Sign-Off**: Render `design/evidence/acceptance.md` via `python scripts/gen-acceptance.py <change-id> --owner "<user>" [--base-url <url>]`, walk through the running system in `## Acceptance Walkthrough` order, note any user-approved deviations, record `acceptance_verification` in `design/baseline-binding.json` (when active constraints exist), and classify any write-back via `baseline-impact-classification`.
+3. **Stage-End Finalize & Stop**: Run `python scripts/workflow.py finish-stage --step 10-acceptance-audit --change-id <change-id> --summary "<summary>"` until exit 0, fill `## Reviewer Focus`, and **end the turn**.
 
 ### Phase 2: Post-Approval Closure & Lazy Write-Back (Only After Explicit User Approval)
-4. Run `workflow.py approve --step 10-acceptance-audit --change-id <change-id> --approver "<user>" --approved-at <YYYY-MM-DD> --evidence <record>`.
-5. **Lazy Write-Back**: Update `capabilities.csv`/`modules.csv` only under `strategy=module-packages`; append to `lessons.md`/`decisions.md`/`assumptions.md` only when reusable cross-feature updates occurred (else write `No global write-back needed` in `acceptance.md`); close approved baseline amendments if any.
-6. **Close & Archive**: Run `workflow.py transition --step 10-acceptance-audit --change-id <change-id> --evidence workflow/evidence/<change-id>/10-acceptance-audit.json` and `python scripts/workflow.py archive-change --change-id <change-id>`.
+4. **Lazy Write-Back**: Update `capabilities.csv`/`modules.csv` only under `strategy=module-packages`; append to `lessons.md`/`decisions.md`/`assumptions.md` only when reusable cross-feature updates occurred (else write `No global write-back needed` in `acceptance.md`); close approved baseline amendments if any.
+5. **Approve, Transition & Archive**: Run `python scripts/workflow.py approve --step 10-acceptance-audit --change-id <change-id> --approver "<user>" --transition` and `python scripts/workflow.py archive-change --change-id <change-id>`.
 
 ## Input/Output/Handoff Contract
 - **Inputs**: `python scripts/agent-context.py --stage 10 --change <change-id>`.

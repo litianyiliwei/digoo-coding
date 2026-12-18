@@ -778,6 +778,29 @@ Nothing.
             [], self.gm.resolve_slice_affected_stacks(self.root, "noslice", gates_doc)
         )
 
+    def test_optional_artifact_matches_respects_path_boundaries(self):
+        # Regression test for P0 Bug #1: "decisions.md" must NOT match "technology-decisions.md"
+        self.assertFalse(
+            self.gm.is_optional_artifact_path("docs/architecture/technology-decisions.md")
+        )
+        self.assertEqual(
+            [],
+            self.gm.optional_artifact_matches("docs/architecture/technology-decisions.md"),
+        )
+        self.assertTrue(self.gm.is_optional_artifact_path("docs/product/decisions.md"))
+        self.assertIn(
+            "decisions.md",
+            self.gm.optional_artifact_matches("docs/product/decisions.md"),
+        )
+        # Consolidated output satisfied by legacy split equivalent on disk
+        self.write("docs/product/workflows.md", "# Flows\n")
+        self.assertTrue(
+            self.gm.split_replacement_satisfied("docs/product/requirements.md", self.root)
+        )
+        self.assertFalse(
+            self.gm.split_replacement_satisfied("docs/architecture/architecture.md", self.root)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

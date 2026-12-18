@@ -391,35 +391,62 @@ def main() -> int:
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
-    # Case 12: Design-MCP-to-HTML missing Design tool -> FAIL
+    # Case 12: Design-tool-agnostic prototype (Axure/Figma URL) with ZERO ui-html/, tokens.css,
+    # figma-code/, figma-layout.csv, or read logs -> PASSES as long as PAGE index + Requirements Coverage
+    # + 6-dimension Requirements-UI Consistency Check + User Review sign-off are present!
     root = Path(tempfile.mkdtemp())
     try:
-        missing_tool_audit = AUDIT.replace(
-            "- HTML provenance: AI-authored from requirements",
-            "- HTML provenance: Design-MCP-to-HTML\n- Design source input: design-files/app.pen",
-        ).replace(
-            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-11-25 | Success |",
-            "| MCP read + HTML convert | `design-files/app.pen` | converted to `ui-html/web/PAGE-001.html` | 2026-12-17 | Success |\n"
-            "| Headless render + DOM measure | `ui-html/web/PAGE-001.html` @ 1440×900 | geometry/text/font extracted for 2 assertion rows | 2026-12-17 | Success |",
-        )
-        build_fixture(root, audit=missing_tool_audit)
+        lightweight_audit = """# UI / Prototype Handoff
+
+## Design Source and Selection
+
+- Design source status: APPROVED
+- Design source: Axure Interactive Prototype
+- Design source input: https://prototype.example.com/demo/login
+
+## PAGEs and Nodes
+
+| PAGE ID | Platform | Design source ref | Notes |
+|---|---|---|---|
+| PAGE-001 Login | web | https://prototype.example.com/demo/login#page-1 | default, error |
+
+## Requirements Coverage
+
+| Requirement | Type | Platform | PAGE / Block | Coverage | Evidence / notes |
+|---|---|---|---|---|---|
+| AC-001 | AC | web | PAGE-001 | FULL | Prototype login screen |
+| US-001 | US | web | PAGE-001 | FULL | derived from AC-001 |
+
+## UI Review
+
+- UI review status: APPROVED_WITH_DIFFS
+- Reviewer: Product owner
+- Review date: 2026-12-18
+- Coverage review status: APPROVED
+- Coverage reviewed by: Product owner / 2026-12-18
+- Review evidence: `workflow/evidence/06-figma-ui-review.md`
+"""
+        build_fixture(root, audit=lightweight_audit)
+        shutil.rmtree(root / "openspec/changes/demo/design/ui-html")
+        shutil.rmtree(root / "openspec/changes/demo/design/figma-code")
+        (root / "openspec/changes/demo/design/figma-layout.csv").unlink()
         code, output = run(root)
-        if code == 0 or "Design tool" not in output:
-            failures.append("Design-MCP-to-HTML missing Design tool: expected failure, got exit %d: %s" % (code, output))
+        if code != 0 or "consistency=CONSISTENT" not in output:
+            failures.append("Lightweight prototype without HTML/layout CSV: expected pass, got exit %d: %s" % (code, output))
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
-    # Case 13: Design-MCP-to-HTML missing MCP read/conversion record -> FAIL
+    # Case 13: Missing Design source or broken local design file path -> FAIL
     root = Path(tempfile.mkdtemp())
     try:
-        missing_conv_audit = AUDIT.replace(
-            "- HTML provenance: AI-authored from requirements",
-            "- HTML provenance: Design-MCP-to-HTML\n- Design tool: Pencil\n- Design source input: design-files/app.pen",
+        broken_ref_audit = AUDIT.replace(
+            "| PAGE-001 Login (web) | web | `ui-html/web/PAGE-001.html` | 1440×900 | default |",
+            "| PAGE-001 Login (web) | web | `ui-html/web/DOES-NOT-EXIST.html` | 1440×900 | default |",
         )
-        build_fixture(root, audit=missing_conv_audit)
+        build_fixture(root, audit=broken_ref_audit)
         code, output = run(root)
-        if code == 0 or "read/conversion" not in output.lower():
-            failures.append("Design-MCP-to-HTML missing conversion record: expected failure, got exit %d: %s" % (code, output))
+        if code == 0 or "does not exist" not in output.lower():
+            failures.append("Broken local design file reference: expected failure, got exit %d: %s" % (code, output))
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

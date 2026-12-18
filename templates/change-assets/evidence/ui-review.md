@@ -1,15 +1,15 @@
 # UI Review Report & Requirements-UI Consistency Check
 
 - Change ID: `<change-id>`
-- Design source / HTML provenance: `Design-to-HTML` / `<User-provided HTML | AI-authored from requirements | Figma-to-HTML (AI conversion)>`
-- Review entry: `design/ui-html/index.html`
+- Design source: `<HTML | Figma | Pencil | MasterGo | Axure | Prototype>`
+- Review entry: `<prototype URL, design link, or local path such as design/ui-html/index.html>`
 - Reviewer: `<name or role>`
 - Review date: `<YYYY-MM-DD>`
-- UI review status: DRAFT (change to `APPROVED` only after the reviewer confirms the HTML review entry and the consistency check below)
+- UI review status: DRAFT (change to `APPROVED` or `APPROVED_WITH_DIFFS` after the user reviews the prototype and the consistency check below)
 - Overall consistency: PENDING (`CONSISTENT` | `CONSISTENT_WITH_DIFFS` | `INCONSISTENT`)
 
-> Complete this report during Stage 06 (`06-figma-design-review`) by comparing Stage 05 requirements (`proposal.md`, `specs/<capability>/spec.md`, `design/user-stories.md`, and referenced `FLOW/NODE/DO/BR/ROLE` IDs) against Stage 06 UI artifacts (`design/ui-html/`, `design/figma-code/`, `design/figma-audit.md`). Inspect only the authored/project UI files themselves; do **not** read or traverse referenced third-party files or dependency directories (e.g., `node_modules/`, `vendor/`, `dist/`, `.venv/`, external libraries).
-> Running the 6-dimension comparison and recording the result is mandatory. Documented differences (`CONSISTENT_WITH_DIFFS` or `INCONSISTENT` with recorded discrepancies) do **not** block the reviewer from marking `UI review status: APPROVED` when the differences are explicitly accepted.
+> Complete this report during Stage 06 (`06-figma-design-review`) by comparing Stage 05 requirements (`proposal.md`, `specs/<capability>/spec.md`, `design/user-stories.md`, and referenced `FLOW/NODE/DO/BR/ROLE` IDs) against the Stage 06 UI / prototype design artifacts produced by the design tool or design Skill. Present the consistency summary and every `UI-DIFF-###` discrepancy to the user in the Stage 06 handoff report (`render-handoff.py`) for explicit review.
+> Running the 6-dimension comparison and recording the result is mandatory. Documented differences (`CONSISTENT_WITH_DIFFS` or `INCONSISTENT` with recorded discrepancies) do **not** block the user from marking `UI review status: APPROVED` / `APPROVED_WITH_DIFFS` when the differences are explicitly accepted.
 
 ## Requirements-UI Consistency Check
 

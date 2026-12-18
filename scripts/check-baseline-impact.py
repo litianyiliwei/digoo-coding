@@ -35,13 +35,12 @@ required_sections = [
     ('## 7. 在途 Change 版本复核', '## 7. In-Flight Change Version Review'),
     ('## 8. 结论与门禁', '## 8. Conclusion and Gates'),
 ]
-is_compact_lite_change_only = (
-    profile == 'lite'
-    and bool(re.search(r'^- (?:本 Change 基线分类|This Change baseline classification)[:：]\s*CHANGE_ONLY\s*$', text, re.M))
+is_compact_change_only = (
+    bool(re.search(r'^- (?:本 Change 基线分类|This Change baseline classification)[:：]\s*CHANGE_ONLY\s*$', text, re.M))
     and bool(re.search(r'^- (?:总体结论|Overall conclusion)[:：]\s*COMPATIBLE\s*$', text, re.M))
     and ('## 8. 结论与门禁' in text or '## 8. Conclusion and Gates' in text or '## 结论与门禁' in text)
 )
-if not is_compact_lite_change_only:
+if not is_compact_change_only:
     missing = [zh for zh, en in required_sections if zh not in text and en not in text]
     if missing:
         for item in missing: print(f'ERROR: missing section: {item}')

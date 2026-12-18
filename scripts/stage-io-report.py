@@ -165,6 +165,14 @@ for r in contracts:
         bullets(out_docs),
         "",
     ]
+    opt_outs = r.get("optional_outputs", [])
+    if opt_outs:
+        lines += [
+            "**Optional / legacy split outputs (opt-in)**",
+            "",
+            bullets(opt_outs),
+            "",
+        ]
     step_consumption = [c for c in consumption if c.get("step") == r["step"]]
     if step_consumption:
         lines += ["**Output consumers**", ""]

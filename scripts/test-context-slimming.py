@@ -354,16 +354,16 @@ class ContextSlimmingTests(unittest.TestCase):
                 (ROOT / "templates" / "workflow" / "workflow-state.default.json").read_text(encoding="utf-8"),
                 encoding="utf-8",
             )
-            # Default is lite; switch to standard
+            # Compatibility alias normalizes legacy standard/lite to unified
             r1 = subprocess.run(
                 [sys.executable, str(base / "scripts" / "workflow.py"),
                  "set-governance-profile", "--profile", "standard", "--reason", "Compliance audit", "--by", "Owner"],
                 capture_output=True, text=True, cwd=str(base),
             )
             self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
-            self.assertIn("GOVERNANCE_PROFILE=standard", r1.stdout)
+            self.assertIn("GOVERNANCE_PROFILE=unified", r1.stdout)
             state = json.loads((base / "workflow-state.json").read_text(encoding="utf-8"))
-            self.assertEqual(state["governance_profile"], "standard")
+            self.assertEqual(state["governance_profile"], "unified")
             self.assertEqual(len(state.get("governance_profile_history", [])), 1)
 
             # Once baseline-manifest.json is FROZEN, set-governance-profile must refuse
@@ -378,6 +378,109 @@ class ContextSlimmingTests(unittest.TestCase):
             )
             self.assertNotEqual(r2.returncode, 0)
             self.assertIn("FROZEN", r2.stderr)
+
+    def test_next_step_compact_default_vs_verbose(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "scripts").mkdir(parents=True, exist_ok=True)
+            for src in SCRIPTS.glob("*.py"):
+                if not src.name.startswith("test-"):
+                    (base / "scripts" / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+            (base / "process").mkdir(parents=True, exist_ok=True)
+            for pfile in ("WORKFLOW-STAGES.json", "STEP-ARTIFACT-CONTRACTS.json"):
+                (base / "process" / pfile).write_text(
+                    (ROOT / "process" / pfile).read_text(encoding="utf-8"), encoding="utf-8"
+                )
+            (base / "prompts").mkdir(parents=True, exist_ok=True)
+            (base / "prompts" / "01-project-bootstrap.md").write_text("# Prompt 01\n", encoding="utf-8")
+            (base / ".claude" / "skills" / "project-bootstrap").mkdir(parents=True, exist_ok=True)
+            (base / ".claude" / "skills" / "project-bootstrap" / "SKILL.md").write_text("# Skill 01\n", encoding="utf-8")
+            (base / "workflow-state.json").write_text(
+                (ROOT / "templates" / "workflow" / "workflow-state.default.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            r_compact = subprocess.run(
+                [sys.executable, str(base / "scripts" / "next-step.py")],
+                capture_output=True, text=True, cwd=str(base),
+            )
+            self.assertEqual(r_compact.returncode, 0, r_compact.stdout + r_compact.stderr)
+            self.assertLess(len(r_compact.stdout), 1000, r_compact.stdout)
+            self.assertIn("FINISH_CMD=", r_compact.stdout)
+            self.assertNotIn("EXPECTED_OUTPUTS=", r_compact.stdout)
+            self.assertNotIn("REQUIRED_INPUTS=", r_compact.stdout)
+
+            r_verbose = subprocess.run(
+                [sys.executable, str(base / "scripts" / "next-step.py"), "--verbose"],
+                capture_output=True, text=True, cwd=str(base),
+            )
+            self.assertEqual(r_verbose.returncode, 0, r_verbose.stdout + r_verbose.stderr)
+            self.assertIn("EXPECTED_OUTPUTS=", r_verbose.stdout)
+            self.assertIn("REQUIRED_INPUTS=", r_verbose.stdout)
+
+    def test_agent_context_uninitialized_change_not_no_ui_and_hides_optional_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "process").mkdir(parents=True)
+            (base / "process" / "STEP-ARTIFACT-CONTRACTS.json").write_text(
+                (ROOT / "process" / "STEP-ARTIFACT-CONTRACTS.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            r = run_py("agent-context.py", ["--root", str(base), "--stage", "07", "--change", "fresh-chg"])
+            self.assertIn("UI mode: `design-first`", r.stdout)
+            self.assertNotIn("[N/A in ui_mode=no-ui]", r.stdout)
+            self.assertIn("opt-in / legacy split output(s) omitted", r.stdout)
+            self.assertNotIn("api-io-mapping.csv", r.stdout)
+
+            r_full = run_py("agent-context.py", ["--root", str(base), "--stage", "07", "--change", "fresh-chg", "--full"])
+            self.assertIn("Optional / legacy split outputs", r_full.stdout)
+            self.assertIn("api-io-mapping.csv", r_full.stdout)
+
+    def test_workflow_finish_stage_end_to_end_and_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "scripts").mkdir(parents=True, exist_ok=True)
+            for src in SCRIPTS.glob("*.py"):
+                if not src.name.startswith("test-"):
+                    (base / "scripts" / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+            (base / "process").mkdir(parents=True, exist_ok=True)
+            for pfile in ("WORKFLOW-STAGES.json", "STEP-ARTIFACT-CONTRACTS.json"):
+                (base / "process" / pfile).write_text(
+                    (ROOT / "process" / pfile).read_text(encoding="utf-8"), encoding="utf-8"
+                )
+            (base / "workflow-state.json").write_text(
+                (ROOT / "templates" / "workflow" / "workflow-state.default.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (base / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
+            (base / "docs" / "project").mkdir(parents=True, exist_ok=True)
+            (base / "docs" / "project" / "toolchain-report.md").write_text("# Toolchain\n", encoding="utf-8")
+
+            # Fail-closed check: stub check-stage.py returning 1 must block without creating pending review
+            (base / "scripts" / "check-stage.py").write_text("import sys; print('GATE_ERR'); sys.exit(1)\n", encoding="utf-8")
+            r_fail = subprocess.run(
+                [sys.executable, str(base / "scripts" / "workflow.py"),
+                 "finish-stage", "--step", "01-project-bootstrap", "--summary", "Init"],
+                capture_output=True, text=True, cwd=str(base),
+            )
+            self.assertEqual(r_fail.returncode, 1, r_fail.stdout + r_fail.stderr)
+            self.assertIn("FINISH_STAGE_BLOCKED", r_fail.stderr)
+            state_fail = json.loads((base / "workflow-state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state_fail["project"]["pending_approvals"], [])
+
+            # Happy path: check-stage.py exits 0 -> finish-stage generates evidence, requests review, renders handoff
+            (base / "scripts" / "check-stage.py").write_text("import sys; print('ALL_OK'); sys.exit(0)\n", encoding="utf-8")
+            r_ok = subprocess.run(
+                [sys.executable, str(base / "scripts" / "workflow.py"),
+                 "finish-stage", "--step", "01-project-bootstrap", "--summary", "Bootstrap done"],
+                capture_output=True, text=True, cwd=str(base),
+            )
+            self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
+            self.assertIn("REVIEW_REQUESTED=01-project-bootstrap", r_ok.stdout)
+            self.assertIn("ON_APPROVAL=python scripts/workflow.py approve --step 01-project-bootstrap --approver \"<user>\" --transition", r_ok.stdout)
+            self.assertTrue((base / "workflow/evidence/project/01-project-bootstrap.json").is_file())
+            self.assertTrue((base / "workflow/evidence/project/01-project-bootstrap-review.json").is_file())
+            state_ok = json.loads((base / "workflow-state.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(state_ok["project"]["pending_approvals"]), 1)
 
 
 if __name__ == "__main__":

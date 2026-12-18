@@ -367,10 +367,13 @@ def build_document(
                     }
                 )
 
-        # Existing change-scoped contracts and tests.
-        gov_profile = gm.get_governance_profile(base)
+        # Existing change-scoped contracts and tests (opt-in files are included only when present on disk;
+        # UI contract files are further gated by resolved ui_mode).
+        ui_ctx = gm.resolve_ui_context(base, change_id)
         for relpath, reason in CONTRACT_ASSETS:
-            if gov_profile == "lite" and any(opt in relpath for opt in gm.LITE_OPTIONAL_ARTIFACTS):
+            if not ui_ctx["has_visual_design"] and any(m in relpath for m in ("figma-audit.md", "figma-layout.csv", "figma-code/")):
+                continue
+            if not ui_ctx["has_frontend_ui"] and "ui-actions.csv" in relpath:
                 continue
             asset = _change_asset(change_id, relpath)
             if _existing_asset(base, asset):

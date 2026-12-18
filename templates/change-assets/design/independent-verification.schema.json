@@ -138,6 +138,35 @@
       "type": "string",
       "minLength": 1
     },
+    "advisory_ui_checks": {
+      "type": "object",
+      "description": "Non-blocking Stage 09 advisory visual UI reference checks (figma_layout, design_tokens). Never blocks Stage 09 PASS.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PASS",
+              "WARN",
+              "FAIL",
+              "SKIPPED"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "layout_checks": {
       "type": "array",
       "items": {

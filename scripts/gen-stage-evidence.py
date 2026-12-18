@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STAGES_REL = "process/WORKFLOW-STAGES.json"
 CONTRACTS_REL = "process/STEP-ARTIFACT-CONTRACTS.json"
 PATH_TOKEN_RE = re.compile(r"(?:docs|templates|openspec|workflow|prompts|scripts|design)/[A-Za-z0-9_\-./<>*]+")
+FILE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.\-]+\.[A-Za-z0-9]{2,5}$")
 
 
 def _load_json(path: Path) -> dict:
@@ -40,28 +41,52 @@ def _resolve_step(stages: list[dict], raw_step: str) -> dict:
     raise ValueError(f"Unknown step: {raw_step!r}")
 
 
-def _extract_declared_outputs(contract: dict, step_num: str, change_id: str | None) -> list[str]:
+def _extract_declared_outputs(contract: dict, step_num: str, change_id: str | None, *, field: str = "outputs") -> list[str]:
     outputs: list[str] = []
     for row in contract.get("steps", []):
         if str(row.get("step", "")).zfill(2) != step_num:
             continue
-        for item in row.get("outputs", []):
+        for item in row.get(field, []):
             text = item.get("path", "") if isinstance(item, dict) else str(item)
-            for match in PATH_TOKEN_RE.findall(text):
-                p = match.strip(".,;:")
-                if "<change-id>" in p:
-                    if not change_id:
-                        continue
-                    p = p.replace("<change-id>", change_id)
-                if p not in outputs:
-                    outputs.append(p)
+            matches = PATH_TOKEN_RE.findall(text)
+            if matches:
+                for match in matches:
+                    p = match.strip(".,;:")
+                    if "<change-id>" in p:
+                        if not change_id:
+                            continue
+                        p = p.replace("<change-id>", change_id)
+                    if p not in outputs:
+                        outputs.append(p)
+            else:
+                first = re.split(r"[\s(（]+", text.strip())[0] if text.strip() else ""
+                if FILE_TOKEN_RE.match(first) and first not in outputs:
+                    outputs.append(first)
     return outputs
+
+
+VISUAL_UI_MARKERS = (
+    "figma-audit.md",
+    "figma-layout.csv",
+    "figma-code/",
+    "figma-assets/",
+    "ui-html/",
+    "figma-layout-check.json",
+    "06-figma-ui-review.md",
+)
+FRONTEND_UI_MARKERS = (
+    "ui-actions.csv",
+    "ui-wiring-check.json",
+    "frontend-conventions.md",
+)
 
 
 def build_skeleton(
     root: Path,
     step_id: str,
     change_id: str | None = None,
+    *,
+    with_methods: bool = False,
 ) -> tuple[dict, str]:
     stages_doc = _load_json(root / STAGES_REL)
     contract = _load_json(root / CONTRACTS_REL)
@@ -75,14 +100,16 @@ def build_skeleton(
     ev_scope = effective_cid if scope == "change" else "project"
     default_out_rel = f"workflow/evidence/{ev_scope}/{sid}.json"
 
-    gov_profile = gm.get_governance_profile(root)
+    ui_ctx = gm.resolve_ui_context(root, effective_cid)
     try:
         layout_strategy = gm.strategy(root=root)
     except RuntimeError:
         layout_strategy = "none"
 
-    declared = _extract_declared_outputs(contract, step_num, effective_cid)
+    declared = _extract_declared_outputs(contract, step_num, effective_cid, field="outputs")
+    optional_declared = _extract_declared_outputs(contract, step_num, effective_cid, field="optional_outputs")
     outputs_list = []
+    added_paths: set[str] = set()
     added_consolidated: set[str] = set()
     for rel in declared:
         target = root / rel
@@ -91,16 +118,18 @@ def build_skeleton(
         else:
             exists = target.is_file()
         if exists:
+            added_paths.add(rel)
             outputs_list.append({
                 "path": rel,
                 "status": "created",
                 "required": True,
             })
-        elif gov_profile == "lite" and gm.lite_consolidated_replacement(rel, root):
-            rep = gm.lite_consolidated_replacement(rel, root)
+        elif gm.consolidated_replacement(rel, root):
+            rep = gm.consolidated_replacement(rel, root)
             assert rep is not None
-            if rep not in added_consolidated:
+            if rep not in added_consolidated and rep not in added_paths:
                 added_consolidated.add(rep)
+                added_paths.add(rep)
                 outputs_list.append({
                     "path": rep,
                     "status": "created",
@@ -110,14 +139,44 @@ def build_skeleton(
                 "path": rel,
                 "status": "n/a",
                 "required": False,
-                "waiver_reason": f"consolidated into {rep} under governance_profile=lite",
+                "waiver_reason": f"consolidated into {rep} under unified governance",
             })
-        elif gov_profile == "lite" and gm.is_lite_optional_path(rel):
+        elif gm.split_replacement_satisfied(rel, root):
+            splits = gm.split_replacement_satisfied(rel, root)
+            for sp in splits:
+                if sp not in added_paths:
+                    added_paths.add(sp)
+                    outputs_list.append({
+                        "path": sp,
+                        "status": "created",
+                        "required": True,
+                    })
             outputs_list.append({
                 "path": rel,
                 "status": "n/a",
                 "required": False,
-                "waiver_reason": "optional in governance_profile=lite",
+                "waiver_reason": f"satisfied by split baseline files ({', '.join(splits)})",
+            })
+        elif gm.is_optional_artifact_path(rel):
+            outputs_list.append({
+                "path": rel,
+                "status": "n/a",
+                "required": False,
+                "waiver_reason": "optional under unified governance",
+            })
+        elif not ui_ctx["has_visual_design"] and any(m in rel for m in VISUAL_UI_MARKERS):
+            outputs_list.append({
+                "path": rel,
+                "status": "n/a",
+                "required": False,
+                "waiver_reason": f"not applicable under ui_mode={ui_ctx['effective_ui_mode']}",
+            })
+        elif not ui_ctx["has_frontend_ui"] and any(m in rel for m in FRONTEND_UI_MARKERS):
+            outputs_list.append({
+                "path": rel,
+                "status": "n/a",
+                "required": False,
+                "waiver_reason": f"not applicable under ui_mode={ui_ctx['effective_ui_mode']}",
             })
         elif layout_strategy in ("footprint", "none") and (
             rel.endswith("capabilities.csv") or rel.endswith("modules.csv")
@@ -133,6 +192,22 @@ def build_skeleton(
                 "path": rel,
                 "status": "pending",
                 "required": True,
+            })
+    # Include opt-in / legacy split outputs ONLY when actually created on disk (avoid N/A spam).
+    for rel in optional_declared:
+        if rel in added_paths:
+            continue
+        target = root / rel
+        if rel.endswith("/"):
+            exists = target.is_dir() and any(f.is_file() for f in target.rglob("*"))
+        else:
+            exists = target.is_file()
+        if exists:
+            added_paths.add(rel)
+            outputs_list.append({
+                "path": rel,
+                "status": "created",
+                "required": False,
             })
 
     # Discover existing *.log files in the stage evidence directory
@@ -150,10 +225,10 @@ def build_skeleton(
                 "log": rel_log,
             })
 
-    # Pre-fill required/advisory method_policy skills (skipped in lite profile)
+    # Method-evidence blocks are opt-in under unified governance; pass --with-methods to pre-fill stubs.
     policy = (contract.get("method_policy") or {}).get(sid) or {}
     methods_list = []
-    if gov_profile != "lite":
+    if with_methods:
         for spec in policy.get("required") or []:
             if not isinstance(spec, dict) or not spec.get("skill"):
                 continue
@@ -191,11 +266,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", default=None, help="Output JSON path (default: workflow/evidence/<scope>/<step>.json)")
     parser.add_argument("--root", type=Path, default=None, help="Project root (default: repository root)")
     parser.add_argument("--force", action="store_true", help="Overwrite an existing evidence file")
+    parser.add_argument("--with-methods", action="store_true", help="Pre-fill optional method_policy stubs")
     args = parser.parse_args(argv)
 
     base = args.root.resolve() if args.root is not None else ROOT
     try:
-        doc, default_rel = build_skeleton(base, args.step, args.change_id)
+        doc, default_rel = build_skeleton(base, args.step, args.change_id, with_methods=args.with_methods)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

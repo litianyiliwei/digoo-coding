@@ -8,15 +8,15 @@
 
 ## 1. What Is a Change
 
-A Change is one independently acceptable business capability that forms a demonstrable vertical slice along "entry → behavior → result"; it is not an architecture layer, a batch of pages, a refactor, or a set of technical tasks.
+A Change is one independently acceptable business capability or **cohesive domain milestone** that forms a demonstrable vertical slice along "entry → behavior → result" (typically 2–5 milestone-sized Changes for a medium system, rather than 15–20 tiny page-by-page slices); it is not an architecture layer, an unverified refactor, or an untestable technical task list.
 
 ## 2. Slicing Budget
 
 | Dimension | Suggested limit | When exceeded |
 |---|---|---|
-| Observable business capability | 1 | Split |
-| Key AC | 12 | Split or phase |
-| Roles involved | 3 | Check whether it crosses permission domains; split if necessary |
+| Cohesive business capability / domain milestone | 1–3 closely related capabilities in one milestone | Split into separate milestones |
+| Key AC | 30 | Split or record `Budget exception: <approver> — <reason>` |
+| Roles involved | 5 | Check whether it crosses permission domains; split if necessary |
 | Cross-domain dependencies | 2 | Build the dependency Change first or narrow the scope |
 | New public contracts | 0 | Go through a baseline change/ADR first |
 

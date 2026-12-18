@@ -43,14 +43,11 @@ IO = base / 'io-catalog.csv'
 TRACE = change_dir / 'traceability.csv'
 
 errors, warnings = [], []
-profile = gm.get_governance_profile(ROOT)
-if profile == 'lite':
-    required_cols = ['test_id', 'level', 'ac_ids', 'steps', 'expected', 'fakes_env',
-                     'manual_reason', 'automation', 'status']
-else:
-    required_cols = ['test_id', 'level', 'ac_ids', 'page_ids', 'block_ids', 'api_ids', 'io_ids',
-                     'preconditions', 'data', 'steps', 'expected', 'failure_injection', 'fakes_env',
-                     'manual_reason', 'automation', 'status', 'notes']
+# Unified governance uses the compact test-case schema; extra traceability columns
+# (page_ids, block_ids, api_ids, io_ids, preconditions, failure_injection, notes)
+# are validated whenever present.
+required_cols = ['test_id', 'level', 'ac_ids', 'steps', 'expected', 'fakes_env',
+                 'manual_reason', 'automation', 'status']
 if not TEST.is_file():
     print(f'ERROR: missing test-case matrix: {TEST.relative_to(ROOT)}')
     print('Stage 07 must produce design/test-cases.csv (TEST IDs mapped to AC/PAGE/BLOCK/API/IO).')
@@ -68,10 +65,7 @@ if not rows:
     sys.exit(1)
 
 VALID_STATUS = {'planned', 'covered', 'passed', 'failed', 'n/a', 'gap', 'blocked'}
-if profile == 'lite':
-    required_fields = ['test_id', 'level', 'ac_ids', 'steps', 'expected', 'fakes_env', 'automation', 'status']
-else:
-    required_fields = ['test_id', 'level', 'ac_ids', 'preconditions', 'steps', 'expected', 'failure_injection', 'fakes_env', 'automation', 'status']
+required_fields = ['test_id', 'level', 'ac_ids', 'steps', 'expected', 'fakes_env', 'automation', 'status']
 seen = {}
 def split_ids(value):
     return [x.strip() for x in re.split(r'[;,，；、\s]+', value or '') if x.strip() and x.strip().upper() != 'N/A']
@@ -116,11 +110,11 @@ extra_acs = sorted(covered_acs - acs) if acs else []
 if extra_acs:
     errors.append('AC coverage: test cases reference unknown AC(s): ' + ', '.join(extra_acs))
 
-# Page coverage: every PAGE frozen in 06 figma-audit.md must appear in at
-# least one test case.
-pages = set()
-if AUDIT.is_file():
-    pages = set(re.findall(r'PAGE-\d{3}', AUDIT.read_text(encoding='utf-8')))
+# Page coverage: every declared UI PAGE (from 06 figma-audit.md for design-first,
+# and/or 07 design.md + ui-actions.csv for requirements-direct / mixed) must appear
+# in at least one test case.
+ui_ctx = gm.resolve_ui_context(ROOT, change)
+pages = set(ui_ctx.get('all_pages') or [])
 covered_pages = set()
 for row in rows:
     covered_pages.update(split_ids(row.get('page_ids')))
@@ -128,7 +122,7 @@ for pid in sorted(pages - covered_pages):
     errors.append(f'UI coverage: {pid} has no test case/page_ids entry')
 extra_pages = sorted(covered_pages - pages) if pages else []
 if extra_pages:
-    errors.append('UI coverage: test cases reference PAGE(s) outside the frozen figma-audit PAGE list: ' + ', '.join(extra_pages))
+    errors.append('UI coverage: test cases reference PAGE(s) outside the declared PAGE list: ' + ', '.join(extra_pages))
 
 # Block coverage: every BLOCK in block-inventory.csv must appear in at least one test case.
 BLOCK = base / 'block-inventory.csv'
@@ -228,7 +222,8 @@ if INTERFACE.is_file():
         errors.append(f'Interface coverage: test case references unknown interface {iid}')
 
 
-# Traceability: TEST IDs must appear in the single aggregate traceability.csv (optional in lite).
+# Traceability: opt-in under unified governance; when traceability.csv exists,
+# every TEST ID must be linked in it.
 if TRACE.is_file():
     trace_ids = set()
     with TRACE.open(newline='', encoding='utf-8-sig') as f:
@@ -238,8 +233,6 @@ if TRACE.is_file():
     for tid in sorted(seen):
         if tid not in trace_ids:
             errors.append(f'traceability: {tid} is not linked in traceability.csv')
-elif profile != 'lite':
-    errors.append('missing traceability.csv; TEST IDs must be linked in the aggregate traceability')
 
 if errors:
     for e in errors: print('ERROR:', e)

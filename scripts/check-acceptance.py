@@ -64,25 +64,17 @@ for line_no, cells in rows:
     if not reviewer or reviewer.lower() in {"todo", "tbd", "pending"}:
         errors.append(f"Line {line_no}: reviewer is required.")
 
-# UI-bearing Changes require a signed per-PAGE live acceptance table.
+# UI-bearing Changes require a signed per-PAGE live acceptance table across ALL
+# frontend UI modes (design-first, requirements-direct, mixed).
 base = ROOT / "openspec/changes" / change_id / "design"
-audit = base / "figma-audit.md"
-ui_change = False
-expected_pages = []
-if audit.is_file():
-    audit_text = audit.read_text(encoding="utf-8")
-    ui_change = not re.search(r"^- (?:设计来源状态|Design source status)[:：]\s*N/A\s*$", audit_text, re.M)
-    start = audit_text.find("## PAGE 与节点")
-    if start < 0:
-        start = audit_text.find("## PAGEs and Nodes")
-    if start < 0:
-        start = audit_text.find("## 页面覆盖")
-    if start >= 0:
-        endsec = audit_text.find("\n## ", start + 1)
-        expected_pages = sorted(set(re.findall(
-            r"PAGE-\d{3}", audit_text[start:endsec if endsec >= 0 else len(audit_text)])))
+ui_ctx = gm.resolve_ui_context(ROOT, change_id)
+has_frontend_ui = bool(ui_ctx.get("has_frontend_ui"))
+has_visual_design = bool(ui_ctx.get("has_visual_design"))
+design_first_pages = set(ui_ctx.get("design_first_pages") or [])
+direct_pages = set(ui_ctx.get("direct_pages") or [])
+expected_all_pages = list(ui_ctx.get("all_pages") or [])
 
-if ui_change:
+if has_frontend_ui:
     if "## UI acceptance" not in text:
         errors.append("UI Change acceptance evidence missing section: ## UI acceptance")
     else:
@@ -102,6 +94,11 @@ if ui_change:
         if not ui_rows:
             errors.append("## UI acceptance must contain per-PAGE rows")
         allowed_ui = {"accepted", "approved", "pass", "passed", "approved deviation", "deviation approved", "deviation_approved"}
+        allowed_methods = {
+            "机器证据签收", "并排核对", "功能验收", "原型核对",
+            "machine evidence sign-off", "side-by-side verification",
+            "functional verification", "prototype review",
+        }
         covered = set()
         for cells in ui_rows:
             while len(cells) < 7:
@@ -110,50 +107,68 @@ if ui_change:
             covered.add(pid)
             if cells[1].lower() not in allowed_ui:
                 errors.append(f"UI acceptance {pid}: result must be ACCEPTED/DEVIATION_APPROVED")
-            if not cells[2] or not re.search(r"\d+\s*:\s*\d+|[A-Za-z_][A-Za-z0-9_.:-]+", cells[2]):
-                errors.append(f"UI acceptance {pid}: design source reference (HTML data-node-id or Figma node) is required")
+            if not cells[2] or cells[2].lower() in {"todo", "tbd", "pending"}:
+                errors.append(f"UI acceptance {pid}: design/source reference (e.g. prototype ref, node ID, or requirements-direct) is required")
             if not cells[3] or cells[3].lower() in {"todo", "tbd", "pending"}:
                 errors.append(f"UI acceptance {pid}: a live system entry (URL or route) is required")
             method = cells[5].strip()
-            if method not in {"机器证据签收", "并排核对", "machine evidence sign-off", "side-by-side verification"}:
-                errors.append(f"UI acceptance {pid}: acceptance method must be machine evidence sign-off or side-by-side verification (机器证据签收/并排核对)")
+            if method.lower() not in allowed_methods and method not in allowed_methods:
+                errors.append(
+                    f"UI acceptance {pid}: acceptance method must be one of "
+                    "功能验收/并排核对/原型核对/机器证据签收 (functional verification / side-by-side verification / prototype review / machine evidence sign-off)"
+                )
             deviation = cells[4].strip()
             if deviation and deviation.lower() not in {"-", "—", "无", "n/a", "none"}:
-                if "审批" not in deviation and "approver" not in deviation.lower() and cells[1].lower() not in {"approved deviation", "deviation approved", "deviation_approved"}:
+                if (
+                    "审批" not in deviation
+                    and "approver" not in deviation.lower()
+                    and "approved by" not in deviation.lower()
+                    and cells[1].lower() not in {"approved deviation", "deviation approved", "deviation_approved"}
+                ):
                     errors.append(f"UI acceptance {pid}: recorded deviation must name the approver")
             if not cells[6] or cells[6].lower() in {"todo", "tbd", "pending"}:
                 errors.append(f"UI acceptance {pid}: reviewer is required")
-        for pid in expected_pages:
+        for pid in expected_all_pages:
             if pid not in covered:
                 errors.append(f"UI acceptance missing PAGE: {pid}")
 
-    # Machine UI geometry fidelity evidence MUST exist and PASS before human sign-off
-    # for every UI Change (both lite and standard profiles).
-    indep_layout = base / "evidence/independent-figma-layout-check.json"
-    layout_check = indep_layout if indep_layout.is_file() else (base / "evidence/figma-layout-check.json")
-    if not layout_check.is_file():
+    # Advisory visual geometry evidence from Stage 09 (non-blocking reference for human acceptance).
+    advisories = []
+    if has_visual_design:
+        indep_layout = base / "evidence/independent-figma-layout-check.json"
+        layout_check = indep_layout if indep_layout.is_file() else (base / "evidence/figma-layout-check.json")
+        if layout_check.is_file():
+            try:
+                evidence = json.loads(layout_check.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                advisories.append(f"advisory {layout_check.name} is invalid JSON: {exc}")
+                evidence = {}
+            if evidence and evidence.get("result") != "PASS":
+                advisories.append(
+                    f"advisory {layout_check.name} reported result={evidence.get('result')!r} "
+                    "(non-blocking; final sign-off belongs to human acceptance)"
+                )
+
+    # Behavioral UI wiring evidence MUST exist and PASS for ALL frontend UI Changes
+    # (design-first, requirements-direct, and mixed).
+    indep_wiring = base / "evidence/independent-ui-wiring-check.json"
+    wiring_check = indep_wiring if indep_wiring.is_file() else (base / "evidence/ui-wiring-check.json")
+    if not wiring_check.is_file():
         errors.append(
-            "UI acceptance requires evidence/independent-figma-layout-check.json "
-            "(or evidence/figma-layout-check.json; mandatory in both lite and standard)"
+            "UI acceptance requires evidence/independent-ui-wiring-check.json "
+            "(or evidence/ui-wiring-check.json) with verdict PASS for frontend UI pages"
         )
     else:
         try:
-            evidence = json.loads(layout_check.read_text(encoding="utf-8"))
+            wdoc = json.loads(wiring_check.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
-            errors.append(f"figma-layout-check.json is invalid JSON: {exc}")
-            evidence = {}
-        if evidence:
-            if evidence.get("result") != "PASS":
-                errors.append("figma-layout-check.json result is not PASS")
-            pages = {p.get("page_id"): p for p in evidence.get("pages", [])}
-            for pid in expected_pages:
-                page = pages.get(pid)
-                if not page or page.get("result") != "PASS":
-                    errors.append(f"{pid}: figma-layout-check.json is missing or not PASS")
-                elif page.get("missing_elements"):
-                    errors.append(f"{pid}: figma-layout-check.json has missing elements")
-                elif page.get("max_delta_px", 0) > page.get("tolerance_px", 0):
-                    errors.append(f"{pid}: figma-layout-check.json max delta exceeds tolerance")
+            errors.append(f"{wiring_check.name} is invalid JSON: {exc}")
+            wdoc = {}
+        if wdoc and wdoc.get("verdict") != "PASS":
+            errors.append(f"{wiring_check.name} verdict is not PASS: {wdoc.get('verdict')!r}")
+
+    for a in advisories:
+        print("WARN (advisory):", a)
 
 if errors:
     for e in errors:

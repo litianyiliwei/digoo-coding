@@ -200,21 +200,22 @@ def build_bundle(
             "log": _rel(indep_test_path, base),
         })
 
-    # 3. UI layout checks (HTML SSOT)
-    ui_change = _is_ui_change(design_dir)
+    # 3. Advisory visual UI checks (Stage 09 non-blocking reference only:
+    # check-figma-layout.py & check-design-tokens.py NEVER block overall_pass).
+    ui_ctx = gm.resolve_ui_context(base, change_id)
+    has_frontend_ui = bool(ui_ctx.get("has_frontend_ui"))
+    has_visual_design = bool(ui_ctx.get("has_visual_design"))
     layout_checks: list[dict] = []
-    layout_ok = True
+    advisory_ui_checks: dict[str, dict] = {}
     indep_layout_path = ev_dir / "independent-figma-layout-check.json"
     layout_path = indep_layout_path if indep_layout_path.is_file() else (ev_dir / "figma-layout-check.json")
-    layout_doc = _load_json(layout_path) if ui_change else None
-    if ui_change:
+    layout_doc = _load_json(layout_path) if layout_path.is_file() else None
+    if has_visual_design or layout_doc:
         if layout_doc and isinstance(layout_doc.get("pages"), list):
             for p in layout_doc["pages"]:
                 if not isinstance(p, dict):
                     continue
-                res = str(p.get("result") or "FAIL")
-                if res != "PASS":
-                    layout_ok = False
+                res = str(p.get("result") or "WARN")
                 layout_checks.append({
                     "page_id": str(p.get("page_id") or ""),
                     "element_count": int(p.get("element_count") or 0),
@@ -224,20 +225,45 @@ def build_bundle(
                     "result": res,
                     "evidence": _rel(layout_path, base),
                 })
-            if layout_doc.get("result") != "PASS":
-                layout_ok = False
+            layout_status = "PASS" if layout_doc.get("result") == "PASS" and all(c["result"] == "PASS" for c in layout_checks) else "WARN"
+            advisory_ui_checks["figma_layout"] = {
+                "mode": "advisory",
+                "status": layout_status,
+                "evidence": _rel(layout_path, base),
+                "summary": f"{len(layout_checks)} page(s) measured; result={layout_doc.get('result', layout_status)}",
+            }
         else:
-            layout_ok = False
+            advisory_ui_checks["figma_layout"] = {
+                "mode": "advisory",
+                "status": "SKIPPED",
+                "reason": "no figma-layout-check.json generated (opt-in visual geometry check)",
+            }
+        tokens_path = ev_dir / "design-tokens-check.json"
+        tokens_doc = _load_json(tokens_path) if tokens_path.is_file() else None
+        if tokens_doc:
+            tok_res = str(tokens_doc.get("result") or tokens_doc.get("verdict") or "WARN").upper()
+            advisory_ui_checks["design_tokens"] = {
+                "mode": "advisory",
+                "status": "PASS" if tok_res == "PASS" else "WARN",
+                "evidence": _rel(tokens_path, base),
+                "summary": str(tokens_doc.get("summary") or f"result={tok_res}"),
+            }
+        else:
+            advisory_ui_checks["design_tokens"] = {
+                "mode": "advisory",
+                "status": "SKIPPED",
+                "reason": "no design-tokens-check.json generated (run check-stage.py --step 09 --tokens <file> optionally)",
+            }
 
-    # 4. Wiring, field consistency & static checks (support lite fingerprint reuse)
-    def _build_check_block(indep_name: str, builder_name: str) -> tuple[dict | None, bool]:
+    # 4. Wiring, field consistency & static checks (unified governance allows diff_sha256 fingerprint reuse)
+    def _build_check_block(indep_name: str, builder_name: str, *, required: bool = False) -> tuple[dict | None, bool]:
         ip = ev_dir / indep_name
         bp = ev_dir / builder_name
         if ip.is_file():
             doc = _load_json(ip) or {}
             ok = doc.get("verdict") == "PASS"
             return {"result": doc.get("verdict", "FAIL"), "evidence": _rel(ip, base)}, ok
-        if profile == "lite" and bp.is_file() and diff_sha:
+        if bp.is_file() and diff_sha:
             doc = _load_json(bp) or {}
             ok = doc.get("verdict") == "PASS"
             return {
@@ -246,9 +272,13 @@ def build_bundle(
                 "fingerprint_verified": True,
                 "diff_sha256": diff_sha,
             }, ok
-        return None, True
+        return None, (not required)
 
-    ui_wiring_block, ui_wiring_ok = _build_check_block("independent-ui-wiring-check.json", "ui-wiring-check.json") if ui_change else (None, True)
+    ui_wiring_block, ui_wiring_ok = (
+        _build_check_block("independent-ui-wiring-check.json", "ui-wiring-check.json", required=True)
+        if has_frontend_ui
+        else (None, True)
+    )
     backend_wiring_block, backend_wiring_ok = _build_check_block("independent-backend-wiring-check.json", "backend-wiring-check.json")
     field_block, field_ok = _build_check_block("independent-field-consistency-check.json", "field-consistency-check.json")
 
@@ -259,7 +289,7 @@ def build_bundle(
         gates_sha = hashlib.sha256(gates_path.read_bytes()).hexdigest()
         indep_static = ev_dir / "static-analysis-independent.json"
         b_static = ev_dir / "static-analysis.json"
-        use_fp = (not indep_static.is_file()) and profile == "lite" and b_static.is_file() and bool(diff_sha)
+        use_fp = (not indep_static.is_file()) and b_static.is_file() and bool(diff_sha)
         static_src = indep_static if indep_static.is_file() else (b_static if use_fp else None)
         if static_src:
             sdoc = _load_json(static_src) or {}
@@ -296,7 +326,6 @@ def build_bundle(
         and all_ac_pass
         and test_exec_ok
         and all(t.get("exit_code") == 0 for t in test_runs)
-        and layout_ok
         and ui_wiring_ok
         and backend_wiring_ok
         and field_ok
@@ -324,8 +353,10 @@ def build_bundle(
             "result": test_exec.get("verdict", "FAIL"),
             "evidence": _rel(indep_test_path, base),
         }
-    if ui_change:
+    if layout_checks:
         doc["layout_checks"] = layout_checks
+    if advisory_ui_checks:
+        doc["advisory_ui_checks"] = advisory_ui_checks
     if ui_wiring_block is not None:
         doc["ui_wiring_check"] = ui_wiring_block
     if backend_wiring_block is not None:
@@ -350,7 +381,7 @@ def build_bundle(
         "",
         "## 1. Verification Scope and Input Versions",
         "",
-        f"- Profile: `{profile}` | Code Review: `design/evidence/code-review.md` | Machine JSON: `design/evidence/independent-verification.json`",
+        f"- Profile: `{profile}` | UI mode: `{ui_ctx['effective_ui_mode']}` | Code Review: `design/evidence/code-review.md` | Machine JSON: `design/evidence/independent-verification.json`",
         "",
         "## 2. Acceptance Criteria Verification",
         "",
@@ -383,19 +414,31 @@ def build_bundle(
             fp_tag = " (fingerprint_verified)" if sc.get("fingerprint_verified") else ""
             md_lines.append(f"| {sc['stack_id']} | {sc['tool']} | {sc['exit_code']} | {sc['result']}{fp_tag} | `{sc['evidence']}` |")
 
-    if ui_change:
+    if advisory_ui_checks or layout_checks:
         md_lines.extend([
             "",
-            "## UI Consistency Verification (HTML SSOT)",
+            "## UI Visual Reference Checks (Advisory / Non-Blocking)",
             "",
-            "| PAGE | Asserted Elements | Max Deviation | Missing | Verdict | Evidence |",
-            "|---|---:|---|---|---|",
         ])
-        for lc in layout_checks:
-            missing = ", ".join(lc["missing_elements"]) if lc["missing_elements"] else "None"
-            md_lines.append(
-                f"| {lc['page_id']} | {lc['element_count']} | {lc['max_delta_px']}px / tol {lc['tolerance_px']}px | {missing} | {lc['result']} | `{lc['evidence']}` |"
-            )
+        if advisory_ui_checks:
+            md_lines.extend([
+                "| Check | Status | Details |",
+                "|---|---|---|",
+            ])
+            for key, item in advisory_ui_checks.items():
+                detail = str(item.get("summary") or item.get("reason") or item.get("evidence") or "—")
+                md_lines.append(f"| `{key}` | {item.get('status', 'SKIPPED')} | {detail} |")
+        if layout_checks:
+            md_lines.extend([
+                "",
+                "| PAGE | Asserted Elements | Max Deviation | Missing | Advisory Result | Evidence |",
+                "|---|---:|---|---|---|---|",
+            ])
+            for lc in layout_checks:
+                missing = ", ".join(lc["missing_elements"]) if lc["missing_elements"] else "None"
+                md_lines.append(
+                    f"| {lc['page_id']} | {lc['element_count']} | {lc['max_delta_px']}px / tol {lc['tolerance_px']}px | {missing} | {lc['result']} | `{lc['evidence']}` |"
+                )
 
     md_lines.extend([
         "",

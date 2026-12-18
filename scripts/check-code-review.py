@@ -313,109 +313,39 @@ for row in rows:
     if any(c.lower() in {"todo", "tbd", "pending", "open"} for c in cells):
         errors.append(f"finding row contains unresolved placeholder: {row}")
 
-# UI Changes must carry machine-readable runtime geometry evidence and a human summary.
-if ui_change():
-    expected_pages = page_ids()
-    # Machine UI geometry fidelity (figma-layout-check.json) is ALWAYS HARD for UI Changes
-    # (both lite and standard). Only the hand-copied Markdown ## UI fidelity table is optional
-    # in lite (validated if written).
-    require_ui_table = (profile != "lite") or ("## UI fidelity" in text)
-    if require_ui_table and "## UI fidelity" not in text:
-        errors.append("UI Change must include a ## UI fidelity section in code-review.md")
-    elif require_ui_table:
-        start_ui = text.find("## UI fidelity")
-        end_ui = text.find("\n## ", start_ui + len("## UI fidelity"))
-        ui_section = text[start_ui:end_ui if end_ui >= 0 else len(text)]
-        ui_rows = []
-        for line in ui_section.splitlines():
-            stripped = line.strip()
-            if not stripped.startswith("|"):
-                continue
-            if re.match(r"^\|[\s:|-]+\|$", stripped):
-                continue
-            head = [c.strip() for c in stripped.strip("|").split("|")]
-            if head and head[0] == "PAGE":
-                continue
-            ui_rows.append(stripped)
-        allowed_ui_status = {"pass", "fixed", "approved", "deviation_approved", "accepted"}
-        covered = set()
-        for row in ui_rows:
-            cells = [c.strip() for c in row.strip("|").split("|")]
-            if len(cells) < 6 or any(not c for c in cells[:6]):
-                errors.append(f"UI fidelity row is incomplete: {row}")
-                continue
-            page = re.search(r"PAGE-\d{3}", cells[0])
-            if not page:
-                errors.append(f"UI fidelity row missing PAGE id: {row}")
-                continue
-            pid = page.group(0)
-            if expected_pages and pid not in expected_pages:
-                errors.append(f"UI fidelity row references unknown PAGE: {pid}")
-            covered.add(pid)
-            if not re.search(r"\d+\s*:\s*\d+|[A-Za-z_][A-Za-z0-9_.:-]+", cells[1]):
-                errors.append(f"UI fidelity row missing design source reference (HTML data-node-id or Figma node): {row}")
-            if "figma-layout-check.json" not in cells[3] or not resolve_artifact(
-                    (re.findall(r"`([^`]+)`", cells[3]) or [cells[3]])[0]):
-                errors.append(f"UI fidelity row missing existing figma-layout-check.json evidence: {row}")
-            status = cells[5].lower()
-            if status not in allowed_ui_status:
-                errors.append(f"UI fidelity conclusion must be PASS/FIXED/APPROVED/DEVIATION_APPROVED; got {cells[5]!r}")
-            differences = cells[4].strip()
-            benign = {"", "-", "—", "无", "n/a", "none"}
-            if differences.lower() not in benign and status != "deviation_approved":
-                errors.append(f"UI fidelity row records a difference but is not DEVIATION_APPROVED: {row}")
-            if status == "deviation_approved":
-                approver = cells[6] if len(cells) > 6 else ""
-                if not approver and "审批人" not in cells[4] and "approver" not in cells[4].lower():
-                    errors.append(f"DEVIATION_APPROVED row must name the approver: {row}")
-            if any(c.lower() in {"todo", "tbd", "pending", "open"} for c in cells):
-                errors.append(f"UI fidelity row contains unresolved placeholder: {row}")
-        if expected_pages:
-            for pid in expected_pages:
-                if pid not in covered:
-                    errors.append(f"UI fidelity missing PAGE row: {pid}")
+ui_ctx = gate_common.resolve_ui_context(root, change)
+has_frontend_ui = bool(ui_ctx.get("has_frontend_ui"))
+has_visual_design = bool(ui_ctx.get("has_visual_design"))
+expected_design_pages = list(ui_ctx.get("design_first_pages") or [])
 
-    # Primary machine gate: runtime geometry evidence MUST exist and PASS for every UI Change.
-    if not layout_check_path.is_file():
-        errors.append("UI Change requires design/evidence/figma-layout-check.json "
-                      "(run scripts/check-figma-layout.py; mandatory in both lite and standard)")
-    else:
-        try:
-            evidence = json.loads(layout_check_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            errors.append(f"figma-layout-check.json is invalid JSON: {exc}")
-            evidence = {}
-        if evidence:
-            if evidence.get("change_id") != change:
-                errors.append(f"figma-layout-check.json change_id {evidence.get('change_id')!r} != {change!r}")
-            if evidence.get("result") != "PASS":
-                errors.append("figma-layout-check.json result is not PASS")
-            evidence_pages = {p.get("page_id"): p for p in evidence.get("pages", [])}
-            for pid in expected_pages:
-                page = evidence_pages.get(pid)
-                if not page:
-                    errors.append(f"figma-layout-check.json covers no PAGE {pid}")
-                    continue
-                if page.get("result") != "PASS":
-                    errors.append(f"{pid}: figma-layout-check.json result is not PASS")
-                if page.get("missing_elements"):
-                    errors.append(f"{pid}: missing asserted elements: {page['missing_elements']}")
-                max_delta = page.get("max_delta_px")
-                tolerance = page.get("tolerance_px")
-                if not isinstance(max_delta, (int, float)) or not isinstance(tolerance, (int, float)):
-                    errors.append(f"{pid}: figma-layout-check.json needs numeric max_delta_px/tolerance_px")
-                elif max_delta > tolerance:
-                    errors.append(f"{pid}: max geometry delta {max_delta}px exceeds tolerance {tolerance}px")
-                if not page.get("element_count"):
-                    errors.append(f"{pid}: figma-layout-check.json asserted zero elements")
+# Visual UI geometry fidelity (figma-layout-check.json / ## UI fidelity) is a
+# non-blocking advisory visual check in Stage 09 rather than a hard code-review blocker.
+advisories: list[str] = []
+if has_visual_design and layout_check_path.is_file():
+    try:
+        evidence = json.loads(layout_check_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        advisories.append(f"advisory {layout_check_path.name} is invalid JSON: {exc}")
+        evidence = {}
+    if evidence and evidence.get("result") != "PASS":
+        advisories.append(
+            f"advisory {layout_check_path.name} reported result={evidence.get('result')!r} "
+            "(non-blocking; surface visual diffs to Stage 10 human acceptance)"
+        )
 
+# Behavioral UI gate applies to ALL frontend UI Changes (design-first, requirements-direct, mixed).
+if has_frontend_ui:
     if not (base / "ui-actions.csv").is_file():
         errors.append(
             f"UI Change requires design/ui-actions.csv: openspec/changes/{change}/design/ui-actions.csv"
         )
+    wiring_path = base / "evidence/ui-wiring-check.json"
+    indep_wiring = base / "evidence/independent-ui-wiring-check.json"
+    if not wiring_path.is_file() and indep_wiring.is_file():
+        wiring_path = indep_wiring
     validate_machine_evidence(
-        base / "evidence/ui-wiring-check.json",
-        "ui-wiring-check.json",
+        wiring_path,
+        wiring_path.name,
         change,
         text,
         errors,
@@ -464,10 +394,8 @@ if gates_path.is_file():
                             and tool.get("mode") == "blocking"):
                         blocking.add((stack["id"], tool["id"]))
 
-    if profile != "lite" and "## Static analysis" not in text:
-        errors.append(f"{GATES_REL} exists but code-review.md is missing the ## Static analysis section")
-        section = ""
-    elif "## Static analysis" in text:
+    has_static_section = "## Static analysis" in text
+    if has_static_section:
         start_static = text.find("## Static analysis")
         end_static = text.find("\n## ", start_static + len("## Static analysis"))
         section = text[start_static:end_static if end_static >= 0 else len(text)]
@@ -514,7 +442,9 @@ if gates_path.is_file():
                                 f"blocking gate {stack_id}/{tool_id}: evidence exit_code is "
                                 f"{result.get('exit_code')!r}, expected 0"
                             )
-                    if profile != "lite" and not any(
+                    # Prose ## Static analysis table is opt-in under unified governance,
+                    # but strictly validated whenever written in code-review.md.
+                    if has_static_section and not any(
                         static_line_reports(line, stack_id, tool_id)
                         for line in section_lines
                     ):
@@ -554,24 +484,24 @@ OSS_HEADING_RE = re.compile(
 OSS_NONE_RE = re.compile(r"^(?:-\s*)?(?:N/A|NONE|无|不适用)\b", re.I)
 OSS_URL_RE = re.compile(r"https?://[^\s|\])>]+")
 
+# Opt-in under unified governance: strictly validated whenever written, skipped when omitted.
 oss_match = OSS_HEADING_RE.search(text)
-if profile != "lite":
-    if not oss_match:
-        errors.append("missing section: ## Open-Source Implementation References / ## 开源实现参考")
-    else:
-        oss_start = oss_match.end()
-        next_h2 = re.search(r"(?m)^##\s+", text[oss_start:])
-        oss_raw = text[oss_start:oss_start + next_h2.start()] if next_h2 else text[oss_start:]
-        oss_body = "\n".join(line for line in oss_raw.splitlines() if not line.lstrip().startswith(">")).strip()
-        if not oss_body:
-            errors.append("## Open-Source Implementation References is empty; record real https?:// repository URLs or NONE + reason")
-        elif OSS_NONE_RE.match(oss_body):
-            reason_tail = OSS_NONE_RE.sub("", oss_body, count=1).strip(" :：-—+＋()（）\n\t")
-            if not reason_tail:
-                errors.append("## Open-Source Implementation References uses NONE/N/A without a reason")
-        elif not OSS_URL_RE.search(oss_body):
-            errors.append("## Open-Source Implementation References must include at least one real https?:// repository URL or write NONE + reason")
+if oss_match:
+    oss_start = oss_match.end()
+    next_h2 = re.search(r"(?m)^##\s+", text[oss_start:])
+    oss_raw = text[oss_start:oss_start + next_h2.start()] if next_h2 else text[oss_start:]
+    oss_body = "\n".join(line for line in oss_raw.splitlines() if not line.lstrip().startswith(">")).strip()
+    if not oss_body:
+        errors.append("## Open-Source Implementation References is empty; record real https?:// repository URLs or NONE + reason")
+    elif OSS_NONE_RE.match(oss_body):
+        reason_tail = OSS_NONE_RE.sub("", oss_body, count=1).strip(" :：-—+＋()（）\n\t")
+        if not reason_tail:
+            errors.append("## Open-Source Implementation References uses NONE/N/A without a reason")
+    elif not OSS_URL_RE.search(oss_body):
+        errors.append("## Open-Source Implementation References must include at least one real https?:// repository URL or write NONE + reason")
 
+for a in advisories:
+    print("WARN (advisory):", a)
 if errors:
     for e in errors:
         print("ERROR:", e)

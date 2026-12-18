@@ -58,12 +58,15 @@ class CheckStageTests(unittest.TestCase):
             write_layout(root, "footprint")
             cdir = root / "openspec" / "changes" / "demo"
             (cdir / "api").mkdir(parents=True, exist_ok=True)
+            (cdir / "design").mkdir(parents=True, exist_ok=True)
             (cdir / "api" / "openapi.yaml").write_text("openapi: 3.1.0\npaths: {}\n", encoding="utf-8")
+            (cdir / "design" / "user-stories.md").write_text("- Target platforms: web\n", encoding="utf-8")
 
-            # Stage 02 skips reference-research and method-evidence in lite
+            # Stage 02 skips absent opt-in reference-research and method-evidence
             r02 = run_cli("--step", "02", "--root", str(root), "--dry-run", "--json")
             self.assertEqual(r02.returncode, 0, r02.stderr)
             d02 = json.loads(r02.stdout)
+            self.assertEqual(d02["profile"], "unified")
             statuses02 = {c["id"]: c["status"] for c in d02["checks"]}
             self.assertEqual(statuses02["requirements"], "PLANNED")
             self.assertEqual(statuses02["reference-research"], "SKIP")
@@ -78,7 +81,7 @@ class CheckStageTests(unittest.TestCase):
             self.assertEqual(statuses04["capabilities"], "SKIP")
             self.assertEqual(statuses04["modules"], "SKIP")
 
-            # Stage 07 skips traceability & api-io-mapping in lite when absent, keeps openapi-schema
+            # Stage 07 skips absent opt-in traceability & api-io-mapping, keeps openapi-schema & ui-actions
             r07 = run_cli("--step", "07-detailed-design", "--change-id", "demo", "--root", str(root), "--dry-run", "--json")
             self.assertEqual(r07.returncode, 0, r07.stderr)
             d07 = json.loads(r07.stdout)
@@ -99,6 +102,7 @@ class CheckStageTests(unittest.TestCase):
             write_layout(root, "module-packages")
             cdir = root / "openspec" / "changes" / "demo"
             (cdir / "api").mkdir(parents=True, exist_ok=True)
+            (cdir / "design").mkdir(parents=True, exist_ok=True)
             (cdir / "api" / "openapi.yaml").write_text("openapi: 3.1.0\npaths: {}\n", encoding="utf-8")
 
             r04 = run_cli("--step", "04", "--root", str(root), "--dry-run", "--json")
@@ -107,6 +111,16 @@ class CheckStageTests(unittest.TestCase):
             self.assertEqual(statuses04["capabilities"], "PLANNED")
             self.assertEqual(statuses04["modules"], "PLANNED")
 
+            # Opt-in audit CSVs are skipped when absent and planned once created
+            r07_absent = run_cli("--step", "07", "--change-id", "demo", "--root", str(root), "--dry-run", "--json")
+            self.assertEqual(r07_absent.returncode, 0, r07_absent.stderr)
+            s_absent = {c["id"]: c["status"] for c in json.loads(r07_absent.stdout)["checks"]}
+            self.assertEqual(s_absent["traceability"], "SKIP")
+            self.assertEqual(s_absent["api-io-mapping"], "SKIP")
+
+            (cdir / "traceability.csv").write_text("source_id,target_id\n", encoding="utf-8")
+            (cdir / "design" / "api-io-mapping.csv").write_text("operation_id,io_ids\n", encoding="utf-8")
+            (cdir / "design" / "io-catalog.csv").write_text("io_id\n", encoding="utf-8")
             r07 = run_cli("--step", "07", "--change-id", "demo", "--root", str(root), "--dry-run", "--json")
             self.assertEqual(r07.returncode, 0, r07.stderr)
             statuses07 = {c["id"]: c["status"] for c in json.loads(r07.stdout)["checks"]}

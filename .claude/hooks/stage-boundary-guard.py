@@ -56,7 +56,8 @@ def reopen_command(step: str, change_id: str | None = None) -> str:
 
 def declared_outputs(row, cid):
     paths = []
-    for entry in row.get('outputs', []):
+    entries = list(row.get('outputs', [])) + list(row.get('optional_outputs', []))
+    for entry in entries:
         text = str(entry)
         match = PATH_TOKEN.search(text)
         if match:

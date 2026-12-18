@@ -23,10 +23,10 @@ python scripts/check-layout.py --mode toolkit  # 更严格的工具包专用布�
 |---|---|---|---|
 | 01 项目初始化与工具链检查 | `project-bootstrap` | `prompts/01-project-bootstrap.md` | `AGENTS.md`、`workflow-state.json`、`docs/architecture/baseline-status.md`、`docs/project/toolchain-report.md` |
 | 02 需求业务梳理 | `requirements-analysis` | `prompts/02-requirements-analysis.md` | `docs/product/` 需求、流程节点表、数据对象、RD 矩阵、业务规则、术语、验收政策、含同类产品调研与用户确认偏差的参考调研 |
-| 03 项目总体架构设计 | `project-architecture-baseline` | `prompts/03-project-architecture-baseline.md` | `docs/architecture/` 基线、ADR、基线 Manifest 与约束注册表（冻结）、`code-layout.json`（模块策略） |
-| 04 提案拆分与路线图 | `proposal-planning` | `prompts/04-proposal-planning.md` | `docs/product/proposal-roadmap.md`、`docs/product/capabilities.csv`、`docs/product/modules.csv` |
-| 05 提案级需求分析 | `feature-requirements` | `prompts/05-feature-requirements.md` | `openspec/changes/<change-id>/` 的 proposal、specs、design、tasks、user-stories、基线影响/绑定 |
-| 06 UI 设计与评审（HTML 优先，Figma 可选） | `figma-design-review` | `prompts/06-figma-design-review.md` | `openspec/changes/<change-id>/design/ui-html/`（默认）、`.../figma-audit.md`、`.../figma-code/`、`.../figma-layout.csv` |
+| 03 项目总体架构设计 | `project-architecture-baseline` | `prompts/03-project-architecture-baseline.md` | `docs/architecture/` 基线、ADR、基线 Manifest（含 `ui_mode`：`design-first` / `requirements-direct` / `mixed` / `no-ui` 与统一治理模型）与约束注册表（冻结）、`code-layout.json`（模块策略） |
+| 04 提案拆分与路线图 | `proposal-planning` | `prompts/04-proposal-planning.md` | `docs/product/proposal-roadmap.md`（里程碑对齐提案 + 可选单提案 `UI Mode` 覆盖）、`docs/product/capabilities.csv`、`docs/product/modules.csv` |
+| 05 提案级需求分析 | `feature-requirements` | `prompts/05-feature-requirements.md` | `openspec/changes/<change-id>/` 的 proposal、specs、design、tasks、user-stories（单提案上限 30 AC）、基线影响/绑定 |
+| 06 UI/原型设计与需求一致性评审（条件阶段） | `figma-design-review` | `prompts/06-figma-design-review.md` | 仅在需要视觉/原型设计的范围执行（`design-first` 或 `mixed` 视觉平台）；其余模式用 `--mode requirements-direct` 或 `--mode no-ui` 跳过；产出轻量 `design/figma-audit.md`（`PAGE-###` 索引 + 需求覆盖）、`design/evidence/ui-review.md`（6 维需求-UI 一致性核对表呈送用户评审）、设计 Skill 产物及可选 `figma-layout.csv` |
 | 07 详细设计 | `detailed-design` | `prompts/07-detailed-design.md` | `openspec/changes/<change-id>/design.md` 五节、`.../design/test-cases.csv`、`.../design/ui-actions.csv`（按钮/下拉按钮/下拉框/图标跳转或 API 映射）、OpenAPI、API→IO 映射、`.../traceability.csv` |
 | 08 实现与代码审查 | `implementation-orchestrator` | `prompts/08-implementation-orchestrator.md` | 源代码、测试、`.../design/evidence/code-review.md`、`figma-layout-check.json` |
 | 09 独立验证 | `independent-verifier` | `prompts/09-independent-verification.md` | `.../design/evidence/independent-verification-report.md` 与 `.json` |
@@ -71,7 +71,7 @@ python scripts/check-layout.py --mode toolkit  # 更严格的工具包专用布�
 2. **状态纪律**：`workflow-state.json` 只记录门禁通过且审批完成的阶段；草案不得记为完成。
 3. **模板治理**：正式产物遵循 `process/TEMPLATE-POLICY.md` 与 `process/OUTPUT-TEMPLATE-MATRIX.csv`；未知项写 `PENDING` 并说明责任人与阻塞条件，不适用项写 `N/A` 及理由，不得删除模板字段。
 4. **基线优先**：功能 Change 开始前必须读取冻结基线并生成 `design/baseline-impact.md` 与 `design/baseline-binding.json`；实施期间不得直接修改冻结基线。
-5. **UI 证据**：阶段 06 以 HTML 为主。在 `openspec/changes/<change-id>/design/ui-html/` 产出按平台的自包含 HTML 设计稿与评审入口 `index.html`；HTML 可由用户直接提供、由 AI 按需求生成，或由 AI 通过 Figma-to-HTML 转换生成。`design/ui-html/`、`.../figma-audit.md`、`.../figma-code/`、`.../figma-layout.csv` 是唯一界面输入；阶段 07 增加 `.../design/ui-actions.csv`，每个功能控件（按钮、下拉按钮/下拉框及 `options_source` 数据源、菜单及跳转路径与入参、标签页、表格分页排序批量、开关、搜索重置表单、弹窗确认、上传导出、图标、链接、页面初始化/重试）必须映射到跳转地址+入参、OpenAPI operationId、`local-ui` 或用户已确认的本地动作（`check-ui-actions.py --strict`）；08/09 逐项开发并校验前端每个交互控件、下拉数据源 API 及点击/切换/命令事件（`check-ui-wiring.py`）并运行 `check-figma-layout.py`（各页视口取自 CSV）、`check-design-tokens.py` 做数值断言。全流程不使用截图作为证据。
+5. **UI 策略与分层检查**：阶段 01/02 不区分 UI 策略；阶段 03 冻结项目 `ui_mode`（`design-first` / `requirements-direct` / `mixed` / `no-ui`，并支持在阶段 04/05/06 做单提案覆盖）。设计稿内部结构由设计软件/设计 Skill 自行保证；阶段 06 仅校验轻量 `PAGE-###` 索引、需求覆盖与强制 **6 维需求-UI 一致性核对**并通过 `render-handoff.py` 直接呈送用户评审。统一治理模型下，只要存在前端页面（`design-first`、`requirements-direct`、`mixed`），**行为门禁**（`design/ui-actions.csv`、`check-ui-actions.py --strict`、`check-ui-wiring.py`、`test-cases.csv` 页面覆盖、阶段 10 `## UI acceptance`）全部保持硬门禁；**视觉像素/Token 检查**（`check-figma-layout.py`、`check-design-tokens.py`，`figma-layout.csv` 可选）统一收口到**阶段 09 作为非硬门禁（Advisory）**输出参考报告，不阻断阶段 09/10，最终由阶段 10 人工验收拍板。全流程不使用截图作为证据。
 6. **OpenSpec**：标准 artifact 为 `proposal.md`、`specs/<capability>/spec.md`、`design.md`、`tasks.md`；`tasks.md` 必须使用 `- [ ]` / `- [x]`；归档前必须人工批准。
 7. **Agent 边界**：不自动安装依赖、不提交代码、不改 CI、不归档、不发布，不替业务/设计/架构负责人批准未决规则。
 

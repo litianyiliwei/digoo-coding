@@ -1,6 +1,6 @@
 # Stage 09 Reference: Unified Independent Code Review Checklist
 
-> Loaded by the **unified Stage 09 Independent Reviewer & Verifier** (separate read-only session from Stage 08 Builder; `Reviewer/Verifier identity != Builder identity`; never inherit Builder chat history). Applies to **all** governance profiles (`lite` and `standard`).
+> Loaded by the **unified Stage 09 Independent Reviewer & Verifier** (separate read-only session from Stage 08 Builder; `Reviewer/Verifier identity != Builder identity`; never inherit Builder chat history). Applies under **unified** governance.
 
 ## Scope & Risk-Tiered Review
 - **Unified ownership**: Perform both deep static/semantic code review (`design/evidence/code-review.md`) and independent black-box verification (`independent-verification.json` / `independent-verification-report.md`) in one independent session. Also review and approve any pending entries in `design/footprint-delta.json` before `check-change-footprint.py --verify`.
@@ -21,5 +21,5 @@ Any violation below is a **blocking** finding:
    - When auth, token scope/replacement, identity/tenant switching, role assignment, or protected (`x-permission` / `x-auth-state`) endpoints are involved, walk through the AC journey end-to-end (unactivated-state rejection, token replacement/clearing, privilege-scope isolation, full-set replacement on membership/permission updates).
 
 ## Gate
-- Author `openspec/changes/<change-id>/design/evidence/code-review.md` (from `templates/change-assets/evidence/code-review.md`; in `standard` profile include `## Static analysis`, `## UI fidelity`, and `## Open-Source Implementation References`).
+- Author `openspec/changes/<change-id>/design/evidence/code-review.md` (from `templates/change-assets/evidence/code-review.md`; optional `## Static analysis`, `## UI fidelity`, and `## Open-Source Implementation References` tables are validated strictly when present, while machine JSON evidence is always HARD).
 - Verified automatically by `python scripts/check-stage.py --step 09 --change-id <change-id>` (which runs `check-code-review.py --strict`, `check-change-footprint.py --verify`, and `check-independent-verification.py`).

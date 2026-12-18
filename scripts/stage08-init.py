@@ -80,6 +80,7 @@ def build_work_card(base: Path, change_id: str) -> str:
     change_dir = base / "openspec" / "changes" / change_id
     design_dir = change_dir / "design"
     gov_profile = gm.get_governance_profile(base)
+    ui_ctx = gm.resolve_ui_context(base, change_id)
     try:
         strategy = gm.strategy(root=base)
     except RuntimeError:
@@ -120,7 +121,7 @@ def build_work_card(base: Path, change_id: str) -> str:
 
     lines = [
         f"# Stage 08 Work Card: `{change_id}`",
-        f"- Profile: `{gov_profile}` | Strategy: `{strategy}` | Stacks: {', '.join(stacks) if stacks else 'unconfigured'}",
+        f"- Governance: `{gov_profile}` | UI mode: `{ui_ctx['effective_ui_mode']}` | Strategy: `{strategy}` | Stacks: {', '.join(stacks) if stacks else 'unconfigured'}",
         f"- Slice Owned paths: {', '.join(owned) if owned else 'N/A'}",
         f"- Slice Integration paths: {', '.join(integration) if integration else 'none'}",
         f"- Scope: tasks `{todo_tasks}` open / `{done_tasks}` done | OpenAPI ops `{op_count}` | UI `{len(ui_rows)}` controls across `{len(ui_pages)}` page(s) | Tests `{auto_tcs}` auto / `{manual_tcs}` manual",
@@ -129,18 +130,23 @@ def build_work_card(base: Path, change_id: str) -> str:
     ]
     if op_count:
         lines.append(f"  - Backend: `openspec/changes/{change_id}/api/openapi.yaml` + backend rows of `design/test-cases.csv`")
-    if ui_rows:
-        ui_ref = "design/figma-code/<PAGE>.<ext>" if (design_dir / "figma-code").is_dir() else "design/ui-html/"
-        lines.append(
-            f"  - Frontend ({', '.join(ui_pages)}): `design/ui-actions.csv` + `{ui_ref}` + frontend rows of `design/test-cases.csv`"
-        )
+    if ui_ctx["has_frontend_ui"] and (ui_rows or ui_pages):
+        if ui_ctx["has_visual_design"]:
+            ui_ref = "design/figma-code/<PAGE>.<ext>" if (design_dir / "figma-code").is_dir() else "design/ui-html/"
+            lines.append(
+                f"  - Frontend ({', '.join(ui_pages)}): `design/ui-actions.csv` + `{ui_ref}` + frontend rows of `design/test-cases.csv`"
+            )
+        else:
+            lines.append(
+                f"  - Frontend ({', '.join(ui_pages)}, requirements-direct): `design/ui-actions.csv` + `design.md` routes/events + frontend rows of `design/test-cases.csv`"
+            )
     stack_refs = gm.detect_stack_references(base)
     if stack_refs:
         short_refs = ", ".join(f"`{r}`" for r in stack_refs)
         lines.append(f"- Stack refs (load active stack only): {short_refs}")
-    if len(stacks) > 1 or len(ui_pages) > 2:
+    if len(stacks) > 1 or len(ui_pages) > 2 or todo_tasks > 10:
         lines.append(
-            "- Context split hint: multi-stack or multi-page — batch Phase 2 via `code-context.py <id> --stack <root>`."
+            "- Context split hint: multi-stack, multi-page, or milestone-sized tasks — execute Phase 2 in focused batches (e.g. schema/backend -> frontend -> integration) via `code-context.py <id> --stack <root>`."
         )
     lines.append(
         f"- Finish: `verify-before-completion.py {change_id} --static-identity <builder>` -> `check-change-footprint.py {change_id}` -> `request-review` (unified independent code review + verification runs in Stage 09)."

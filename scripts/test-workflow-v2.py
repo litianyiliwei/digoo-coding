@@ -856,7 +856,7 @@ class WorkflowV2Tests(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, str(repo_root / "scripts/gen-stage-evidence.py"),
              "--step", "07-detailed-design", "--change-id", "chg-a",
-             "--root", str(self.root), "--force"],
+             "--root", str(self.root), "--force", "--with-methods"],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)

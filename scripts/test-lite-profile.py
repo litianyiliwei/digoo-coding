@@ -96,21 +96,22 @@ class LiteProfileTests(unittest.TestCase):
                 "Verified against spec and `evidence/ui-wiring-check.json`.\n",
                 encoding="utf-8",
             )
-            # Without figma-layout-check.json, lite mode MUST still block UI Changes!
-            missing_layout = subprocess.run(
+            # Without figma-layout-check.json (visual check is advisory in Stage 09),
+            # code-review PASSES once HARD ui-wiring-check.json passes and Reviewer != Builder!
+            no_layout = subprocess.run(
                 [sys.executable, str(SCRIPTS / "check-code-review.py"), "--change", CHANGE, "--root", str(base), "--strict"],
                 capture_output=True, text=True,
             )
-            self.assertNotEqual(missing_layout.returncode, 0, "lite mode must require figma-layout-check.json for UI Changes")
+            self.assertEqual(no_layout.returncode, 0, no_layout.stdout + no_layout.stderr)
 
-            # Once PASS figma-layout-check.json exists, lite mode passes WITHOUT hand-copied ## UI fidelity table!
+            # Even a non-PASS advisory figma-layout-check.json only emits WARN (advisory) and does NOT block!
             (evidence / "figma-layout-check.json").write_text(
                 json.dumps({
                     "change_id": CHANGE,
-                    "result": "PASS",
+                    "result": "FAIL",
                     "pages": [{
-                        "page_id": "PAGE-001", "result": "PASS",
-                        "element_count": 3, "max_delta_px": 0.5, "tolerance_px": 2, "missing_elements": [],
+                        "page_id": "PAGE-001", "result": "FAIL",
+                        "element_count": 3, "max_delta_px": 5.0, "tolerance_px": 2, "missing_elements": [],
                     }],
                 }),
                 encoding="utf-8",
@@ -120,6 +121,20 @@ class LiteProfileTests(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertIn("WARN (advisory):", ok.stdout)
+
+            # Behavioral gate STILL fails if ui-wiring-check.json fails!
+            (evidence / "ui-wiring-check.json").write_text(
+                json.dumps({"change_id": CHANGE, "verdict": "FAIL"}), encoding="utf-8"
+            )
+            bad_wiring = subprocess.run(
+                [sys.executable, str(SCRIPTS / "check-code-review.py"), "--change", CHANGE, "--root", str(base), "--strict"],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(bad_wiring.returncode, 0, "code review must still fail on FAIL ui-wiring-check.json")
+            (evidence / "ui-wiring-check.json").write_text(
+                json.dumps({"change_id": CHANGE, "verdict": "PASS"}), encoding="utf-8"
+            )
 
             # Behavioral gate STILL fails in lite mode if Builder self-reviews!
             review_md.write_text(
@@ -195,28 +210,26 @@ class LiteProfileTests(unittest.TestCase):
                 },
                 "findings": [],
             }
-            # Without layout_checks / check-figma-layout.py, lite mode MUST fail for UI Changes!
+            # Without layout_checks / check-figma-layout.py (visual checks are Stage 09 advisory),
+            # independent verification PASSES as long as HARD ui_wiring_check PASSES!
             iv_json.write_text(json.dumps(base_iv), encoding="utf-8")
-            missing_r = subprocess.run(
+            no_layout_r = subprocess.run(
                 [
                     sys.executable, str(SCRIPTS / "check-independent-verification.py"),
                     "--root", str(base), "--report", str(report_md), "--evidence", str(iv_json),
                 ],
                 capture_output=True, text=True,
             )
-            self.assertNotEqual(missing_r.returncode, 0, "lite mode must require layout_checks + check-figma-layout.py")
+            self.assertEqual(no_layout_r.returncode, 0, no_layout_r.stdout + no_layout_r.stderr)
 
-            # With layout_checks + check-figma-layout.py run, lite mode PASSES!
-            full_iv = dict(base_iv)
-            full_iv["test_runs"] = base_iv["test_runs"] + [
-                {"command": "python scripts/check-figma-layout.py --change demo-lite", "exit_code": 0, "log": str(log_file.relative_to(base))}
-            ]
-            full_iv["layout_checks"] = [{
+            # Even when advisory layout_checks has a pixel diff, Stage 09 still PASSES with WARN (advisory)!
+            warn_iv = dict(base_iv)
+            warn_iv["layout_checks"] = [{
                 "page_id": "PAGE-001", "figma_node": "btn-submit", "asserted_elements": 3,
-                "max_delta_px": 0.5, "tolerance_px": 2, "missing_elements": [],
-                "result": "PASS", "evidence": str(layout_json.relative_to(base)), "differences": "None",
+                "max_delta_px": 6.5, "tolerance_px": 2, "missing_elements": [],
+                "result": "WARN", "evidence": str(layout_json.relative_to(base)), "differences": "6.5px shift",
             }]
-            iv_json.write_text(json.dumps(full_iv), encoding="utf-8")
+            iv_json.write_text(json.dumps(warn_iv), encoding="utf-8")
             r = subprocess.run(
                 [
                     sys.executable, str(SCRIPTS / "check-independent-verification.py"),
@@ -225,6 +238,20 @@ class LiteProfileTests(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("WARN (advisory):", r.stdout)
+
+            # Removing HARD ui_wiring_check MUST still fail closed!
+            no_wiring_iv = dict(base_iv)
+            no_wiring_iv.pop("ui_wiring_check", None)
+            iv_json.write_text(json.dumps(no_wiring_iv), encoding="utf-8")
+            bad_w = subprocess.run(
+                [
+                    sys.executable, str(SCRIPTS / "check-independent-verification.py"),
+                    "--root", str(base), "--report", str(report_md), "--evidence", str(iv_json),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(bad_w.returncode, 0, "ui_wiring_check must remain HARD in Stage 09")
 
     def test_agent_context_annotates_lite_optional_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -251,9 +278,9 @@ class LiteProfileTests(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertIn("Governance profile: `lite`", r.stdout)
-            self.assertIn("[OPTIONAL in lite]", r.stdout)
-            self.assertIn("Profile note: `governance_profile=lite`", r.stdout)
+            self.assertIn("Governance: `unified`", r.stdout)
+            self.assertIn("[OPTIONAL]", r.stdout)
+            self.assertIn("Governance note: `unified`", r.stdout)
 
     def test_agent_context_stage08_and_09_lite_keep_fidelity_and_review_hard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -282,12 +309,16 @@ class LiteProfileTests(unittest.TestCase):
             self.assertEqual(r08.returncode, 0, r08.stdout + r08.stderr)
             out08 = r08.stdout.splitlines()
             # Stage 08 is pure Builder (code-review.md merged into Stage 09 in all modes);
-            # figma-layout-check.json remains HARD in Stage 08.
+            # figma-layout-check.json is optional (visual checks moved to Stage 09 advisory),
+            # while ui-wiring-check.json remains HARD.
             self.assertFalse([ln for ln in out08 if "code-review.md" in ln], r08.stdout)
             layout_lines = [ln for ln in out08 if "figma-layout-check.json" in ln]
-            self.assertTrue(layout_lines, r08.stdout)
             for ln in layout_lines:
-                self.assertNotIn("[OPTIONAL in lite]", ln, f"figma-layout-check.json must remain HARD in lite: {ln}")
+                self.assertIn("[OPTIONAL]", ln, f"figma-layout-check.json should be marked optional: {ln}")
+            wiring_lines = [ln for ln in out08 if "ui-wiring-check.json" in ln]
+            self.assertTrue(wiring_lines, r08.stdout)
+            for ln in wiring_lines:
+                self.assertNotIn("[OPTIONAL]", ln, f"ui-wiring-check.json must remain HARD: {ln}")
 
             # Stage 09 owns unified independent code-review.md + independent-verification.json as HARD outputs in lite.
             r09 = subprocess.run(
@@ -449,14 +480,15 @@ class LiteProfileTests(unittest.TestCase):
                 f"- Review evidence: workflow/evidence/{CHANGE}/06-figma-ui-review.md\n"
             )
             (design / "figma-audit.md").write_text(audit_md, encoding="utf-8")
-            # Without figma-layout.csv, lite mode MUST fail closed!
-            missing_layout = subprocess.run(
+            # Without figma-layout.csv or figma-code/, Stage 06 PASSES (figma-layout.csv is opt-in;
+            # Stage 06 focuses on PAGE index, Requirements Coverage, and 6-dim consistency review)!
+            without_layout = subprocess.run(
                 [sys.executable, str(SCRIPTS / "check-figma-audit.py"), "--root", str(base), "--change", CHANGE, "--strict", "--require-framework"],
                 capture_output=True, text=True,
             )
-            self.assertNotEqual(missing_layout.returncode, 0, "lite mode must require figma-layout.csv for UI Changes")
+            self.assertEqual(without_layout.returncode, 0, without_layout.stdout + without_layout.stderr)
 
-            # With figma-layout.csv (and still NO figma-code/), lite mode PASSES!
+            # With opt-in figma-layout.csv present, Stage 06 also PASSES!
             (design / "figma-layout.csv").write_text(
                 "page_id,platform,viewport,route,element_id,figma_node_id,x,y,width,height,dom_selector,assert_geometry,assert_text,tolerance_px,text_content,font_size,font_weight,notes\n"
                 "PAGE-001,app,375x812,/submit,PAGE-001-E01,btn-submit,16,680,343,44,[data-node-id='btn-submit'],Y,Y,2,Submit,14px,500,measured\n",
@@ -506,24 +538,21 @@ class LiteProfileTests(unittest.TestCase):
                 "### Test Strategy\n- Automated UI tests covering AC-001.\n",
                 encoding="utf-8",
             )
-            # Without figma-layout.csv, UI Change MUST fail even in lite mode!
-            missing_layout = subprocess.run(
+            # Without figma-layout.csv (opt-in visual file), Stage 07 PASSES as long as PAGE-###,
+            # Event Handling, viewport, and HARD ui-actions.csv are present!
+            no_layout = subprocess.run(
                 [sys.executable, str(SCRIPTS / "check-design-sections.py"), "--root", str(base), "--change", CHANGE, "--strict"],
                 capture_output=True, text=True,
             )
-            self.assertNotEqual(missing_layout.returncode, 0, "lite mode must require figma-layout.csv in Stage 07 for UI Changes")
+            self.assertEqual(no_layout.returncode, 0, no_layout.stdout + no_layout.stderr)
 
-            # With figma-layout.csv filled with route + dom_selector, compact lite design.md PASSES!
-            (ddir / "figma-layout.csv").write_text(
-                "page_id,platform,viewport,route,element_id,figma_node_id,x,y,width,height,dom_selector,assert_geometry,assert_text,tolerance_px,text_content,font_size,font_weight,notes\n"
-                "PAGE-001,app,375x812,/submit,PAGE-001-E01,btn-submit,16,680,343,44,[data-node-id='btn-submit'],Y,Y,2,Submit,14px,500,ok\n",
-                encoding="utf-8",
-            )
-            r = subprocess.run(
+            # Removing HARD ui-actions.csv MUST still fail Stage 07!
+            (ddir / "ui-actions.csv").unlink()
+            no_actions = subprocess.run(
                 [sys.executable, str(SCRIPTS / "check-design-sections.py"), "--root", str(base), "--change", CHANGE, "--strict"],
                 capture_output=True, text=True,
             )
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotEqual(no_actions.returncode, 0, "Stage 07 must still require ui-actions.csv for frontend UI Changes")
 
     def test_check_test_cases_lite_skips_traceability_and_accepts_compact_columns(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -568,20 +597,21 @@ class LiteProfileTests(unittest.TestCase):
                 "| PAGE-001 | ACCEPTED | btn-submit | /submit | None | machine evidence sign-off | product-owner |\n",
                 encoding="utf-8",
             )
-            # UI wiring alone must NOT satisfy UI acceptance when layout fidelity evidence is missing!
-            missing_layout = subprocess.run(
+            # Without figma-layout-check.json (Stage 09 advisory visual check), Stage 10 acceptance PASSES
+            # when human ## UI acceptance table is signed AND HARD ui-wiring-check.json is PASS!
+            no_layout = subprocess.run(
                 [sys.executable, str(SCRIPTS / "check-acceptance.py"), CHANGE, "--root", str(base)],
                 capture_output=True, text=True,
             )
-            self.assertNotEqual(missing_layout.returncode, 0, "lite mode must require figma-layout-check.json for UI acceptance")
+            self.assertEqual(no_layout.returncode, 0, no_layout.stdout + no_layout.stderr)
 
-            # Once PASS independent-figma-layout-check.json exists, acceptance PASSES!
+            # Even a non-PASS advisory figma-layout-check.json emits advisory warning only (human decides)!
             (ev / "independent-figma-layout-check.json").write_text(
                 json.dumps({
-                    "change_id": CHANGE, "result": "PASS",
+                    "change_id": CHANGE, "result": "FAIL",
                     "pages": [{
-                        "page_id": "PAGE-001", "result": "PASS",
-                        "element_count": 3, "max_delta_px": 0.5, "tolerance_px": 2, "missing_elements": [],
+                        "page_id": "PAGE-001", "result": "FAIL",
+                        "element_count": 3, "max_delta_px": 5.5, "tolerance_px": 2, "missing_elements": [],
                     }],
                 }),
                 encoding="utf-8",
@@ -591,6 +621,15 @@ class LiteProfileTests(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("WARN (advisory):", r.stdout)
+
+            # Removing HARD ui-wiring-check.json MUST still fail Stage 10 acceptance!
+            (ev / "independent-ui-wiring-check.json").unlink()
+            bad_wiring = subprocess.run(
+                [sys.executable, str(SCRIPTS / "check-acceptance.py"), CHANGE, "--root", str(base)],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(bad_wiring.returncode, 0, "Stage 10 acceptance must require PASS ui-wiring-check.json")
 
     def test_check_baseline_impact_lite_accepts_compact_change_only_card(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -637,11 +676,23 @@ class LiteProfileTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             ev = json.loads((base / "workflow" / "evidence" / CHANGE / "07-detailed-design.json").read_text(encoding="utf-8"))
             by_path = {o["path"]: o for o in ev["outputs"]}
-            self.assertEqual(by_path[f"openspec/changes/{CHANGE}/traceability.csv"]["status"], "n/a")
-            self.assertIn("lite", by_path[f"openspec/changes/{CHANGE}/traceability.csv"].get("waiver_reason", ""))
-            self.assertEqual(by_path[f"openspec/changes/{CHANGE}/design/api-io-mapping.csv"]["status"], "n/a")
+            # Absent optional_outputs are omitted cleanly (no N/A spam in evidence)
+            self.assertNotIn(f"openspec/changes/{CHANGE}/traceability.csv", by_path)
+            self.assertNotIn(f"openspec/changes/{CHANGE}/design/api-io-mapping.csv", by_path)
             self.assertEqual(by_path[f"openspec/changes/{CHANGE}/design.md"]["status"], "created")
             self.assertNotIn("methods", ev)
+
+            # Present optional_outputs are included automatically with required=False
+            (cdir / "traceability.csv").write_text("ac_id,test_id\nAC-001,TEST-001\n", encoding="utf-8")
+            r2 = subprocess.run(
+                [sys.executable, str(SCRIPTS / "gen-stage-evidence.py"), "--step", "07-detailed-design", "--change-id", CHANGE, "--root", str(base), "--force"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            ev2 = json.loads((base / "workflow" / "evidence" / CHANGE / "07-detailed-design.json").read_text(encoding="utf-8"))
+            by_path2 = {o["path"]: o for o in ev2["outputs"]}
+            self.assertEqual(by_path2[f"openspec/changes/{CHANGE}/traceability.csv"]["status"], "created")
+            self.assertFalse(by_path2[f"openspec/changes/{CHANGE}/traceability.csv"]["required"])
 
     def test_workflow_missing_declared_outputs_honors_lite_and_footprint(self) -> None:
         import importlib.util

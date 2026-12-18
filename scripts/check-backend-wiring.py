@@ -260,6 +260,31 @@ def discover_backend_files(root: Path, src_roots: list[str]) -> dict[str, str]:
     return files
 
 
+WIRING_CONSTANT_WAIVER_RE = re.compile(
+    r"(?://|#|/\*)\s*@wiring-constant\s*:\s*([^\r\n*]+)",
+    re.I,
+)
+WIRING_WAIVER_PLACEHOLDERS = {"", "-", "—", "todo", "tbd", "pending", "n/a"}
+
+
+def _waived_constant_lines(raw_text: str) -> set[int]:
+    """Collect 1-based line numbers explicitly waived via `@wiring-constant: <reason>`."""
+    waived: set[int] = set()
+    for idx, line in enumerate(raw_text.splitlines(), 1):
+        m = WIRING_CONSTANT_WAIVER_RE.search(line)
+        if not m:
+            continue
+        reason = m.group(1).strip()
+        if reason.casefold() in WIRING_WAIVER_PLACEHOLDERS:
+            continue
+        waived.add(idx)
+        # If the waiver is on a standalone comment line, also waive the immediately following code line.
+        prefix = line[: m.start()].strip()
+        if not prefix:
+            waived.add(idx + 1)
+    return waived
+
+
 def find_hardcoded_response_fields(
     files: dict[str, str],
     openapi_leaf_fields: set[str],
@@ -270,8 +295,15 @@ def find_hardcoded_response_fields(
     if not checkable:
         return findings
 
-    def _record(rel: str, line_no: int, field_name: str, literal_val: str, pattern_kind: str) -> None:
-        if field_name not in checkable:
+    def _record(
+        rel: str,
+        line_no: int,
+        field_name: str,
+        literal_val: str,
+        pattern_kind: str,
+        waived_lines: set[int],
+    ) -> None:
+        if field_name not in checkable or line_no in waived_lines:
             return
         key = (rel, line_no, field_name)
         if key in seen:
@@ -287,21 +319,23 @@ def find_hardcoded_response_fields(
             "remediation": REMEDIATION_GUIDANCE,
             "message": (
                 f"{rel}:{line_no}: response builder ({pattern_kind}) hardcodes literal {literal_val!r} "
-                f"for OpenAPI response field {field_name!r} instead of reading persisted domain data"
+                f"for OpenAPI response field {field_name!r} instead of reading persisted domain data "
+                "(for legitimate domain defaults, annotate with `// @wiring-constant: <reason>`)"
             ),
         })
 
     for rel, raw_text in sorted(files.items()):
         suffix = Path(rel).suffix.lower()
+        waived_lines = _waived_constant_lines(raw_text)
         stripped = strip_comments(raw_text, suffix)
 
         for m in MAP_PUT_LITERAL_RE.finditer(stripped):
             line_no = stripped.count("\n", 0, m.start()) + 1
-            _record(rel, line_no, m.group(1), m.group(2), "map_put")
+            _record(rel, line_no, m.group(1), m.group(2), "map_put", waived_lines)
 
         for m in MAP_ENTRY_LITERAL_RE.finditer(stripped):
             line_no = stripped.count("\n", 0, m.start()) + 1
-            _record(rel, line_no, m.group(1), m.group(2), "map_entry")
+            _record(rel, line_no, m.group(1), m.group(2), "map_entry", waived_lines)
 
         for m in MAP_OF_CALL_RE.finditer(stripped):
             args_list = _split_top_level_args(m.group(1))
@@ -311,24 +345,24 @@ def find_hardcoded_response_fields(
                     km = QUOTED_STR_RE.match(args_list[idx])
                     vm = QUOTED_STR_RE.match(args_list[idx + 1])
                     if km and vm:
-                        _record(rel, line_no, km.group(1), vm.group(1), "map_of")
+                        _record(rel, line_no, km.group(1), vm.group(1), "map_of", waived_lines)
 
         for m in DTO_SETTER_LITERAL_RE.finditer(stripped):
             raw_prop = m.group(1)
             field_name = raw_prop[0].lower() + raw_prop[1:]
             line_no = stripped.count("\n", 0, m.start()) + 1
-            _record(rel, line_no, field_name, m.group(2), "dto_setter")
+            _record(rel, line_no, field_name, m.group(2), "dto_setter", waived_lines)
 
         for m in SUBSCRIPT_LITERAL_RE.finditer(stripped):
             line_no = stripped.count("\n", 0, m.start()) + 1
-            _record(rel, line_no, m.group(1), m.group(2), "map_subscript")
+            _record(rel, line_no, m.group(1), m.group(2), "map_subscript", waived_lines)
 
         for bm in DTO_BUILDER_CHAIN_RE.finditer(stripped):
             chain_text = bm.group(1)
             chain_offset = bm.start(1)
             for fm in BUILDER_FIELD_LITERAL_RE.finditer(chain_text):
                 line_no = stripped.count("\n", 0, chain_offset + fm.start()) + 1
-                _record(rel, line_no, fm.group(1), fm.group(2), "dto_builder")
+                _record(rel, line_no, fm.group(1), fm.group(2), "dto_builder", waived_lines)
 
         if suffix in {".java", ".kt"}:
             # Flag untyped Map<String, Object> methods that populate >=2 OpenAPI business fields

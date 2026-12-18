@@ -55,14 +55,13 @@ def main() -> int:
     ap.add_argument("--strict", action="store_true")
     args = ap.parse_args()
     root = Path(args.root).resolve()
-    profile = gm.get_governance_profile(root)
 
     tech = root / "docs" / "architecture" / "technology-decisions.md"
     api = root / "docs" / "architecture" / "api-conventions.md"
-    if not api.is_file() and profile == "lite" and (root / "docs" / "architecture" / "conventions.md").is_file():
+    if not api.is_file() and (root / "docs" / "architecture" / "conventions.md").is_file():
         api = root / "docs" / "architecture" / "conventions.md"
     flows = root / "docs" / "architecture" / "data-flows.md"
-    if not flows.is_file() and profile == "lite" and (root / "docs" / "architecture" / "architecture.md").is_file():
+    if not flows.is_file() and (root / "docs" / "architecture" / "architecture.md").is_file():
         flows = root / "docs" / "architecture" / "architecture.md"
     registry = root / "docs" / "architecture" / "constraint-registry.json"
 
@@ -80,19 +79,19 @@ def main() -> int:
         errors.append("technology-decisions.md missing heading: 现有系统二开约束")
     if third is None:
         errors.append("technology-decisions.md missing heading: 第三方接口依赖清单")
-    if profile != "lite" and oss is None:
-        errors.append("technology-decisions.md missing heading: 开源参考项目 / Open-Source Reference Projects")
     if args.strict:
         strict_sections = [
             ("现有系统二开约束", existing),
             ("第三方接口依赖清单", third),
         ]
-        if profile != "lite":
+        if oss is not None:
             strict_sections.append(("开源参考项目 / Open-Source Reference Projects", oss))
         for name, body in strict_sections:
             if body and PLACEHOLDER_RE.search(body):
                 errors.append(f"technology-decisions.md section {name} still contains placeholders")
-    if profile != "lite" and oss is not None:
+    # Opt-in under unified governance: validate Open-Source Reference Projects strictly
+    # whenever the section is present, and skip cleanly when omitted.
+    if oss is not None:
         oss_content = strip_quotes(oss)
         if not oss_content:
             errors.append(
@@ -142,7 +141,7 @@ def main() -> int:
             constraints = [str(c.get("id", "")) for c in data.get("constraints", []) if c.get("id")]
         except json.JSONDecodeError as exc:
             errors.append(f"constraint-registry.json invalid JSON: {exc}")
-    elif profile != "lite" or existing_active or third_active:
+    elif existing_active or third_active:
         errors.append(f"missing {registry}")
     if existing_active and not any(cid.upper().startswith("LEGACY-") for cid in constraints):
         errors.append("existing-system constraints missing: add LEGACY-* entries to constraint-registry.json")

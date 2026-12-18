@@ -10,11 +10,15 @@
 - Machine contract: `design/figma-code/` (one target-framework file per PAGE) and `design/figma-layout.csv`
 - Asset directory: `design/figma-assets/` (real image/SVG assets only; **never store screenshots**)
 
-> Sole Stage 06 UI contract (see `.claude/skills/figma-design-review/SKILL.md`). For no-UI Changes, write `- Design source status: N/A` and `- Reason for no UI: <reason>` in `## Design Source and Selection` (or run `workflow.py skip-stage`).
+> Sole Stage 06 UI contract (see `.claude/skills/figma-design-review/SKILL.md`).
+> - For `no-ui` Changes: write `- Design source status: N/A` and `- Reason for no UI: <reason>` (or run `workflow.py skip-stage --mode no-ui`).
+> - For `requirements-direct` Changes (or `mixed` Changes touching only direct platforms): write `- Design source status: DIRECT_FROM_REQUIREMENTS` and `- Reason for skipping UI design: <reason>` (or run `workflow.py skip-stage --mode requirements-direct`).
+> - For cross-platform `mixed` Changes: design only `design-first` platforms here and list direct platforms under `- Direct platforms: <web>` so Stage 06 skips visual checks for them while Stage 07–10 still enforce `ui-actions.csv` and `check-ui-wiring.py`.
 
 ## Design Source and Selection
 
-- Design source status: PENDING (change to `APPROVED` after design review; `N/A` + `- Reason for no UI:` for no-UI Changes)
+- Design source status: PENDING (change to `APPROVED` after design review; `N/A` + `- Reason for no UI:` for `no-ui`; `DIRECT_FROM_REQUIREMENTS` + `- Reason for skipping UI design:` for `requirements-direct`)
+- Direct platforms: `N/A` <!-- optional for mixed mode: e.g. web (platforms built directly from requirements without Stage 06 HTML) -->
 - Design source: `Design-to-HTML`
 - HTML provenance: `AI-authored from requirements`
 - Design tool: `N/A`

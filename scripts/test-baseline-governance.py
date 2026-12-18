@@ -140,7 +140,7 @@ class BaselineGovernanceTests(unittest.TestCase):
 
     def test_lite_profile_binds_only_critical_constraints(self):
         binding = self._apply_profile("lite", {"ARCH-BOUNDARY-001"}, [self._extra_api_constraint()])
-        self.assertEqual("lite", binding["governance_profile"])
+        self.assertEqual("unified", binding["governance_profile"])
         self.assertEqual(["ARCH-BOUNDARY-001"], [e["constraint_id"] for e in binding["constraints"]])
         for phase in ("requirement", "design", "implementation", "acceptance"):
             with self.subTest(phase=phase):
@@ -154,7 +154,13 @@ class BaselineGovernanceTests(unittest.TestCase):
         self.assertTrue(any("not bound" in x for x in errors), errors)
 
     def test_standard_profile_still_requires_every_active_constraint(self):
-        binding = self._apply_profile("standard", set(), [self._extra_api_constraint()])
+        # Unified governance binds every ACTIVE constraint except advisory critical=False entries,
+        # and accepts legacy "standard" as a backward-compatible alias for "unified".
+        extra_hard = dict(self._extra_api_constraint())
+        extra_hard.pop("critical", None)  # default (omitted) is hard-bound in unified governance
+        advisory = dict(self._extra_api_constraint(), id="API-ADV-002", critical=False)
+        binding = self._apply_profile("standard", {"ARCH-BOUNDARY-001", "API-ERROR-001"}, [extra_hard, advisory])
+        self.assertEqual("unified", binding["governance_profile"])
         self.assertEqual(
             {"ARCH-BOUNDARY-001", "API-ERROR-001"},
             {e["constraint_id"] for e in binding["constraints"]},
@@ -350,6 +356,26 @@ class BaselineGovernanceTests(unittest.TestCase):
         manifest, registry = bg.read_inputs()
         self.assertEqual("DRAFT", manifest["status"])
         self.assertEqual("DRAFT", registry["constraints"][0]["status"])
+
+    def test_zero_constraint_binding_auto_approves_and_still_catches_drift(self):
+        # Optional empty registry with zero ACTIVE constraints auto-approves binding on init
+        self.manifest["constraint_registry"] = {"path": "", "sha256": ""}
+        self.manifest_path.write_text(json.dumps(self.manifest, indent=2), encoding="utf-8")
+        if self.registry_path.is_file():
+            self.registry_path.unlink()
+        manifest, registry = bg.read_inputs()
+        auto_binding = bg.make_binding("auto-zero-chg", manifest, registry)
+        self.assertEqual(auto_binding["approval"]["status"], "AUTO_NO_CONSTRAINTS")
+        auto_path = bg.binding_path("auto-zero-chg")
+        auto_path.parent.mkdir(parents=True, exist_ok=True)
+        auto_path.write_text(json.dumps(auto_binding, indent=2), encoding="utf-8")
+        for phase in ("requirement", "design", "implementation", "acceptance"):
+            with self.subTest(phase=phase):
+                self.assertEqual([], bg.check_change("auto-zero-chg", phase))
+        # Frozen baseline drift MUST still fail closed even with AUTO_NO_CONSTRAINTS!
+        (self.root / self.domain_files["api"]).write_text("# API drift\n", encoding="utf-8")
+        errs = bg.check_change("auto-zero-chg", "design")
+        self.assertTrue(any("baseline file drift" in x for x in errs), errs)
 
 
 if __name__ == "__main__":

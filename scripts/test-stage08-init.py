@@ -58,7 +58,6 @@ class Stage08InitAndContextTests(unittest.TestCase):
             "PAGE-001,E1,button,api,,listOrders,loadOrders\n",
             encoding="utf-8",
         )
-        (change_dir / "design" / "api-io-mapping.csv").write_text("operation_id,io_ids\n", encoding="utf-8")
         (change_dir / "design" / "test-cases.csv").write_text(
             "test_id,level,automation,status\nTEST-001,integration,auto,planned\nTEST-002,manual,manual,planned\n",
             encoding="utf-8",
@@ -78,7 +77,8 @@ class Stage08InitAndContextTests(unittest.TestCase):
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertLess(len(r.stdout), 1500, "Work card should stay compact (<1500 chars)")
-            self.assertIn("Profile: `lite`", r.stdout)
+            self.assertIn("Governance: `unified`", r.stdout)
+            self.assertIn("UI mode:", r.stdout)
             self.assertIn("tasks `2` open / `1` done", r.stdout)
             self.assertIn("OpenAPI ops `1`", r.stdout)
             self.assertIn("UI `1` controls across `1` page(s)", r.stdout)

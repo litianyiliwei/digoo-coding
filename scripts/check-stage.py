@@ -81,6 +81,7 @@ ROOT_FLAG_SCRIPTS = {
     "check-change-footprint.py",
     "check-code-review.py",
     "check-design-sections.py",
+    "check-design-tokens.py",
     "check-field-consistency.py",
     "check-figma-audit.py",
     "check-independent-verification.py",
@@ -105,17 +106,19 @@ class GateItem:
     command: list[str] | None = None
     skip_reason: str = ""
     hint: str = ""
+    advisory: bool = False
 
 
 @dataclass
 class GateResult:
     id: str
-    status: str  # PASS | FAIL | SKIP | PLANNED
+    status: str  # PASS | FAIL | WARN | SKIP | PLANNED
     command: str = ""
     reason: str = ""
     hint: str = ""
     exit_code: int = 0
     output: str = ""
+    advisory: bool = False
 
 
 def resolve_step(raw: str) -> str:
@@ -149,11 +152,11 @@ def baseline_is_frozen(root: Path) -> bool:
 
 
 def change_has_ui(root: Path, change_id: str) -> bool:
-    audit = root / "openspec" / "changes" / change_id / "design" / "figma-audit.md"
-    if not audit.is_file():
-        return False
-    text = audit.read_text(encoding="utf-8", errors="replace")
-    return not bool(re.search(r"^- (?:设计来源状态|Design source status)[:：]\s*N/A\s*$", text, re.M))
+    return bool(gm.resolve_ui_context(root, change_id).get("has_frontend_ui"))
+
+
+def change_has_visual_design(root: Path, change_id: str) -> bool:
+    return bool(gm.resolve_ui_context(root, change_id).get("has_visual_design"))
 
 
 def change_has_api(root: Path, change_id: str) -> bool:
@@ -185,11 +188,6 @@ def py_cmd(root: Path, script_name: str, extra_args: list[str]) -> list[str]:
 
 
 def maybe_method_evidence_gate(root: Path, step: str, profile: str, change_id: str | None) -> GateItem:
-    if profile == "lite":
-        return GateItem(
-            id="method-evidence",
-            skip_reason="lite profile (optional ceremony gate)",
-        )
     ev_path = (
         root / "workflow" / "evidence" / change_id / f"{step}.json"
         if change_id
@@ -198,12 +196,21 @@ def maybe_method_evidence_gate(root: Path, step: str, profile: str, change_id: s
     if not ev_path.is_file():
         return GateItem(
             id="method-evidence",
-            skip_reason=f"evidence not generated yet ({ev_path.relative_to(root).as_posix()}); run gen-stage-evidence.py first",
+            skip_reason="optional under unified governance (evidence file absent)",
+        )
+    try:
+        ev_doc = json.loads(ev_path.read_text(encoding="utf-8"))
+    except Exception:
+        ev_doc = {}
+    if not isinstance(ev_doc, dict) or not ev_doc.get("methods"):
+        return GateItem(
+            id="method-evidence",
+            skip_reason="optional under unified governance (no methods block)",
         )
     return GateItem(
         id="method-evidence",
         command=py_cmd(root, "check-method-evidence.py", ["--step", step, "--evidence", str(ev_path)]),
-        hint="Populate required methods[] entries in stage evidence JSON (standard profile).",
+        hint="Fix methods[] entries in stage evidence JSON.",
     )
 
 
@@ -232,6 +239,7 @@ def plan_gates(
     require_superpowers: bool = False,
     static_identity: str = "",
     tokens: list[str] | None = None,
+    base_url: str = "",
 ) -> list[GateItem]:
     gates: list[GateItem] = []
 
@@ -256,8 +264,8 @@ def plan_gates(
             command=py_cmd(root, "check-requirements.py", ["--strict"]),
             hint="Fix FLOW/NODE/DO/BR/target-platform closure issues in docs/product/*.",
         ))
-        if profile == "lite" and not (root / "docs" / "product" / "BASELINE-INDEX.md").is_file():
-            gates.append(GateItem(id="baseline-index", skip_reason="lite profile (BASELINE-INDEX.md optional)"))
+        if not (root / "docs" / "product" / "BASELINE-INDEX.md").is_file():
+            gates.append(GateItem(id="baseline-index", skip_reason="BASELINE-INDEX.md absent (optional under unified governance)"))
         else:
             gates.append(GateItem(
                 id="baseline-index",
@@ -269,8 +277,8 @@ def plan_gates(
             command=py_cmd(root, "check-output-context.py", ["--stage", "02"]),
             hint="Keep docs/product/BASELINE-BRIEF.md within summary budget.",
         ))
-        if profile == "lite":
-            gates.append(GateItem(id="reference-research", skip_reason="lite profile (optional)"))
+        if not (root / "docs" / "product" / "reference-research.md").is_file():
+            gates.append(GateItem(id="reference-research", skip_reason="reference-research.md absent (optional under unified governance)"))
         else:
             gates.append(GateItem(
                 id="reference-research",
@@ -362,15 +370,29 @@ def plan_gates(
 
     elif step == "06-figma-design-review":
         assert change_id
-        gates.append(GateItem(
-            id="ui-design-audit",
-            command=py_cmd(root, "check-figma-audit.py", ["--change", change_id, "--strict", "--require-framework"]),
-            hint="Fix design/figma-audit.md, design/ui-html/*, or workflow/evidence/<change-id>/06-figma-ui-review.md.",
-        ))
+        ui_ctx = gm.resolve_ui_context(root, change_id)
+        audit = root / "openspec" / "changes" / change_id / "design" / "figma-audit.md"
+        if ui_ctx["has_visual_design"] or audit.is_file():
+            gates.append(GateItem(
+                id="ui-design-audit",
+                command=py_cmd(root, "check-figma-audit.py", ["--change", change_id, "--strict", "--require-framework"]),
+                hint="Fix PAGE index, Requirements Coverage, or 6-dimension Requirements-UI Consistency Check in design/figma-audit.md and design/evidence/ui-review.md.",
+            ))
+        else:
+            skip_mode = "no-ui" if not ui_ctx["has_frontend_ui"] else "requirements-direct"
+            gates.append(GateItem(
+                id="ui-design-audit",
+                skip_reason=(
+                    f"ui_mode={ui_ctx['effective_ui_mode']} (no Stage 06 visual design; close via "
+                    f"`python scripts/workflow.py skip-stage --step 06-figma-design-review "
+                    f"--change-id {change_id} --mode {skip_mode} --reason \"...\"`)"
+                ),
+            ))
         gates.append(maybe_method_evidence_gate(root, step, profile, change_id))
 
     elif step == "07-detailed-design":
         assert change_id
+        ui_ctx = gm.resolve_ui_context(root, change_id)
         cdir = root / "openspec" / "changes" / change_id
         ddir = cdir / "design"
         trace = cdir / "traceability.csv"
@@ -390,7 +412,7 @@ def plan_gates(
             command=py_cmd(root, "check-test-cases.py", ["--change", change_id, "--strict"]),
             hint="Ensure design/test-cases.csv covers every AC/PAGE/operationId with valid columns.",
         ))
-        if profile != "lite" or trace.is_file():
+        if trace.is_file():
             gates.append(GateItem(
                 id="traceability",
                 command=py_cmd(root, "check-traceability.py", ["--file", str(trace), "--strict"]),
@@ -402,8 +424,8 @@ def plan_gates(
                 hint="Align operationIds between api/openapi.yaml and traceability.csv.",
             ))
         else:
-            gates.append(GateItem(id="traceability", skip_reason="lite profile & traceability.csv absent"))
-            gates.append(GateItem(id="api-traceability", skip_reason="lite profile & traceability.csv absent"))
+            gates.append(GateItem(id="traceability", skip_reason="traceability.csv absent (optional under unified governance)"))
+            gates.append(GateItem(id="api-traceability", skip_reason="traceability.csv absent (optional under unified governance)"))
         if iface_cat.is_file():
             gates.append(GateItem(
                 id="interface-catalog",
@@ -411,18 +433,24 @@ def plan_gates(
             ))
         else:
             gates.append(GateItem(id="interface-catalog", skip_reason="design/interface-catalog.csv absent"))
-        if audit.is_file():
+        if audit.is_file() or ui_ctx["has_visual_design"]:
             gates.append(GateItem(
                 id="ui-design-audit",
                 command=py_cmd(root, "check-figma-audit.py", ["--change", change_id, "--strict", "--require-framework"]),
             ))
         else:
-            gates.append(GateItem(id="ui-design-audit", skip_reason="design/figma-audit.md absent (no-UI Change)"))
-        gates.append(GateItem(
-            id="ui-actions",
-            command=py_cmd(root, "check-ui-actions.py", ["--change", change_id, "--strict"]),
-            hint="Map every interactive control and lifecycle hook in design/ui-actions.csv.",
-        ))
+            gates.append(GateItem(
+                id="ui-design-audit",
+                skip_reason=f"design/figma-audit.md absent (ui_mode={ui_ctx['effective_ui_mode']})",
+            ))
+        if ui_ctx["has_frontend_ui"]:
+            gates.append(GateItem(
+                id="ui-actions",
+                command=py_cmd(root, "check-ui-actions.py", ["--change", change_id, "--strict"]),
+                hint="Map every interactive control and lifecycle hook in design/ui-actions.csv.",
+            ))
+        else:
+            gates.append(GateItem(id="ui-actions", skip_reason=f"no frontend UI (ui_mode={ui_ctx['effective_ui_mode']})"))
         if change_has_api(root, change_id):
             gates.append(GateItem(
                 id="openapi-schema",
@@ -434,13 +462,13 @@ def plan_gates(
                 command=py_cmd(root, "check-field-consistency.py", ["--change", change_id, "--design-only"]),
                 hint="Bind every OpenAPI field in design.md Field Inventory to a real table.column or DERIVED source.",
             ))
-            if profile != "lite" or (api_map.is_file() and io_cat.is_file()):
+            if api_map.is_file() and io_cat.is_file():
                 gates.append(GateItem(
                     id="api-io-mapping",
                     command=py_cmd(root, "check-api-io-mapping.py", [str(openapi), str(api_map), str(io_cat), "--strict"]),
                 ))
             else:
-                gates.append(GateItem(id="api-io-mapping", skip_reason="lite profile & api-io-mapping.csv/io-catalog.csv absent"))
+                gates.append(GateItem(id="api-io-mapping", skip_reason="api-io-mapping.csv/io-catalog.csv absent (optional under unified governance)"))
         else:
             gates.append(GateItem(id="openapi-schema", skip_reason="no active HTTP API (absent or x-api-scope: none)"))
             gates.append(GateItem(id="field-consistency-design", skip_reason="no active HTTP API"))
@@ -472,19 +500,6 @@ def plan_gates(
             command=py_cmd(root, "verify-before-completion.py", vbc_args),
             hint="Fix failing tests, UI/backend wiring, smoke, or static gates reported by verify-before-completion.py.",
         ))
-        if change_has_ui(root, change_id) and tokens:
-            tok_args = ["--change", change_id]
-            for t in tokens:
-                tok_args.extend(["--tokens", t])
-            gates.append(GateItem(
-                id="design-tokens",
-                command=py_cmd(root, "check-design-tokens.py", tok_args),
-                hint="Align implemented CSS tokens with design/figma-audit.md.",
-            ))
-        elif change_has_ui(root, change_id):
-            gates.append(GateItem(id="design-tokens", skip_reason="pass --tokens <token.css> to check CSS tokens"))
-        else:
-            gates.append(GateItem(id="design-tokens", skip_reason="no-UI Change"))
         gates.append(GateItem(
             id="baseline-binding",
             command=py_cmd(root, "baseline-governance.py", ["check-change", "--change-id", change_id, "--phase", "implementation"]),
@@ -527,6 +542,54 @@ def plan_gates(
             command=py_cmd(root, "check-output-context.py", ["--stage", "09", "--change", change_id]),
             hint="Keep independent-verification-report.md concise (<= 150 lines).",
         ))
+        # Stage 09 advisory (non-blocking) visual UI checks: run when visual artifacts
+        # and CLI targets are supplied; WARN/SKIP never blocks Stage 09 -> 10.
+        ui_ctx = gm.resolve_ui_context(root, change_id)
+        design_dir = root / "openspec" / "changes" / change_id / "design"
+        if ui_ctx["has_visual_design"]:
+            has_token_source = (design_dir / "figma-audit.md").is_file() or (design_dir / "ui-html" / "tokens.css").is_file()
+            if tokens and has_token_source:
+                tok_args = ["--change", change_id]
+                for t in tokens:
+                    tok_args.extend(["--tokens", t])
+                gates.append(GateItem(
+                    id="advisory-design-tokens",
+                    command=py_cmd(root, "check-design-tokens.py", tok_args),
+                    hint="Advisory visual diff only (non-blocking); review in Stage 10 acceptance.",
+                    advisory=True,
+                ))
+            else:
+                gates.append(GateItem(
+                    id="advisory-design-tokens",
+                    skip_reason="advisory visual check (non-blocking); pass --tokens <token.css> when comparing CSS tokens",
+                    advisory=True,
+                ))
+            layout_csv = design_dir / "figma-layout.csv"
+            if base_url and layout_csv.is_file():
+                out_rel = f"openspec/changes/{change_id}/design/evidence/independent-figma-layout-check.json"
+                gates.append(GateItem(
+                    id="advisory-figma-layout",
+                    command=py_cmd(root, "check-figma-layout.py", ["--change", change_id, "--base-url", base_url, "--out", out_rel]),
+                    hint="Advisory DOM geometry diff only (non-blocking); review in Stage 10 acceptance.",
+                    advisory=True,
+                ))
+            else:
+                gates.append(GateItem(
+                    id="advisory-figma-layout",
+                    skip_reason="advisory visual check (non-blocking); provide opt-in design/figma-layout.csv and --base-url <url> to run",
+                    advisory=True,
+                ))
+        else:
+            gates.append(GateItem(
+                id="advisory-design-tokens",
+                skip_reason=f"no visual design (ui_mode={ui_ctx['effective_ui_mode']})",
+                advisory=True,
+            ))
+            gates.append(GateItem(
+                id="advisory-figma-layout",
+                skip_reason=f"no visual design (ui_mode={ui_ctx['effective_ui_mode']})",
+                advisory=True,
+            ))
         gates.append(maybe_method_evidence_gate(root, step, profile, change_id))
 
     elif step == "10-acceptance-audit":
@@ -556,22 +619,24 @@ def execute_gates(root: Path, gates: list[GateItem], *, dry_run: bool) -> list[G
     results: list[GateResult] = []
     for item in gates:
         if item.skip_reason:
-            results.append(GateResult(id=item.id, status="SKIP", reason=item.skip_reason))
+            results.append(GateResult(id=item.id, status="SKIP", reason=item.skip_reason, advisory=item.advisory))
             continue
         assert item.command is not None
         cmd_str = " ".join(item.command)
         if dry_run:
-            results.append(GateResult(id=item.id, status="PLANNED", command=cmd_str, hint=item.hint))
+            results.append(GateResult(id=item.id, status="PLANNED", command=cmd_str, hint=item.hint, advisory=item.advisory))
             continue
         proc = subprocess.run(item.command, cwd=root, capture_output=True, text=True)
         combined = (proc.stdout or "") + (proc.stderr or "")
+        status = "PASS" if proc.returncode == 0 else ("WARN" if item.advisory else "FAIL")
         results.append(GateResult(
             id=item.id,
-            status="PASS" if proc.returncode == 0 else "FAIL",
+            status=status,
             command=cmd_str,
             hint=item.hint,
             exit_code=proc.returncode,
             output=combined.strip(),
+            advisory=item.advisory,
         ))
     return results
 
@@ -586,7 +651,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--require-frozen", action="store_true", help="Stage 03: enforce frozen baseline.")
     p.add_argument("--require-superpowers", action="store_true", help="Stage 01: require external Superpowers plugin.")
     p.add_argument("--static-identity", default="", help="Stage 08: pass --static-identity to verify-before-completion.py.")
-    p.add_argument("--tokens", action="append", default=[], help="Stage 08: CSS token file(s) for check-design-tokens.py.")
+    p.add_argument("--tokens", action="append", default=[], help="Stage 09 (advisory): CSS token file(s) for check-design-tokens.py.")
+    p.add_argument("--base-url", default="", help="Stage 09 (advisory): running frontend base URL for opt-in check-figma-layout.py.")
     return p
 
 
@@ -610,6 +676,7 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root).resolve()
     profile = gm.get_governance_profile(root)
     strategy = layout_strategy(root)
+    ui_mode = gm.resolve_ui_context(root, change_id)["effective_ui_mode"]
     gates = plan_gates(
         root=root,
         step=step,
@@ -620,6 +687,7 @@ def main(argv: list[str] | None = None) -> int:
         require_superpowers=args.require_superpowers,
         static_identity=args.static_identity,
         tokens=args.tokens,
+        base_url=args.base_url,
     )
     results = execute_gates(root, gates, dry_run=args.dry_run)
     failed = [r for r in results if r.status == "FAIL"]
@@ -629,6 +697,7 @@ def main(argv: list[str] | None = None) -> int:
             "step": step,
             "change_id": change_id,
             "profile": profile,
+            "ui_mode": ui_mode,
             "strategy": strategy,
             "dry_run": args.dry_run,
             "status": "PLANNED" if args.dry_run else ("FAIL" if failed else "PASS"),
@@ -636,6 +705,7 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "id": r.id,
                     "status": r.status,
+                    "advisory": r.advisory,
                     "command": r.command,
                     "reason": r.reason,
                     "hint": r.hint,
@@ -648,7 +718,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 1 if failed else 0
 
-    header = f"STAGE_CHECK step={step} profile={profile} strategy={strategy}"
+    header = f"STAGE_CHECK step={step} profile={profile} ui_mode={ui_mode} strategy={strategy}"
     if change_id:
         header += f" change={change_id}"
     if args.dry_run:
@@ -661,7 +731,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  [PLAN] {r.id}: {r.command}")
         elif r.status == "PASS":
             summary = r.output.splitlines()[-1] if r.output else "ok"
-            print(f"  [PASS] {r.id}: {summary}")
+            tag = "PASS/ADVISORY" if r.advisory else "PASS"
+            print(f"  [{tag}] {r.id}: {summary}")
+        elif r.status == "WARN":
+            print(f"  [WARN/ADVISORY] {r.id} (exit {r.exit_code}, non-blocking)")
+            for line in r.output.splitlines():
+                print(f"         {line}")
+            if r.hint:
+                print(f"         HINT: {r.hint}")
         else:
             print(f"  [FAIL] {r.id} (exit {r.exit_code})")
             for line in r.output.splitlines():
@@ -678,8 +755,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"STAGE_CHECK_FAILED ({len(failed)} failed: {', '.join(r.id for r in failed)})")
         return 1
     passed = sum(1 for r in results if r.status == "PASS")
+    warned = sum(1 for r in results if r.status == "WARN")
     skipped = sum(1 for r in results if r.status == "SKIP")
-    print(f"STAGE_CHECK_PASSED ({passed} passed, {skipped} skipped)")
+    warn_part = f", {warned} advisory warning(s)" if warned else ""
+    print(f"STAGE_CHECK_PASSED ({passed} passed{warn_part}, {skipped} skipped)")
     return 0
 
 

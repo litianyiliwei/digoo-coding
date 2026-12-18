@@ -28,8 +28,9 @@ PROJECT_STEPS = [stage["id"] for stage in STAGES if stage["scope"] == "project"]
 CHANGE_STEPS = [stage["id"] for stage in STAGES if stage["scope"] == "change"]
 
 
-def emit(stage, cid=None):
+def emit(stage, cid=None, *, verbose=False):
     sid = stage["id"]
+    step_num = sid.split("-", 1)[0].zfill(2)
     p = ROOT / stage["prompt"]
     s = SKILLS_DIR / stage["skill"] / "SKILL.md"
     if not p.is_file() or not s.is_file():
@@ -42,33 +43,59 @@ def emit(stage, cid=None):
     print(f"PROMPT={stage['prompt']}")
     print(f"SKILL={s.relative_to(ROOT)}")
     print(f"GOVERNANCE_PROFILE={gm.get_governance_profile(ROOT)}")
-    contract = CONTRACT_BY_SKILL.get(stage["skill"])
-    if contract:
-        profile = (CONTRACTS.get("input_policy") or {}).get("stage_profiles", {}).get(contract["step"])
-        if profile and profile.get("lean"):
-            print("LEAN_INPUTS=" + " ; ".join(profile["lean"]))
-        print("REQUIRED_INPUTS=" + " ; ".join(contract["inputs"]))
-        print("EXPECTED_OUTPUTS=" + " ; ".join(contract["outputs"]))
-        print("NEXT_STAGE_INPUTS=" + " ; ".join(contract["next_inputs"]))
-        sg = contract.get("start_guidance")
-        if isinstance(sg, dict):
-            if sg.get("must_do"):
-                print("START_GUIDANCE_MUST_DO=" + " ; ".join(sg["must_do"]))
-            if sg.get("avoid"):
-                print("START_GUIDANCE_AVOID=" + " ; ".join(sg["avoid"]))
-        print("HANDOFF_REPORT=templates/workflow/step-handoff-report.md")
-    print("NOTE=Verify actual files, approvals and OpenSpec status before executing; this script only reads state.")
-    if cid:
-        evidence = f"workflow/evidence/{cid}/{sid}.json"
-        print(f"NOTE=After finishing the stage, run the stage checks, record evidence and run: python scripts/workflow.py request-review --step {sid} --change-id {cid} --evidence {evidence} --summary \"<review summary>\"")
+    ui_ctx = gm.resolve_ui_context(ROOT, cid)
+    print(f"UI_MODE={ui_ctx['effective_ui_mode']}")
+    if sid == "06-figma-design-review" and cid and not ui_ctx["has_visual_design"]:
+        skip_mode = "requirements-direct" if ui_ctx["has_frontend_ui"] else "no-ui"
+        skip_reason = (
+            "UI built directly from requirements without Stage 06 visual design"
+            if skip_mode == "requirements-direct"
+            else "No user-facing UI in this Change"
+        )
+        print(
+            f"SUGGESTED_SKIP_CMD=python scripts/workflow.py skip-stage --step 06-figma-design-review "
+            f"--change-id {cid} --mode {skip_mode} --reason \"{skip_reason}\""
+        )
+    if sid == "08-implementation-orchestrator" and cid:
+        print(f"ENTRY_CMD=python scripts/stage08-init.py {cid}")
     else:
-        evidence = f"workflow/evidence/project/{sid}.json"
-        print(f"NOTE=After finishing the stage, run the stage checks, record evidence and run: python scripts/workflow.py request-review --step {sid} --evidence {evidence} --summary \"<review summary>\"")
-    print(f"NOTE=End the turn after request-review. Only after the user explicitly approves {sid} (any unambiguous wording counts) run approve and then transition.")
+        ce = f"python scripts/workflow.py check-entry --step {sid}" + (f" --change-id {cid}" if cid else "")
+        ac = f"python scripts/agent-context.py --stage {step_num}" + (f" --change {cid}" if cid else "")
+        print(f"CHECK_ENTRY_CMD={ce}")
+        print(f"CONTEXT_CMD={ac}")
+    finish_cmd = (
+        f"python scripts/workflow.py finish-stage --step {sid}"
+        + (f" --change-id {cid}" if cid else "")
+        + ' --summary "<review summary>"'
+    )
+    print(f"FINISH_CMD={finish_cmd}")
+    if verbose:
+        contract = CONTRACT_BY_SKILL.get(stage["skill"])
+        if contract:
+            profile = (CONTRACTS.get("input_policy") or {}).get("stage_profiles", {}).get(contract["step"])
+            if profile and profile.get("lean"):
+                print("LEAN_INPUTS=" + " ; ".join(profile["lean"]))
+            print("REQUIRED_INPUTS=" + " ; ".join(contract["inputs"]))
+            print("EXPECTED_OUTPUTS=" + " ; ".join(contract["outputs"]))
+            print("NEXT_STAGE_INPUTS=" + " ; ".join(contract["next_inputs"]))
+            sg = contract.get("start_guidance")
+            if isinstance(sg, dict):
+                if sg.get("must_do"):
+                    print("START_GUIDANCE_MUST_DO=" + " ; ".join(sg["must_do"]))
+                if sg.get("avoid"):
+                    print("START_GUIDANCE_AVOID=" + " ; ".join(sg["avoid"]))
+    print(
+        f"NOTE=End the turn after finish-stage/request-review. Only after explicit user approval of {sid} "
+        f"run: python scripts/workflow.py approve --step {sid}"
+        + (f" --change-id {cid}" if cid else "")
+        + ' --approver "<user>" --transition'
+    )
     return 0
 
 
-def main():
+def main(argv=None):
+    flags = set(argv or [])
+    verbose = ("--verbose" in flags) or ("--full" in flags)
     if not STATE.exists():
         print(f"ERROR: missing {STATE}", file=sys.stderr); return 2
     try:
@@ -76,7 +103,7 @@ def main():
     except Exception as exc:
         print(f"ERROR: invalid workflow-state.json: {exc}", file=sys.stderr); return 2
     if str(state.get("state_schema_version")) == "2.0" and isinstance(state.get("project"), dict) and isinstance(state.get("changes"), dict):
-        return main_v2(state)
+        return main_v2(state, verbose=verbose)
     approvals = state.get("pending_approvals", [])
     blockers = state.get("blocked_items", [])
     if approvals or blockers:
@@ -95,13 +122,13 @@ def main():
         missing = [d for d in stage["dependencies"] if d not in completed]
         if missing:
             print(f"WARNING: prerequisite stages not marked complete: {', '.join(missing)}")
-        return emit(stage)
+        return emit(stage, verbose=verbose)
     print("ALL_STEPS_MARKED_COMPLETE")
     print("Verify final acceptance and archived OpenSpec state manually; no state was changed.")
     return 0
 
 
-def main_v2(state):
+def main_v2(state, *, verbose=False):
     project = state["project"]
     changes = state.get("changes") or {}
     project_pending = list(project.get("pending_approvals") or [])
@@ -115,7 +142,7 @@ def main_v2(state):
         print("PROJECT_LANE_BLOCKS_ALL_CHANGES=true")
         return 3
     if project.get("current_step") in PROJECT_STEPS:
-        return emit(BY_ID[project["current_step"]])
+        return emit(BY_ID[project["current_step"]], verbose=verbose)
 
     any_lane = False
     for cid, lane in sorted(changes.items()):
@@ -135,7 +162,7 @@ def main_v2(state):
         if str(lane.get("status", "")).upper() == "ACCEPTED" or current not in CHANGE_STEPS:
             print(f"CHANGE={cid} STATUS={lane.get('status')} CURRENT_STEP={current}")
             continue
-        result = emit(BY_ID[current], cid)
+        result = emit(BY_ID[current], cid, verbose=verbose)
         if result:
             return result
     lease = state.get("implementation_lease")
@@ -148,4 +175,4 @@ def main_v2(state):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
