@@ -9,8 +9,8 @@
       "description": "Staged AI R&D workflow governance plugin powered by the digoo CLI. Provides 15 stage skills and workflow rules for deterministic software delivery.",
       "name": "digoo-workflow",
       "source": "./plugins/claude-code/digoo-workflow",
-      "version": "3.0.0"
+      "version": "3.0.1"
     }
   ],
-  "version": "3.0.0"
+  "version": "3.0.1"
 }

@@ -639,11 +639,11 @@
       "gate": "scripts/check-required-files.sh --strict; cross-document consistency audit (system boundaries/data flows/ERD/shared contracts/glossary); python scripts/check-quality-gates.py --root . --strict (when quality-gates.json exists: structure/selection, not materialized at 03; when the file is absent it reports QUALITY_GATES_NOT_ADOPTED and passes); python scripts/check-method-evidence.py --step 03-project-architecture-baseline --evidence <evidence> (required method skills, a real evidence path, and a landing section); python scripts/check-architecture-baseline.py --strict (existing system extension constraints/third-party interface dependency list/LEGACY-*/EXT-*); docs/architecture/technology-decisions.md must contain existing system extension constraints and third-party interface dependency list; scripts/baseline-governance.py audit --require-frozen (end-of-stage freeze audit, which is also the approval of the gates file when adopted); docs/architecture/code-layout.json structure, strategy enum and path legality are validated when first consumed at 04/05 by scripts/check-capabilities.py, scripts/check-modules.py and scripts/check-roadmap.py (gate_common.strategy fails closed on a malformed layout)",
       "start_guidance": {
         "must_do": [
-          "Confirm tech stack per platform, project ui_mode (design-first | requirements-direct | mixed + ui_platform_modes | no-ui), legacy constraints, and third-party interfaces via interview before freezing.",
+          "Explicitly ask the user to confirm tech stack per platform, project ui_mode (design-first | requirements-direct | mixed + ui_platform_modes | no-ui) recorded via `digoo workflow set-ui-mode`, legacy constraints, and third-party interfaces via interview before freezing.",
           "When adopting quality-gates.json, align stacks[].root 1:1 with code-layout.json roots and include test/ui_wiring/smoke blocks."
         ],
         "avoid": [
-          "Do not assume tech stacks silently, omit mobile/App stacks from quality-gates.json, or install dependencies in Stage 03."
+          "Do not assume tech stacks or ui_mode (e.g. design-first) silently, leave `REPLACE_WITH_UI_MODE` in baseline-manifest.json, omit mobile/App stacks from quality-gates.json, or install dependencies in Stage 03."
         ]
       },
       "optional_outputs": [

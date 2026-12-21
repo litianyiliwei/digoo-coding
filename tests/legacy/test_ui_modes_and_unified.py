@@ -1188,6 +1188,41 @@ class UiModesAndUnifiedTests(unittest.TestCase):
             self.assertIn("Requirements-UI Consistency Review (For User Sign-Off)", r_rh.stdout)
             self.assertIn("Scope & Entry", r_rh.stdout)
 
+    def test_stage03_ui_mode_requires_explicit_confirmation(self) -> None:
+        for rel in (
+            "templates/project-baseline/baseline-manifest.json",
+            "templates/project-baseline/lite/baseline-manifest.json",
+        ):
+            tpl = json.loads((ROOT / rel).read_text(encoding="utf-8"))
+            self.assertEqual(tpl["ui_mode"], "REPLACE_WITH_UI_MODE")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            copy_workflow_runtime(base)
+            write_manifest(base, ui_mode="REPLACE_WITH_UI_MODE", status="DRAFT")
+
+            r_audit = run_py("baseline-governance.py", ["audit"], cwd=base)
+            self.assertNotEqual(r_audit.returncode, 0)
+            self.assertIn("set-ui-mode", r_audit.stdout + r_audit.stderr)
+
+            state = json.loads((ROOT / "templates" / "workflow" / "workflow-state.default.json").read_text(encoding="utf-8"))
+            (base / "workflow-state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+            r_ctx_before = run_py("agent-context.py", ["--stage", "03", "--root", str(base)])
+            self.assertIn("UI mode: `UNCONFIRMED`", r_ctx_before.stdout)
+            self.assertIn("Project UI mode is not yet confirmed with the user", r_ctx_before.stdout)
+
+            r_set = run_py(
+                "workflow.py",
+                ["set-ui-mode", "--mode", "requirements-direct", "--reason", "user selected direct"],
+                cwd=base,
+            )
+            self.assertEqual(r_set.returncode, 0, r_set.stdout + r_set.stderr)
+
+            r_ctx_after = run_py("agent-context.py", ["--stage", "03", "--root", str(base)])
+            self.assertIn("UI mode: `requirements-direct`", r_ctx_after.stdout)
+            self.assertNotIn("Project UI mode is not yet confirmed with the user", r_ctx_after.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

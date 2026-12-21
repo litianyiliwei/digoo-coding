@@ -259,7 +259,12 @@ def validate_manifest(manifest, registry, require_frozen=False):
         errors.append(f"baseline manifest governance_profile must be one of {sorted(GOVERNANCE_PROFILES)}")
     raw_ui_mode = manifest.get("ui_mode")
     if raw_ui_mode is not None and str(raw_ui_mode).strip().lower() not in UI_MODES:
-        errors.append(f"baseline manifest ui_mode must be one of {sorted(UI_MODES)}")
+        if str(raw_ui_mode).strip() == "REPLACE_WITH_UI_MODE":
+            errors.append(
+                f"baseline manifest ui_mode must be explicitly confirmed with the user and set to one of {sorted(UI_MODES)} (e.g. via `digoo workflow set-ui-mode`)"
+            )
+        else:
+            errors.append(f"baseline manifest ui_mode must be one of {sorted(UI_MODES)}")
     raw_pm = manifest.get("ui_platform_modes")
     if raw_pm is not None:
         if not isinstance(raw_pm, dict):

@@ -437,6 +437,20 @@ def collect_preflight_hints(step, change_id):
     layout_doc = _load_json_quiet(ROOT / 'docs/architecture/code-layout.json')
 
     if step_num == '3':
+        manifest_doc = _load_json_quiet(ROOT / 'docs/architecture/baseline-manifest.json')
+        state_doc = _load_json_quiet(ROOT / 'workflow-state.json')
+        raw_manifest_ui = str((manifest_doc or {}).get('ui_mode') or '').strip().lower()
+        raw_state_ui = str((state_doc or {}).get('ui_mode') or '').strip().lower()
+        has_valid_ui = (raw_manifest_ui in gm.UI_MODES) or (raw_state_ui in gm.UI_MODES)
+        manifest_frozen = str((manifest_doc or {}).get('status') or '').strip().upper() == 'FROZEN'
+        has_ui_history = bool((state_doc or {}).get('ui_mode_history'))
+        if not has_valid_ui or (not manifest_frozen and not has_ui_history):
+            hints.append(
+                'Project UI mode is not yet confirmed with the user: explicitly ask the user to choose one of '
+                'design-first | requirements-direct | mixed (+ ui_platform_modes) | no-ui, and record it via '
+                '`digoo workflow set-ui-mode --mode <mode> [--platform-mode <p>=<m>] --reason "<user confirmation>"` '
+                '(never silently assume design-first or leave `REPLACE_WITH_UI_MODE`).'
+            )
         if layout_doc and isinstance(layout_doc.get('roots'), dict):
             layout_roots = [
                 str(v).replace('\\', '/').strip('/')
@@ -602,13 +616,22 @@ def main():
     print(f'- Scope: {row.get("scope", "—")}')
     print(f'- Governance: `{gov_profile}` (behavioral-first; opt-in audit artifacts marked [OPTIONAL])')
     if step_num_int >= 3:
-        ui_detail = f'`{ui_ctx["effective_ui_mode"]}`'
-        if ui_ctx["design_first_platforms"] or ui_ctx["direct_platforms"]:
-            ui_detail += (
-                f' (design-first: {", ".join(ui_ctx["design_first_platforms"]) or "none"}; '
-                f'requirements-direct: {", ".join(ui_ctx["direct_platforms"]) or "none"})'
-            )
-        print(f'- UI mode: {ui_detail}')
+        manifest_ui_doc = _load_json_quiet(ROOT / 'docs/architecture/baseline-manifest.json')
+        state_ui_doc = _load_json_quiet(ROOT / 'workflow-state.json')
+        has_configured_ui = (
+            str((manifest_ui_doc or {}).get('ui_mode') or '').strip().lower() in gm.UI_MODES
+            or str((state_ui_doc or {}).get('ui_mode') or '').strip().lower() in gm.UI_MODES
+        )
+        if step_num_int == 3 and not has_configured_ui:
+            print('- UI mode: `UNCONFIRMED` (explicitly ask the user in Stage 03 and run `digoo workflow set-ui-mode`)')
+        else:
+            ui_detail = f'`{ui_ctx["effective_ui_mode"]}`'
+            if ui_ctx["design_first_platforms"] or ui_ctx["direct_platforms"]:
+                ui_detail += (
+                    f' (design-first: {", ".join(ui_ctx["design_first_platforms"]) or "none"}; '
+                    f'requirements-direct: {", ".join(ui_ctx["direct_platforms"]) or "none"})'
+                )
+            print(f'- UI mode: {ui_detail}')
     print('')
 
     sg = row.get('start_guidance')
