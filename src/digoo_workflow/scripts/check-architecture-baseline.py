@@ -49,6 +49,61 @@ def is_none(body: str) -> bool:
     return bool(NONE_RE.match(strip_quotes(body)))
 
 
+_API_ADVISORY_ANCHORS = (
+    ("auth/data-scope", re.compile(r"auth|token|rbac|abac|permission|认证|鉴权|授权|权限|数据范围", re.I)),
+    ("error/envelope", re.compile(r"error model|envelope|status code|错误|信封|响应", re.I)),
+    ("shared-protocols (pagination/ID/time/currency/dict)", re.compile(r"pagination|timezone|currency|bigint|dict|enum|分页|时区|金额|精度|字典|枚举", re.I)),
+    ("runtime-aspects/context/audit", re.compile(r"aspect|interceptor|filter|context|traceid|audit|masking|切面|拦截器|过滤器|上下文|审计|脱敏", re.I)),
+    ("data-access/concurrency (soft-delete/lock/idempotency)", re.compile(r"soft[- ]?delete|optimistic|lock|idempoten|tenant|软删|乐观锁|分布式锁|幂等|多租户", re.I)),
+    ("security/secrets", re.compile(r"cors|xss|csrf|ssrf|secret|security|安全|密钥|越权", re.I)),
+)
+_MIGRATION_ADVISORY_ANCHOR = (
+    "db-migration/seed",
+    re.compile(r"migrat|flyway|liquibase|alembic|prisma|seed|expand-contract|迁移|种子数据|初始化数据", re.I),
+)
+_FRONTEND_ADVISORY_ANCHORS = (
+    ("frontend-state/cleanup", re.compile(r"state management|store|logout|multi-tab|url|状态管理|全局状态|登出|多\s*tab", re.I)),
+    ("frontend-request/401", re.compile(r"request layer|http client|401|refresh|queue|请求层|无感刷新|并发队列", re.I)),
+)
+
+
+def _check_cross_cutting_advisories(root: Path, api_path: Path) -> list[str]:
+    """Emit non-blocking warnings when key cross-cutting decision anchors are absent."""
+    if not api_path.is_file():
+        return []
+    api_text = api_path.read_text(encoding="utf-8", errors="replace")
+    is_consolidated = api_path.name == "conventions.md"
+    fe_path = api_path if is_consolidated else root / "docs" / "architecture" / "frontend-conventions.md"
+    fe_text = fe_path.read_text(encoding="utf-8", errors="replace") if fe_path.is_file() else ""
+    deploy_path = root / "docs" / "architecture" / "containers-and-deployment.md"
+    deploy_text = deploy_path.read_text(encoding="utf-8", errors="replace") if deploy_path.is_file() else ""
+    arch_path = root / "docs" / "architecture" / "architecture.md"
+    arch_text = arch_path.read_text(encoding="utf-8", errors="replace") if arch_path.is_file() else ""
+
+    ui_mode = ""
+    manifest = root / "docs" / "architecture" / "baseline-manifest.json"
+    if manifest.is_file():
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                ui_mode = str(data.get("ui_mode") or "").strip().lower()
+        except Exception:
+            pass
+
+    warnings: list[str] = []
+    for label, rx in _API_ADVISORY_ANCHORS:
+        if not rx.search(api_text):
+            warnings.append(f"cross-cutting anchor missing in {api_path.name}: {label}")
+    mig_label, mig_rx = _MIGRATION_ADVISORY_ANCHOR
+    if not mig_rx.search("\n".join((api_text, deploy_text, arch_text))):
+        warnings.append(f"cross-cutting anchor missing in {api_path.name}/containers-and-deployment.md: {mig_label}")
+    if ui_mode != "no-ui" and fe_text:
+        for label, rx in _FRONTEND_ADVISORY_ANCHORS:
+            if not rx.search(fe_text):
+                warnings.append(f"cross-cutting anchor missing in {fe_path.name}: {label}")
+    return warnings
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default=str(ROOT), help="Project root (defaults to this package)")
@@ -148,13 +203,16 @@ def main() -> int:
     if third_active and not any(cid.upper().startswith("EXT-") for cid in constraints):
         errors.append("third-party constraints missing: add EXT-* entries to constraint-registry.json")
 
+    warnings = _check_cross_cutting_advisories(root, api)
+    for warning in warnings:
+        print("WARN:", warning)
     for error in errors:
         print("ERROR:", error)
     if errors:
         print(f"Architecture baseline check failed: {len(errors)} error(s).")
         return 1
     print(f"Architecture baseline passed: existing-system={existing_active}, third-party={third_active}, "
-          f"opensource-refs={oss_active}, constraints={len(constraints)}.")
+          f"opensource-refs={oss_active}, constraints={len(constraints)}, advisories={len(warnings)}.")
     return 0
 
 

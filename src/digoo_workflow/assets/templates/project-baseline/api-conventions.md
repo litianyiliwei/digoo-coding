@@ -20,7 +20,7 @@
 
 ## Authentication and Authorization
 
-- PENDING — token carrier (`Authorization: Bearer` / Cookie), issuance/refresh/revocation lifecycle, backend auth filter/middleware & current-user context injection, authorization model (RBAC/ABAC/data-scope interception), and public/anonymous endpoint allowlist mechanism.
+- PENDING — token carrier (`Authorization: Bearer` / Cookie), issuance/refresh/revocation lifecycle, multi-device login/kick-out & account-disable invalidation timing, backend auth filter/middleware & current-user context injection, authorization model (RBAC/ABAC & data-scope SQL/aspect injection for self/dept/org/cross-tenant views), permission-cache invalidation latency, public/anonymous endpoint allowlist, and service-to-service / webhook signature verification.
 
 ## Error Model
 
@@ -32,19 +32,22 @@
 
 ## Compatibility Policy
 
-- PENDING — additive change rules, deprecation window, versioning scheme.
+- PENDING — additive change rules, deprecation window, versioning scheme, and minimum compatible client version / force-update signaling (when App/mini-program/cached SPA clients exist).
 
 ## Shared Headers and Metadata
 
-- PENDING — `TraceId` / request-ID propagation, pagination/sorting/filtering protocol (param names, default/max `pageSize`), date/time & timezone format, currency/numeric precision, idempotency key header, and file upload/download protocol (direct OSS pre-signed vs. backend proxy, size/MIME limits).
+- PENDING — `TraceId` / request-ID propagation, pagination/sorting/filtering protocol (param names, default/max `pageSize`, sortable/filterable field allowlist), ID generation & JSON `BigInt`/string precision rule, date/time & timezone format (storage/wire/display), currency/numeric precision & rounding, enum vs. dynamic dictionary contract, idempotency key header, and file upload/download protocol (direct OSS pre-signed vs. backend proxy, private read authz, size/MIME limits, temp-file cleanup).
 
 ## Cross-Cutting Concerns and Runtime Aspects
 
 > Define project-wide backend/runtime aspects here so Stage 07 Changes reference them instead of reinventing them. If a later Change discovers a missing cross-cutting mechanism, backport it here via a baseline amendment (`BASELINE_CHANGE_REQUIRED`).
 
-- **Audit Logging & Observability**: PENDING — structured log format, `TraceId` propagation, audit log capture aspect (who/when/action/target/snapshot), metrics/slow-query hooks, and PII/sensitive field masking rules.
-- **Security & Resilience**: PENDING — rate limiting / anti-brush, idempotency & anti-duplicate-submit mechanism, input validation pipeline, XSS/CSRF/encryption conventions.
-- **Data-Access Aspects**: PENDING — multi-tenant / organization isolation filter, soft-delete policy, audit column auto-fill (`created_by`/`updated_at`), optimistic locking, and default transaction/cache/async (MQ/job idempotency & DLQ) conventions.
+- **Filter / Interceptor Order & Context Propagation**: PENDING — explicit execution chain (e.g., `TraceId` → CORS → rate-limit → auth → tenant → permission → audit → global error), unified `UserContext`/`TenantContext`/`TraceId` holder, propagation into async threads/MQ/scheduled jobs, mandatory cleanup (`try/finally`), and transaction rollback vs. no-swallow exception rules.
+- **Audit Logging & Observability**: PENDING — structured log format, `TraceId` propagation (including frontend error correlation), business audit log vs. technical log (who/when/action/target/before-after diff, retention), metrics/slow-query hooks, and PII/sensitive field masking rules.
+- **Security & Resilience**: PENDING — rate limiting / anti-brush, idempotency & anti-duplicate-submit mechanism, input validation pipeline, CORS/XSS (rich-text)/CSRF/SSRF/dynamic-sort allowlist/upload anti-exec/encryption conventions, and secrets handling (never committed).
+- **Data-Access Aspects & Concurrency**: PENDING — multi-tenant / organization isolation filter (or `N/A + reason`), soft-delete policy and unique-index conflict handling, audit column auto-fill (`created_by`/`updated_at`), optimistic/pessimistic/distributed locking, and default cache/transaction rules.
+- **Async Events, Jobs, Import/Export & Notifications**: PENDING — post-commit side effects (`afterCommit` / Transactional Outbox), MQ retry/idempotency/DLQ, multi-instance scheduled-job dedup/leader election & manual rerun, sync vs. async import/export (partial-success error reports), notification channels (template/rate-limit/sandbox), and realtime push (SSE/WebSocket auth/reconnect); write `N/A + reason` for unused capabilities.
+- **Shared Module Boundary**: PENDING — what belongs in `common`/`shared` libraries vs. forbidden business/domain dependencies.
 
 ## Third-Party Interface and Integration Conventions
 

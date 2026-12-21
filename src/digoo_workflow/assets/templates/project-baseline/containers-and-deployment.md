@@ -24,6 +24,10 @@
 |---|---|---|---|---|
 | PENDING | PENDING | PENDING | PENDING | PENDING |
 
+## Database Migration and Seed Policy
+
+- PENDING — migration tool & naming convention (e.g., Flyway/Liquibase/Alembic/Prisma), backward-compatible schema evolution (Expand-Contract before dropping columns), secret injection & rotation (no secrets in repo), external sandbox/mock toggles, and idempotent base seed data (admin/roles/dicts) separated from demo/test fixtures.
+
 ## Rollback
 
 PENDING — trigger conditions, procedure, data impact, verification after rollback.

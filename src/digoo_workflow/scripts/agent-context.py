@@ -429,6 +429,44 @@ def collect_stage_checklist(step):
     return items
 
 
+_STAGE03_SIGNAL_RULES = (
+    ('multi-tenant isolation & cross-tenant views', re.compile(r'multi[- ]?tenant|tenant|saas|多租户|租户|合作社|多组织|多基地', re.I)),
+    ('idempotency, locking & post-commit Outbox/events', re.compile(r'payment|pay\b|order|approval|workflow|idempot|outbox|支付|下单|订单|审批|幂等|防重|结算|库存', re.I)),
+    ('file authz (pre-signed/private) & async import/export', re.compile(r'upload|attachment|file\b|export|import|excel|pdf|report|上传|附件|导入|导出|报表|台账|凭证', re.I)),
+    ('offline sync, local storage migration & min client version/force-update', re.compile(r'offline|weak network|mini[- ]?program|pda|android|ios|harmonyos|\bapp\b|离线|弱网|小程序|移动端|原生', re.I)),
+    ('notification channels/sandbox & webhook signing', re.compile(r'\bsms\b|email|push|notification|webhook|callback|短信|邮件|推送|通知|回调|验签', re.I)),
+    ('realtime transport (SSE/WebSocket) auth & reconnect', re.compile(r'websocket|\bsse\b|real[- ]?time|live dashboard|实时|大屏|聊天|协作', re.I)),
+    ('multi-instance scheduled-job dedup & leader election', re.compile(r'\bcron\b|schedule[d]? job|batch job|cluster|multi[- ]?instance|定时任务|批处理|集群|多实例', re.I)),
+)
+
+
+def _detect_stage03_conditional_topics(root: Path) -> list[str]:
+    """Scan Stage 02 product artifacts for signals that activate conditional Stage 03 topics."""
+    candidates = (
+        'docs/product/BASELINE-BRIEF.md',
+        'docs/product/requirements.md',
+        'docs/product/requirements-analysis.md',
+        'docs/product/workflows.md',
+        'docs/product/domain-model.csv',
+        'docs/product/data-objects.csv',
+        'docs/product/business-rules.md',
+        'docs/product/open-questions.md',
+    )
+    chunks: list[str] = []
+    for rel in candidates:
+        path = root / rel
+        if not path.is_file():
+            continue
+        try:
+            chunks.append(path.read_text(encoding='utf-8', errors='replace'))
+        except OSError:
+            continue
+    if not chunks:
+        return []
+    corpus = '\n'.join(chunks)
+    return [label for label, rx in _STAGE03_SIGNAL_RULES if rx.search(corpus)]
+
+
 def collect_preflight_hints(step, change_id):
     """Return dynamic, project-aware preflight hints for key stages."""
     hints = []
@@ -450,6 +488,29 @@ def collect_preflight_hints(step, change_id):
                 'design-first | requirements-direct | mixed (+ ui_platform_modes) | no-ui, and record it via '
                 '`digoo workflow set-ui-mode --mode <mode> [--platform-mode <p>=<m>] --reason "<user confirmation>"` '
                 '(never silently assume design-first or leave `REPLACE_WITH_UI_MODE`).'
+            )
+        effective_ui = raw_manifest_ui if raw_manifest_ui in gm.UI_MODES else (raw_state_ui if raw_state_ui in gm.UI_MODES else '')
+        core_groups = [
+            'AuthN/AuthZ & data-scope injection (incl. multi-device/invalidation/anonymous/service signing)',
+            'unified envelope/error codes & shared protocols (pagination/sort allowlist, ID BigInt precision, timezone, currency, enum vs. dict)',
+            'runtime aspects (filter order, context propagation & cleanup, tx rollback, audit diff/masking, soft-delete + unique index, locks/idempotency)',
+        ]
+        if effective_ui != 'no-ui':
+            core_groups.append(
+                'frontend skeleton (global vs. page/server/URL state, dirty-form guard, logout/multi-tab cleanup, storage versioning, request layer & 401 queue, route/button guards, feedback shell)'
+            )
+        core_groups.extend([
+            'DB migration tool/Expand-Contract & idempotent base seeds vs. demo isolation',
+            'config/secrets, sandbox/mock toggles, security baseline & shared-module boundary',
+        ])
+        hints.append(
+            'Cross-cutting decision matrix (infer defaults first, confirm only forks/exceptions; `N/A + reason` if unused): '
+            + '; '.join(core_groups) + '.'
+        )
+        cond_topics = _detect_stage03_conditional_topics(ROOT)
+        if cond_topics:
+            hints.append(
+                'Stage 02 signals triggered conditional Stage 03 topic(s): ' + '; '.join(cond_topics) + '.'
             )
         if layout_doc and isinstance(layout_doc.get('roots'), dict):
             layout_roots = [
