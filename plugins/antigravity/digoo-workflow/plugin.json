@@ -1,0 +1,15 @@
+{
+  "author": "litianyiliwei",
+  "description": "Staged AI R&D workflow governance plugin powered by the digoo CLI. Provides 15 stage skills and workflow rules for deterministic software delivery.",
+  "displayName": "Digoo Workflow",
+  "homepage": "https://github.com/litianyiliwei/digoo-coding",
+  "logo": "assets/logo.svg",
+  "name": "digoo-workflow",
+  "repository": "https://github.com/litianyiliwei/digoo-coding",
+  "suggestedPrompts": [
+    "Initialize a new Digoo Workflow project workspace and explain the next stage.",
+    "Run digoo next-step and guide me through the current workflow stage.",
+    "Prepare the current stage for review and generate the handoff report."
+  ],
+  "version": "3.0.0"
+}

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "digoo-workflow"
+dynamic = ["version"]
+description = "Digoo Workflow v3.0 pure-Python CLI and multi-agent workflow toolkit"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+digoo = "digoo_workflow.cli:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.dynamic]
+version = { file = "VERSION" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"digoo_workflow.assets" = ["logo.svg", "process/*", "rules/*", "skills/**/*", "templates/**/*", "templates/**/.*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

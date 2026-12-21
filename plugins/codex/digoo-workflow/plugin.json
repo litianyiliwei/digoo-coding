@@ -1,0 +1,22 @@
+{
+  "description": "Staged AI R&D workflow governance plugin powered by the digoo CLI. Provides 15 stage skills and workflow rules for deterministic software delivery.",
+  "name": "digoo-workflow",
+  "skills": [
+    "./skills/acceptance-audit",
+    "./skills/baseline-impact-classification",
+    "./skills/competitor-research",
+    "./skills/detailed-design",
+    "./skills/existing-code-impact-analysis",
+    "./skills/feature-requirements",
+    "./skills/figma-design-review",
+    "./skills/implementation-orchestrator",
+    "./skills/independent-verifier",
+    "./skills/opensource-reference-research",
+    "./skills/project-architecture-baseline",
+    "./skills/project-bootstrap",
+    "./skills/proposal-planning",
+    "./skills/requirements-analysis",
+    "./skills/workflow-orchestrator"
+  ],
+  "version": "3.0.0"
+}
