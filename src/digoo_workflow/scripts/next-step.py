@@ -18,6 +18,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import gate_common as gm  # noqa: E402
 
 from digoo_workflow import paths as _digoo_paths  # noqa: E402
+from digoo_workflow import state_store as _state_store  # noqa: E402
 ROOT = _digoo_paths.project_root()
 STATE = ROOT / "workflow-state.json"
 STAGES = json.loads(_digoo_paths.toolkit_asset("process/WORKFLOW-STAGES.json").read_text(encoding="utf-8"))["stages"]
@@ -93,13 +94,14 @@ def emit(stage, cid=None, *, verbose=False):
 def main(argv=None):
     flags = set(argv or [])
     verbose = ("--verbose" in flags) or ("--full" in flags)
-    if not STATE.exists():
-        print(f"ERROR: missing {STATE}", file=sys.stderr); return 2
+    state_root = STATE.parent if STATE != (ROOT / "workflow-state.json") else ROOT
+    if not _state_store.has_state(state_root):
+        print(f"ERROR: missing workflow state ({_state_store.LEGACY_STATE_REL} or {_state_store.SPLIT_PROJECT_REL})", file=sys.stderr); return 2
     try:
-        state = json.loads(STATE.read_text(encoding="utf-8"))
+        state = _state_store.load_state(state_root)
     except Exception as exc:
-        print(f"ERROR: invalid workflow-state.json: {exc}", file=sys.stderr); return 2
-    if str(state.get("state_schema_version")) == "2.0" and isinstance(state.get("project"), dict) and isinstance(state.get("changes"), dict):
+        print(f"ERROR: invalid workflow state: {exc}", file=sys.stderr); return 2
+    if str(state.get("state_schema_version")) in ("2.0", "3.0") and isinstance(state.get("project"), dict) and isinstance(state.get("changes"), dict):
         return main_v2(state, verbose=verbose)
     approvals = state.get("pending_approvals", [])
     blockers = state.get("blocked_items", [])

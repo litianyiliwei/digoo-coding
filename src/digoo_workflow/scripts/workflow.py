@@ -24,6 +24,7 @@ from question_coverage import validate_coverage
 import roadmap_deps
 
 from digoo_workflow import paths as _digoo_paths  # noqa: E402
+from digoo_workflow import state_store as _state_store  # noqa: E402
 SCRIPTS_DIR = Path(__file__).resolve().parent
 ROOT = _digoo_paths.project_root()
 STATE=ROOT/'workflow-state.json'
@@ -38,29 +39,28 @@ ORDER=[s['id'] for s in STAGES]
 PROJECT_STEP_IDS=[s['id'] for s in STAGES if s['scope']=='project']
 CHANGE_STEP_IDS=[s['id'] for s in STAGES if s['scope']=='change']
 V2_VERSION='2.0'
+SPLIT_VERSION=_state_store.SPLIT_VERSION
 PATH_TOKEN=re.compile(r'(?:docs|templates|openspec|workflow|prompts|scripts|design)/[A-Za-z0-9_\-./<>*]+')
 FILE_TOKEN=re.compile(r'^[A-Za-z0-9_.\-]+\.[A-Za-z0-9]{2,5}$')
 
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def append_event(event, **payload):
-    path=ROOT/'workflow/state-events.jsonl'
-    path.parent.mkdir(parents=True,exist_ok=True)
-    record={'event':event,'at':now()}
-    record.update(payload)
-    with path.open('a',encoding='utf-8') as stream:
-        stream.write(json.dumps(record,ensure_ascii=False,sort_keys=True)+'\n')
+    _state_store.append_event(ROOT, event, **payload)
 def relpath(p:Path):
     try:return p.resolve().relative_to(ROOT.resolve()).as_posix()
     except ValueError: raise ValueError(f'Path escapes project root: {p}')
+def is_split(state):
+    return _state_store.is_split_state(state)
 def is_v2(state):
-    return str(state.get('state_schema_version'))==V2_VERSION and isinstance(state.get('project'),dict) and isinstance(state.get('changes'),dict)
+    return str(state.get('state_schema_version')) in (V2_VERSION, SPLIT_VERSION) and isinstance(state.get('project'),dict) and isinstance(state.get('changes'),dict)
+def save_state(state):
+    return _state_store.save_state(ROOT, state)
 
 COMMON_DEFAULTS={'project_name':'','active_change_id':'','transition_history':[],'approvals_history':[],'reopen_history':[],'reset_history':[],'topology_migrations':[],'change_history':[],'skip_history':[],'abandoned_changes':[],'completed_changes':[],'approval_policy':'standard','approval_policy_history':[],'baseline':{},'last_transition':None,'last_completed_outputs':[],'implementation_lease':None,'notes':''}
 LANE_DEFAULTS={'current_step':'','completed_steps':[],'skipped_steps':[],'pending_approvals':[],'blocked_items':[]}
 
 def load_state():
-    if not STATE.exists(): raise ValueError(f'Missing {STATE.relative_to(ROOT)}')
-    data=json.loads(STATE.read_text(encoding='utf-8'))
+    data=_state_store.load_state(ROOT)
     if is_v2(data):
         for k,v in COMMON_DEFAULTS.items(): data.setdefault(k,v)
         if not isinstance(data.get('project'),dict): raise ValueError('v2 state requires a project lane object')
@@ -173,13 +173,30 @@ def _first_ready_stage(completed,stage_ids):
 
 def _state_backup(name):
     path=ROOT/'workflow/evidence'/name
-    atomic_json(path,{'archived_at':now(),'state':json.loads(STATE.read_text(encoding='utf-8'))})
+    atomic_json(path,{'archived_at':now(),'state':_state_store.load_state(ROOT)})
     return path
+
+def cmd_split_state(args):
+    """Convert a v2.0 single-file workflow-state.json into Schema 3.0 split-state."""
+    result=_state_store.split_legacy_state(ROOT,reason=args.reason)
+    if result['status']=='already_split':
+        print('ALREADY_SPLIT='+_state_store.SPLIT_PROJECT_REL)
+        return 0
+    print('SPLIT_STATE='+_state_store.SPLIT_PROJECT_REL)
+    print('SCHEMA_VERSION='+SPLIT_VERSION)
+    print('CHANGES='+(', '.join(result['changes']) if result['changes'] else 'none'))
+    print('BACKUP='+relpath(result['backup']))
+    print('WRITTEN='+str(len(result['written'])))
+    return 0
 
 def cmd_upgrade_state(args):
     """Convert a v1 single-lane state into the v2 project + change lanes."""
     if not args.reason or not args.reason.strip(): raise ValueError('upgrade-state requires --reason')
     state=load_state()
+    if is_split(state):
+        print('ALREADY_SPLIT='+_state_store.SPLIT_PROJECT_REL)
+        print(f'CURRENT_STEP={state["project"].get("current_step")}')
+        return 0
     if is_v2(state):
         print('ALREADY_V2=workflow-state.json')
         print(f'CURRENT_STEP={state["project"].get("current_step")}')
@@ -239,7 +256,7 @@ def cmd_upgrade_state(args):
     new_state['active_change_id']=active
     new_state['last_updated']=now()
     new_state.setdefault('upgrade_history',[]).append({'at':new_state['last_updated'],'from':'1.0','to':V2_VERSION,'reason':args.reason,'backup':relpath(backup),'active_change_id':active})
-    atomic_json(STATE,new_state)
+    save_state(new_state)
     append_event('upgrade_state',reason=args.reason,from_version='1.0',to_version=V2_VERSION,active_change=active)
     print('UPGRADED=workflow-state.json')
     print(f'PROJECT_CURRENT_STEP={project_current}')
@@ -378,7 +395,7 @@ def cmd_start_change(args):
     state['active_change_id']=cid
     state['abandoned_changes']=[item for item in state.get('abandoned_changes') or [] if (item.get('change_id') if isinstance(item,dict) else item)!=cid]
     state['last_updated']=now()
-    atomic_json(STATE,state)
+    save_state(state)
     append_event('change_started',change_id=cid,dependencies=required,waivers=len(waived))
     print(f'CHANGE_STARTED={cid}')
     print('CURRENT_STEP=05-feature-requirements')
@@ -464,6 +481,7 @@ def output_paths_for_step(step_id,cid=None,*,include_optional=False):
 MULTI_WRITER_ARTIFACTS={'baseline-binding.json'}
 VOLATILE_ARTIFACTS={
     'workflow-state.json',
+    'workflow/state/project.json',
     'AGENTS.md',
     'docs/architecture/baseline-status.md',
     'docs/architecture/baseline-manifest.json',
@@ -839,7 +857,7 @@ def check_entry(step_id,state,change_id=None,verify_handoffs=True,allow_pending_
         dependency_errors=dependency_gate_errors(state,cid)
         if dependency_errors:
             errors.append('Unmet proposal dependencies: '+'; '.join(dependency_errors))
-    if is_v2(state) and step_id=='08-implementation-orchestrator' and cid:
+    if is_v2(state) and not is_split(state) and step_id=='08-implementation-orchestrator' and cid:
         lease=state.get('implementation_lease')
         holders=set((lease or {}).get('change_ids') or ([lease.get('change_id')] if (lease or {}).get('change_id') else []))
         if holders and cid not in holders:
@@ -1015,7 +1033,7 @@ def cmd_request_review(args):
     if not stage_requires_human_approval(stage,s):
         lane['pending_approvals']=[x for x in (lane.get('pending_approvals') or []) if item_step(x)!=sid]
         s['last_updated']=now()
-        atomic_json(STATE,s)
+        save_state(s)
         append_event('review_requested',step_id=sid,change_id=cid,review_packet=relpath(packet_path))
         append_event('risk_based_fast_track',step_id=sid,change_id=cid)
         print(f'REVIEW_REQUESTED={sid}')
@@ -1033,7 +1051,7 @@ def cmd_request_review(args):
            'checks':checks,'warnings':warnings,'review_packet':relpath(packet_path)}
     lane['pending_approvals']=[x for x in (lane.get('pending_approvals') or []) if item_step(x)!=sid]+[entry]
     s['last_updated']=now()
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('review_requested',step_id=sid,change_id=cid,review_packet=relpath(packet_path))
     print(f'REVIEW_REQUESTED={sid}')
     print('CURRENT_STEP='+lane['current_step'])
@@ -1219,7 +1237,7 @@ def cmd_approve(args):
     s['approvals_history']=list(s.get('approvals_history') or [])+[rec]
     lane['pending_approvals']=[x for x in (lane.get('pending_approvals') or []) if item_step(x)!=sid]
     s['last_updated']=now()
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('approved',step_id=sid,change_id=rec['change_id'],approver=rec['approver'],targets=len(targets))
     packet_rel=entry.get('review_packet')
     if packet_rel:
@@ -1253,7 +1271,7 @@ def cmd_set_project_name(args):
     prev=s.get('project_name','')
     s['project_name']=name
     s['last_updated']=now()
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('set_project_name',previous=prev,project_name=name)
     print('PROJECT_NAME='+name)
     return 0
@@ -1437,7 +1455,7 @@ def cmd_skip_stage(args):
             'evidence':ev_rel,'checks':checks,'conditional_reason':e.get('conditional_reason','')}
     s.setdefault('skip_history',[]).append(record)
     s['last_transition']=record
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('skip',step_id=sid,change_id=cid or '',reason=e.get('reason',''))
     successors=[x for x in STAGES if sid in x['dependencies']]
     outcid=cid if stage['scope']=='change' else None
@@ -1463,9 +1481,10 @@ def cmd_skip_stage(args):
     return 0
 
 @contextmanager
-def state_transaction(timeout=15.0, interval=0.2):
-    """Serialize the whole read-check-write cycle across processes."""
-    lock=STATE.parent/(STATE.name+'.txn.lock')
+def state_transaction(timeout=15.0, interval=0.2, scope=None):
+    """Serialize the whole read-check-write cycle across processes (per-lane in split mode)."""
+    lock=_state_store.lock_path(ROOT,scope=scope)
+    lock.parent.mkdir(parents=True,exist_ok=True)
     deadline=time.time()+timeout
     fd=None
     while True:
@@ -1526,7 +1545,13 @@ def _lane_at_or_after_implementation(state,cid):
     return lane.get('current_step') in ('08-implementation-orchestrator','09-independent-verification','10-acceptance-audit')
 
 def acquire_implementation_lease(state,cid):
-    """Acquire an exclusive lease, or a shared one when footprints are disjoint."""
+    """Acquire an exclusive lease, or a shared one when footprints are disjoint.
+
+    In Schema 3.0 split-state mode, isolation is enforced by git branches /
+    worktrees and PR/CI gates rather than a shared local JSON lease.
+    """
+    if is_split(state):
+        return
     strategy=project_strategy()
     lease=state.get('implementation_lease')
     holders=lambda value: set((value or {}).get('change_ids') or ([value.get('change_id')] if (value or {}).get('change_id') else []))
@@ -1571,6 +1596,8 @@ def acquire_implementation_lease(state,cid):
     state['implementation_lease']={'mode':'shared','change_ids':sorted(existing),'acquired_at':now()}
 
 def release_implementation_lease(state,cid):
+    if is_split(state):
+        return
     lease=state.get('implementation_lease')
     if not lease: return
     holders=set(lease.get('change_ids') or ([lease.get('change_id')] if lease.get('change_id') else []))
@@ -1672,9 +1699,11 @@ def cmd_transition(args):
         if stage['scope']=='change' and sid=='10-acceptance-audit':
             update_capability_registry(cid,'remove')
             lane['status']='ACCEPTED'; lane['current_step']='CHANGE_COMPLETE'
+            lane['completed_at']=now()
+            lane['acceptance_evidence']=relpath(evidence_path)
             release_implementation_lease(s,cid)
             completed=[item for item in (s.get('completed_changes') or []) if (item.get('change_id') if isinstance(item,dict) else item)!=cid]
-            completed.append({'change_id':cid,'steps':list(CHANGE_STEP_IDS),'completed_at':now(),'acceptance_evidence':relpath(evidence_path)})
+            completed.append({'change_id':cid,'steps':list(CHANGE_STEP_IDS),'completed_at':lane['completed_at'],'acceptance_evidence':lane['acceptance_evidence']})
             s['completed_changes']=completed
         else:
             lane_ids=PROJECT_STEP_IDS if stage['scope']=='project' else CHANGE_STEP_IDS
@@ -1695,7 +1724,7 @@ def cmd_transition(args):
         lane['pending_approvals']=[x for x in (lane.get('pending_approvals') or []) if item_step(x)!=sid]
     if own_blocked and resolved:
         lane['blocked_items']=[x for x in (lane.get('blocked_items') or []) if (x.get('step_id') if isinstance(x,dict) else x)!=sid]
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('transition',step_id=sid,change_id=cid,next_step=(lane.get('current_step') if is_v2(s) else s['current_step']),artifacts=len(artifacts))
     for artifact in artifacts:
         ap=(ROOT/artifact['path']).resolve()
@@ -1777,7 +1806,13 @@ def cmd_recover_state(args):
     except Exception as exc: raise ValueError(f'backup unreadable: {exc}')
     if not isinstance(data,dict): raise ValueError('backup is not a JSON object')
     if is_v2(data):
-        atomic_json(STATE,data)
+        if is_split(data):
+            _state_store.reset_split_state(ROOT,data)
+            append_event('recover',reason=getattr(args,'reason','') or '',backup=str(backup))
+            print('RECOVERED='+_state_store.SPLIT_PROJECT_REL)
+            print('SCHEMA_VERSION='+SPLIT_VERSION)
+            return 0
+        save_state(data)
         append_event('recover',reason=getattr(args,'reason','') or '',backup=str(backup))
         print('RECOVERED=workflow-state.json')
         print('SCHEMA_VERSION='+V2_VERSION)
@@ -1786,7 +1821,7 @@ def cmd_recover_state(args):
     if data.get('current_step') not in BY_ID and data.get('current_step')!='ALL_STEPS_COMPLETE': raise ValueError(f"Unknown current_step: {data.get('current_step')}")
     unknown=set(data.get('completed_steps',[]))-set(BY_ID)
     if unknown: raise ValueError('Unknown completed steps: '+', '.join(sorted(unknown)))
-    atomic_json(STATE,data)
+    save_state(data)
     append_event('recover',reason=getattr(args,'reason','') or '',backup=str(backup))
     print('RECOVERED=workflow-state.json'); return 0
 
@@ -1830,7 +1865,7 @@ def _cmd_migrate_v2(args,data):
     data.setdefault('topology_migrations',[]).append({'at':data['last_updated'],'reason':args.reason,'change_id':lane_cid,
         'reset_steps':sorted(reset),'removed_steps':removed,'superseded_approvals':superseded,
         'invalidated_handoffs':invalidated,'current_step':lane['current_step'],'scope':scope})
-    atomic_json(STATE,data)
+    save_state(data)
     append_event('migrate',reason=args.reason,removed_steps=len(removed),current_step=lane['current_step'],change_id=lane_cid)
     print('MIGRATED=workflow-state.json')
     print('CHANGE='+(lane_cid or ''))
@@ -1845,7 +1880,7 @@ def cmd_migrate_state(args):
         raise ValueError('migrate-state requires --reason')
     loaded=load_state()
     if is_v2(loaded): return _cmd_migrate_v2(args,loaded)
-    data=json.loads(STATE.read_text(encoding='utf-8'))
+    data=loaded
     valid=set(BY_ID); reset=set(args.reset_step or [])
     # A reset step invalidates its whole downstream closure; otherwise the
     # state can claim Stage 04 is complete while Stage 03 is being redone.
@@ -1875,7 +1910,7 @@ def cmd_migrate_state(args):
     if getattr(args,'note',None):
         data['notes']=args.note
     data.setdefault('topology_migrations',[]).append({'at':data['last_updated'],'reason':args.reason,'legacy_steps':legacy,'reset_steps':sorted(reset),'removed_steps':removed,'superseded_approvals':superseded,'invalidated_handoffs':invalidated,'completed_steps':data['completed_steps'],'current_step':data['current_step']})
-    atomic_json(STATE,data)
+    save_state(data)
     append_event('migrate',reason=args.reason,removed_steps=len(removed),current_step=data['current_step'])
     print(f'MIGRATED=workflow-state.json')
     print('COMPLETED='+', '.join(data['completed_steps']))
@@ -1941,7 +1976,7 @@ def cmd_reset_state(args):
     if is_v2(s):
         fresh={
             'project_name':s.get('project_name','项目'),
-            'state_schema_version':V2_VERSION,
+            'state_schema_version':SPLIT_VERSION if is_split(s) else V2_VERSION,
             'project':{'current_step':'01-project-bootstrap','completed_steps':[],'skipped_steps':[],'pending_approvals':[],'blocked_items':[]},
             'changes':{},
             'completed_changes':[],
@@ -2002,7 +2037,10 @@ def cmd_reset_state(args):
             'approval_policy_history':[],
             'last_transition':None,
         }
-    atomic_json(STATE,fresh)
+    if is_split(s):
+        _state_store.reset_split_state(ROOT,fresh)
+    else:
+        save_state(fresh)
     append_event('reset',reason=args.reason,clean=clean,archive=(relpath(archive) if archive else ''),
                  invalidated_handoffs=len(invalidated))
     print('STATE_RESET=UNINITIALIZED')
@@ -2045,7 +2083,7 @@ def cmd_reopen(args):
             'reason':args.reason,'note':getattr(args,'note','') or '',
             'removed_approvals':removed_approvals,'invalidated_handoffs':invalidated}
     s.setdefault('reopen_history',[]).append(record)
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('reopen',step_id=sid,change_id=cid or '',removed_steps=len(removed),reason=args.reason)
     print('REOPENED='+sid)
     print('REMOVED='+', '.join(removed))
@@ -2079,12 +2117,14 @@ def cmd_abandon_change(args):
         s['completed_changes']=[item for item in s.get('completed_changes') or [] if (item.get('change_id') if isinstance(item,dict) else item)!=old]
         release_implementation_lease(s,old)
         s['active_change_id']=''
-        s['last_updated']=now()
+        lane['abandoned_at']=now()
+        lane['abandon_reason']=args.reason
+        s['last_updated']=lane['abandoned_at']
         s.setdefault('abandoned_changes',[]).append({
-            'change_id':old,'abandoned_at':s['last_updated'],'reason':args.reason,
+            'change_id':old,'abandoned_at':lane['abandoned_at'],'reason':args.reason,
             'note':getattr(args,'note','') or '','completed_steps':snapshot,'skipped_steps':skipped_snapshot,
             'superseded_approvals':superseded,'invalidated_handoffs':invalidated})
-        atomic_json(STATE,s)
+        save_state(s)
         append_event('abandon_change',change_id=old,reason=args.reason,invalidated_handoffs=len(invalidated))
         print('CHANGE_ABANDONED='+old)
         print('CURRENT_STEP=CHANGE_COMPLETE')
@@ -2115,7 +2155,7 @@ def cmd_abandon_change(args):
         'change_id':old,'abandoned_at':s['last_updated'],'reason':args.reason,
         'note':getattr(args,'note','') or '','completed_steps':snapshot,'skipped_steps':skipped_snapshot,
         'superseded_approvals':superseded,'invalidated_handoffs':invalidated})
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('abandon_change',change_id=old,reason=args.reason,invalidated_handoffs=len(invalidated))
     print('CHANGE_ABANDONED='+old)
     print('CURRENT_STEP='+s['current_step'])
@@ -2144,7 +2184,7 @@ def cmd_next_change(args):
             state.setdefault('change_history',[]).append({
                 'at':now(),'completed_change_id':old,'next_change_id':args.change_id,
                 'note':getattr(args,'note','') or ''})
-            atomic_json(STATE,state)
+            save_state(state)
             append_event('next_change',completed_change=old,active_change=args.change_id)
             print('CHANGE_CLOSED='+old)
         return result
@@ -2175,7 +2215,7 @@ def cmd_next_change(args):
     s.setdefault('change_history',[]).append({
         'at':s['last_updated'],'completed_change_id':old,'next_change_id':args.change_id,
         'note':getattr(args,'note','') or ''})
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('next_change',completed_change=old,active_change=args.change_id)
     print('CHANGE_CLOSED='+old)
     print('ACTIVE_CHANGE='+args.change_id)
@@ -2196,7 +2236,7 @@ def cmd_sync_baseline_index(args):
         'overall_version':manifest.get('overall_version') or manifest.get('version') or '',
         'status_value':manifest.get('status',''),'domains':domains}
     s['last_updated']=now()
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('baseline_index_synced',overall_version=s['baseline'].get('overall_version',''))
     print('BASELINE_INDEX_SYNCED='+str(s['baseline']['overall_version']))
     return 0
@@ -2297,7 +2337,7 @@ def cmd_set_approval_policy(args):
     s.setdefault('approval_policy_history',[]).append({
         'from':old,'to':policy,'reason':args.reason,'by':getattr(args,'by','') or '','at':now()})
     s['last_updated']=now()
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('approval_policy_set',old=old,new=policy,reason=args.reason)
     print(f'APPROVAL_POLICY={policy}')
     print(f'PREVIOUS_APPROVAL_POLICY={old}')
@@ -2344,7 +2384,7 @@ def cmd_set_ui_mode(args):
     s.setdefault('ui_mode_history',[]).append({
         'from':old,'to':mode,'platform_modes':platform_modes,'reason':args.reason,'by':getattr(args,'by','') or '','at':now()})
     s['last_updated']=now()
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('ui_mode_set',old=old,new=mode,reason=args.reason)
     print(f'UI_MODE={mode}')
     print(f'PREVIOUS_UI_MODE={old}')
@@ -2381,7 +2421,7 @@ def cmd_set_governance_profile(args):
     s.setdefault('governance_profile_history',[]).append({
         'from':old,'to':'unified','requested':profile,'reason':args.reason,'by':getattr(args,'by','') or '','at':now()})
     s['last_updated']=now()
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('governance_profile_set',old=old,new='unified',requested=profile,reason=args.reason)
     print('GOVERNANCE_PROFILE=unified')
     print(f'PREVIOUS_GOVERNANCE_PROFILE={old}')
@@ -2401,7 +2441,7 @@ def cmd_set_toolkit_version(args):
     old=str(s.get('toolkit_version') or '')
     s['toolkit_version']=spec
     s['last_updated']=now()
-    atomic_json(STATE,s)
+    save_state(s)
     append_event('toolkit_version_set',old=old,new=spec)
     print(f'TOOLKIT_VERSION={spec}')
     if old:
@@ -2434,15 +2474,17 @@ def main():
     p=sub.add_parser('abandon-change'); p.add_argument('--change-id',required=True); p.add_argument('--reason',required=True); p.add_argument('--note')
     p=sub.add_parser('archive-change'); p.add_argument('--change-id',required=True)
     p=sub.add_parser('upgrade-state'); p.add_argument('--reason',required=True); p.add_argument('--note')
+    p=sub.add_parser('split-state'); p.add_argument('--reason',required=True)
     p=sub.add_parser('start-change'); p.add_argument('--change-id',required=True); p.add_argument('--retry-abandoned',action='store_true'); p.add_argument('--waive-dependency',action='append',default=[]); p.add_argument('--reason',default=''); p.add_argument('--by',default=''); p.add_argument('--evidence',default=''); p.add_argument('--note',default='')
     sub.add_parser('list-changes')
     sub.add_parser('sync-baseline-index')
     args=ap.parse_args()
-    mutating={'transition','request-review','finish-stage','approve','set-project-name','set-approval-policy','set-ui-mode','set-governance-profile','set-toolkit-version','migrate-state','recover-state','reopen','skip-stage','reset-state','next-change','abandon-change','archive-change','upgrade-state','start-change','handoff-create','sync-baseline-index'}
-    context=state_transaction() if args.cmd in mutating else nullcontext()
+    mutating={'transition','request-review','finish-stage','approve','set-project-name','set-approval-policy','set-ui-mode','set-governance-profile','set-toolkit-version','migrate-state','recover-state','reopen','skip-stage','reset-state','next-change','abandon-change','archive-change','upgrade-state','split-state','start-change','handoff-create','sync-baseline-index'}
+    lock_scope=getattr(args,'change_id',None) or 'project'
+    context=state_transaction(scope=lock_scope) if args.cmd in mutating else nullcontext()
     try:
         with context:
-            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'finish-stage':cmd_finish_stage,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'set-ui-mode':cmd_set_ui_mode,'set-governance-profile':cmd_set_governance_profile,'set-toolkit-version':cmd_set_toolkit_version,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'archive-change':cmd_archive_change,'upgrade-state':cmd_upgrade_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
+            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'finish-stage':cmd_finish_stage,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'set-ui-mode':cmd_set_ui_mode,'set-governance-profile':cmd_set_governance_profile,'set-toolkit-version':cmd_set_toolkit_version,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'archive-change':cmd_archive_change,'upgrade-state':cmd_upgrade_state,'split-state':cmd_split_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
     except Exception as exc:
         print(f'ERROR: {exc}',file=sys.stderr); return 2
 if __name__=='__main__': raise SystemExit(main())

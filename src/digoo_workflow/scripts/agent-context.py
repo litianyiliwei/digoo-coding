@@ -476,7 +476,7 @@ def collect_preflight_hints(step, change_id):
 
     if step_num == '3':
         manifest_doc = _load_json_quiet(ROOT / 'docs/architecture/baseline-manifest.json')
-        state_doc = _load_json_quiet(ROOT / 'workflow-state.json')
+        state_doc = _load_json_quiet(ROOT / 'workflow/state/project.json') or _load_json_quiet(ROOT / 'workflow-state.json')
         raw_manifest_ui = str((manifest_doc or {}).get('ui_mode') or '').strip().lower()
         raw_state_ui = str((state_doc or {}).get('ui_mode') or '').strip().lower()
         has_valid_ui = (raw_manifest_ui in gm.UI_MODES) or (raw_state_ui in gm.UI_MODES)
@@ -678,7 +678,7 @@ def main():
     print(f'- Governance: `{gov_profile}` (behavioral-first; opt-in audit artifacts marked [OPTIONAL])')
     if step_num_int >= 3:
         manifest_ui_doc = _load_json_quiet(ROOT / 'docs/architecture/baseline-manifest.json')
-        state_ui_doc = _load_json_quiet(ROOT / 'workflow-state.json')
+        state_ui_doc = _load_json_quiet(ROOT / 'workflow/state/project.json') or _load_json_quiet(ROOT / 'workflow-state.json')
         has_configured_ui = (
             str((manifest_ui_doc or {}).get('ui_mode') or '').strip().lower() in gm.UI_MODES
             or str((state_ui_doc or {}).get('ui_mode') or '').strip().lower() in gm.UI_MODES

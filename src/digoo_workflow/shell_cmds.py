@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -67,7 +68,9 @@ def _check_version_or_error(proj_root: Path) -> int:
 
 
 def _is_toolkit_repo(root: Path) -> bool:
-    if (root / "workflow-state.json").is_file():
+    if (root / "workflow-state.json").is_file() or (
+        root / "workflow" / "state" / "project.json"
+    ).is_file():
         return False
     if (root / "src" / "digoo_workflow").is_dir():
         return True
@@ -97,6 +100,128 @@ def _resolve_ui_mode(proj_root: Path, change_id: str) -> str:
     return str(ctx.get("effective_ui_mode") or "design-first")
 
 
+def _ci_check_change_pr(
+    proj_root: Path,
+    change_id: str,
+    *,
+    strict_overlap: bool = False,
+) -> int:
+    """Validate Change-lane readiness, approvals, dependencies, and slice overlaps for PR CI."""
+    from . import state_store
+
+    try:
+        state = state_store.load_state(proj_root)
+    except Exception as exc:
+        print(f"CI_CHANGE_FAILED ({change_id}): cannot load workflow state: {exc}", file=sys.stderr)
+        return 1
+
+    changes = state.get("changes")
+    if not isinstance(changes, dict) or change_id not in changes:
+        print(
+            f"CI_CHANGE_FAILED ({change_id}): Change lane not found in workflow state",
+            file=sys.stderr,
+        )
+        return 1
+
+    lane = changes[change_id]
+    status = str(lane.get("status") or "").upper()
+    if status == "ABANDONED":
+        print(
+            f"CI_CHANGE_FAILED ({change_id}): Change lane is ABANDONED",
+            file=sys.stderr,
+        )
+        return 1
+
+    errors: list[str] = []
+
+    # 1. Roadmap dependency check against the aggregated state on this branch.
+    scripts_str = str(_SCRIPTS_DIR)
+    if scripts_str not in sys.path:
+        sys.path.insert(0, scripts_str)
+    roadmap_path = proj_root / "docs" / "product" / "proposal-roadmap.md"
+    if roadmap_path.is_file():
+        import roadmap_deps  # type: ignore[import-not-found]
+
+        try:
+            parsed_roadmap = roadmap_deps.parse(proj_root)
+            dep_info = lane.get("dependencies") or {}
+            waived = {
+                w.get("dependency")
+                for w in (dep_info.get("waivers") or [])
+                if isinstance(w, dict) and w.get("dependency")
+            }
+            for dep_item in roadmap_deps.dependency_states(parsed_roadmap, state, change_id):
+                dep_id = dep_item.get("id")
+                dep_status = str(dep_item.get("status") or "").upper()
+                if dep_status == "ACCEPTED":
+                    continue
+                if dep_status in ("ACTIVE", "NOT_STARTED", "ABANDONED") and dep_id in waived:
+                    continue
+                errors.append(f"unmet roadmap dependency {dep_id}: {dep_status}")
+        except Exception as exc:
+            errors.append(f"roadmap dependency check failed: {exc}")
+
+    completed = set(lane.get("completed_steps") or [])
+    current_step = str(lane.get("current_step") or "")
+
+    # 2. Stage 09 independent verification PASS check when Stage 09 is completed or Change ACCEPTED.
+    if "09-independent-verification" in completed or status == "ACCEPTED" or current_step == "10-acceptance-audit":
+        iv_path = (
+            proj_root
+            / "openspec"
+            / "changes"
+            / change_id
+            / "design"
+            / "evidence"
+            / "independent-verification.json"
+        )
+        if not iv_path.is_file():
+            errors.append(
+                f"missing Stage 09 evidence: {iv_path.relative_to(proj_root).as_posix()}"
+            )
+        else:
+            try:
+                iv_doc = json.loads(iv_path.read_text(encoding="utf-8"))
+                verdict = str((iv_doc or {}).get("verdict") or "").strip().upper()
+                if verdict != "PASS":
+                    errors.append(f"Stage 09 verdict is {verdict!r}, expected 'PASS'")
+            except Exception as exc:
+                errors.append(f"invalid independent-verification.json: {exc}")
+
+    # 3. Stage 10 approval record check when Stage 10 is completed or Change ACCEPTED.
+    if "10-acceptance-audit" in completed or status == "ACCEPTED":
+        has_approval = any(
+            isinstance(rec, dict)
+            and rec.get("step_id") == "10-acceptance-audit"
+            and rec.get("change_id") == change_id
+            and not rec.get("superseded")
+            and str(rec.get("approver") or "").strip()
+            and str(rec.get("approved_at") or "").strip()
+            for rec in (state.get("approvals_history") or [])
+        )
+        if not has_approval:
+            errors.append(
+                "missing recorded Stage 10 (10-acceptance-audit) user approval in approvals_history"
+            )
+
+    if errors:
+        print(f"CI_CHANGE_FAILED ({change_id}):", file=sys.stderr)
+        for err in errors:
+            print(f" - {err}", file=sys.stderr)
+        return 1
+
+    # 4. Cross-Change slice overlap check (advisory by default, fail-closed with --strict-overlap).
+    overlap_args = ["--root", str(proj_root), "--change-id", change_id]
+    if strict_overlap:
+        overlap_args.append("--strict")
+    rc = _run_script("check-slice-overlap.py", overlap_args, check_version=False)
+    if rc != 0:
+        return rc
+
+    print(f"CI_CHANGE_PASSED={change_id}")
+    return 0
+
+
 def run_ci_check(argv: list[str]) -> int:
     """Pure-Python replacement for `scripts/ci-check.sh`."""
     parser = argparse.ArgumentParser(
@@ -107,6 +232,21 @@ def run_ci_check(argv: list[str]) -> int:
         "--root",
         default=None,
         help="Repository root directory (default: detected project root).",
+    )
+    parser.add_argument(
+        "--change-id",
+        default=None,
+        help="Validate a specific Change lane (dependencies, Stage 09 PASS, Stage 10 approval, slice overlap).",
+    )
+    parser.add_argument(
+        "--check-slice-overlap",
+        action="store_true",
+        help="Run cross-Change Implementation Slice overlap check across all active Changes.",
+    )
+    parser.add_argument(
+        "--strict-overlap",
+        action="store_true",
+        help="Fail CI when any active Implementation Slice overlap is detected.",
     )
     try:
         args = parser.parse_args(argv)
@@ -170,6 +310,22 @@ def run_ci_check(argv: list[str]) -> int:
                 return rc
         else:
             print("SKIP_STATIC_GATES=not-adopted")
+
+        if args.change_id:
+            rc = _ci_check_change_pr(
+                proj_root,
+                args.change_id,
+                strict_overlap=args.strict_overlap,
+            )
+            if rc != 0:
+                return rc
+        elif args.check_slice_overlap or args.strict_overlap:
+            overlap_args = ["--root", str(proj_root)]
+            if args.strict_overlap:
+                overlap_args.append("--strict")
+            rc = _run_script("check-slice-overlap.py", overlap_args, check_version=False)
+            if rc != 0:
+                return rc
 
     print("CI_CHECKS_PASSED")
     return 0

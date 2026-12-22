@@ -93,7 +93,7 @@ def test_no_legacy_parents1_root_in_migrated_scripts() -> None:
     py_files = sorted(
         p for p in scripts_dir.glob("*.py") if p.name != "__init__.py"
     )
-    assert len(py_files) == 61, f"Expected 61 migrated runtime scripts, found {len(py_files)}"
+    assert len(py_files) == 62, f"Expected 62 runtime scripts, found {len(py_files)}"
 
     legacy_pattern = re.compile(
         r"Path\s*\(\s*__file__\s*\)\s*\.resolve\(\s*\)\s*\.parents\s*\[\s*1\s*\]"

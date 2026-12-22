@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import paths
+from . import paths, state_store
 
 _AGENTS_EN = """# AGENTS.md
 
@@ -52,10 +52,10 @@ def _strip_toolkit_markers(text: str, *, exclude_lines: tuple[str, ...] = ()) ->
     return f"{result}\n" if result else ""
 
 
-def _build_initial_state() -> dict:
+def _build_initial_state(*, layout: str = "legacy") -> dict:
     template_path = paths.toolkit_asset("templates/workflow/workflow-state.default.json")
     state = json.loads(template_path.read_text(encoding="utf-8"))
-    state["state_schema_version"] = "2.0"
+    state["state_schema_version"] = state_store.SPLIT_VERSION if layout == "split" else "2.0"
     state["toolkit_version"] = paths.default_version_spec()
     state["approval_policy"] = "standard"
     state.setdefault("changes", {})
@@ -65,7 +65,10 @@ def _build_initial_state() -> dict:
     project_lane.setdefault("skipped_steps", [])
     project_lane.setdefault("pending_approvals", [])
     project_lane.setdefault("blocked_items", [])
-    state["notes"] = "Initialized by digoo init; managed by digoo workflow (v2 multi-lane state)."
+    if layout == "split":
+        state["notes"] = "Initialized by digoo init; managed by digoo workflow (v3 split-state)."
+    else:
+        state["notes"] = "Initialized by digoo init; managed by digoo workflow (v2 multi-lane state)."
     return state
 
 
@@ -95,6 +98,12 @@ def run_init(argv: list[str]) -> int:
         default="en",
         help="Language for starter AGENTS.md (en or zh; default: en).",
     )
+    parser.add_argument(
+        "--state-layout",
+        choices=("legacy", "split"),
+        default="legacy",
+        help="Workflow state layout: legacy (v2.0 workflow-state.json) or split (v3.0 workflow/state/*).",
+    )
 
     try:
         args = parser.parse_args(argv)
@@ -108,7 +117,6 @@ def run_init(argv: list[str]) -> int:
             return 1
         proj_dir.mkdir(parents=True, exist_ok=True)
 
-        state_json = json.dumps(_build_initial_state(), indent=2, ensure_ascii=False) + "\n"
         agents_text = _AGENTS_ZH if args.lang == "zh" else _AGENTS_EN
 
         openspec_raw = paths.toolkit_asset("templates/project-setup/openspec-config.yaml").read_text(
@@ -125,7 +133,16 @@ def run_init(argv: list[str]) -> int:
 
         created: list[str] = []
         skipped: list[str] = []
-        _write_if_absent(proj_dir / "workflow-state.json", state_json, created, skipped, "workflow-state.json")
+        if args.state_layout == "split":
+            split_marker = proj_dir / state_store.SPLIT_PROJECT_REL
+            if split_marker.exists():
+                skipped.append(state_store.SPLIT_PROJECT_REL)
+            else:
+                state_store.init_split_state(proj_dir, _build_initial_state(layout="split"))
+                created.append(state_store.SPLIT_PROJECT_REL)
+        else:
+            state_json = json.dumps(_build_initial_state(layout="legacy"), indent=2, ensure_ascii=False) + "\n"
+            _write_if_absent(proj_dir / "workflow-state.json", state_json, created, skipped, "workflow-state.json")
         _write_if_absent(proj_dir / "AGENTS.md", agents_text, created, skipped, "AGENTS.md")
         _write_if_absent(
             proj_dir / "openspec" / "config.yaml",

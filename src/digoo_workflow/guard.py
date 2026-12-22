@@ -311,34 +311,38 @@ def evaluate_write(target_path: str | Path, proj_root: Path) -> GuardDecision:
     except ValueError:
         return GuardDecision(True)
 
-    state_path = root / "workflow-state.json"
-    if not state_path.is_file():
-        return GuardDecision(True)
+    from . import state_store
+
     try:
-        raw_state = state_path.read_text(encoding="utf-8")
-    except OSError:
+        layout = state_store.detect_layout(root)
+    except state_store.StateConflictError as exc:
+        return GuardDecision(False, str(exc))
+    if layout == "missing":
         return GuardDecision(True)
-    try:
-        state = json.loads(raw_state)
-    except Exception:
+
+    if rel == "workflow-state.json" or rel == "workflow/state" or rel.startswith("workflow/state/"):
         return GuardDecision(
             False,
-            "workflow-state.json 无法解析；在修复状态文件前禁止写入任何受治理产物。",
+            "workflow-state.json 与 workflow/state/** 只能由 digoo workflow 命令写入；禁止直接编辑状态文件。",
+        )
+
+    try:
+        state = state_store.load_state(root)
+    except Exception:
+        marker = state_store.SPLIT_PROJECT_REL if layout == "split" else state_store.LEGACY_STATE_REL
+        return GuardDecision(
+            False,
+            f"{marker} 无法解析；在修复状态文件前禁止写入任何受治理产物。",
         )
     if not isinstance(state, dict):
+        marker = state_store.SPLIT_PROJECT_REL if layout == "split" else state_store.LEGACY_STATE_REL
         return GuardDecision(
             False,
-            "workflow-state.json 格式无效；在修复状态文件前禁止写入任何受治理产物。",
+            f"{marker} 格式无效；在修复状态文件前禁止写入任何受治理产物。",
         )
 
     if rel in _under_amendment_paths(root):
         return GuardDecision(True)
-
-    if rel == "workflow-state.json":
-        return GuardDecision(
-            False,
-            "workflow-state.json 只能由 digoo workflow 命令写入；禁止直接编辑状态文件。",
-        )
 
     try:
         stages_path = paths.toolkit_asset("process/WORKFLOW-STAGES.json")
@@ -370,7 +374,7 @@ def evaluate_write(target_path: str | Path, proj_root: Path) -> GuardDecision:
     )
 
     if (
-        str(state.get("state_schema_version")) == "2.0"
+        str(state.get("state_schema_version")) in ("2.0", "3.0")
         and isinstance(state.get("project"), dict)
         and isinstance(state.get("changes"), dict)
     ):

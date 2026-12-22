@@ -78,7 +78,9 @@ def project_root(explicit: Path | str | None = None, cwd: Path | None = None) ->
     candidates = [start, *start.parents]
 
     for directory in candidates:
-        if (directory / "workflow-state.json").is_file():
+        if (directory / "workflow-state.json").is_file() or (
+            directory / "workflow" / "state" / "project.json"
+        ).is_file():
             return directory.resolve()
 
     for directory in candidates:
@@ -161,10 +163,21 @@ def _is_truthy_env(name: str) -> bool:
 
 
 def check_toolkit_version(proj_root: Path, *, current_version: str | None = None) -> None:
-    """Fail closed if workflow-state.json specifies an incompatible toolkit_version."""
-    state_path = Path(proj_root) / "workflow-state.json"
-    if not state_path.is_file():
+    """Fail closed if workflow state specifies an incompatible toolkit_version."""
+    from . import state_store
+
+    base = Path(proj_root)
+    try:
+        layout = state_store.detect_layout(base)
+    except state_store.StateConflictError as exc:
+        raise VersionMismatchError(str(exc)) from exc
+    if layout == "missing":
         return None
+    state_path = (
+        state_store.split_project_path(base)
+        if layout == "split"
+        else state_store.legacy_state_path(base)
+    )
 
     try:
         data = json.loads(state_path.read_text(encoding="utf-8"))

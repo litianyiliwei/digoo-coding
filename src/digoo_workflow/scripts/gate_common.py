@@ -1142,7 +1142,11 @@ def get_project_ui_mode(root: Path | None = None) -> tuple[str, dict[str, str]]:
       3. ``'design-first'`` fallback when omitted so legacy projects/fixtures stay compatible.
     """
     base = Path(root).resolve() if root is not None else _default_root()
-    for rel in ("docs/architecture/baseline-manifest.json", "workflow-state.json"):
+    for rel in (
+        "docs/architecture/baseline-manifest.json",
+        "workflow/state/project.json",
+        "workflow-state.json",
+    ):
         candidate = base / rel
         if not candidate.is_file():
             continue

@@ -31,7 +31,8 @@
   4. `no-ui`（纯后端/API/CLI/Worker/SDK）：阶段 03 `frontend` 域可标 `N/A`，05→07 自动跳过阶段 06（`--mode no-ui`），所有 UI 门禁干净跳过。
 - **Milestone 级提案粒度**：所有开发仍走提案闭环（`04 → 05 → (06) → 07 → 08 → 09 → 10`），阶段 04 推荐按业务域/里程碑粗粒度划分（典型中型系统 2–5 个 Change，默认 AC 预算 ≤ 30；阶段 08 分批实现）。
 - **UI 检查分层（行为硬门禁 / 视觉 09 软报）**：设计稿内部格式交由设计软件/Skill 保证；阶段 06 强制做需求-UI 一致性核对并呈送用户评审；阶段 07 `ui-actions.csv` 与阶段 08/09/10 `digoo check ui-wiring` 对所有前端 UI 常硬；`digoo check figma-layout` 与 `digoo check design-tokens` 统一收口到**阶段 09 作为非硬门禁（Advisory）**按需输出参考报告（`figma-layout.csv` 为可选），最终视觉拍板权归阶段 10 人工验收。全流程不使用截图作为证据。
-- **模块/切片硬门禁**：`07→08` 校验 `### Implementation Slice` 并获取实现租约；`08→09` 校验 footprint（`digoo check change-footprint --verify`；非冻结微调可在阶段 08 登记 `design/footprint-delta.json` 交阶段 09 审批）。`strategy=none` 时显式跳过。
+- **模块/切片硬门禁**：`07→08` 校验 `### Implementation Slice` 并获取实现租约（旧版 `v2.0` 单文件状态）；`08→09` 校验 footprint（`digoo check change-footprint --verify`；非冻结微调可在阶段 08 登记 `design/footprint-delta.json` 交阶段 09 审批）。`strategy=none` 时显式跳过。
+- **单人/多人多 Change 并行（Schema `3.0` 分泳道状态）**：新项目可用 `digoo init --state-layout split` 初始化（旧 `2.0` 项目用 `digoo workflow split-state --reason "<原因>"` 无损迁移），状态拆分为 `workflow/state/project.json`、`workflow/state/changes/<change-id>.json` 与 `workflow/events/<scope>.jsonl`，消除跨分支合并冲突。单人并行用 `digoo worktree add <change-id>`，多人并行各自独立分支/clone；用 `digoo check slice-overlap [--strict]` 提前检查切片碰撞，用 `digoo ci-check --change-id <change-id> [--strict-overlap]` 校验 PR 依赖与 09/10 证据。禁止直接编辑 `workflow/state/**`。
 
 ## 产物、OpenSpec 与行为边界
 

@@ -609,9 +609,10 @@ def check_change(change_id, phase):
 
 def sync_workflow_state():
     """Keep the workflow state's baseline index in step with the frozen manifest."""
+    from digoo_workflow import state_store
+
     script = Path(__file__).resolve().parent / "workflow.py"
-    state = ROOT / "workflow-state.json"
-    if not script.is_file() or not state.is_file():
+    if not script.is_file() or not state_store.has_state(ROOT):
         return
     try:
         result = subprocess.run([sys.executable, str(script), "sync-baseline-index"], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
@@ -624,13 +625,14 @@ def sync_workflow_state():
 
 
 def state_baseline_errors(manifest):
-    state = ROOT / "workflow-state.json"
-    if not state.is_file():
-        return []
+    from digoo_workflow import state_store
+
     try:
-        data = json.loads(state.read_text(encoding="utf-8"))
+        data = state_store.load_project_meta(ROOT)
     except Exception as exc:
-        return [f"workflow-state.json is invalid: {exc}"]
+        return [f"workflow state is invalid: {exc}"]
+    if data is None:
+        return []
     baseline = data.get("baseline") or {}
     if not baseline:
         return []

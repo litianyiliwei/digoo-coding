@@ -205,9 +205,18 @@ def check_toolkit_mode() -> list[str]:
 
 def check_project_mode() -> list[str]:
     errors: list[str] = []
-    state_path = ROOT / "workflow-state.json"
-    if not state_path.is_file():
-        errors.append("missing workflow-state.json (initialize project with: digoo init)")
+    from digoo_workflow import state_store
+
+    try:
+        layout = state_store.detect_layout(ROOT)
+    except state_store.StateConflictError as exc:
+        errors.append(str(exc))
+    else:
+        if layout == "missing":
+            errors.append(
+                "missing workflow-state.json or workflow/state/project.json "
+                "(initialize project with: digoo init)"
+            )
 
     flagged_legacy_roots: set[str] = set()
     for marker in LEGACY_VENDORED_MARKERS:

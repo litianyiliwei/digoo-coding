@@ -5,7 +5,7 @@ import runpy
 import sys
 from pathlib import Path
 
-from . import __version__, assets_cmd, guard, init_cmd, migrate, paths, plugin_builder, shell_cmds
+from . import __version__, assets_cmd, guard, init_cmd, migrate, paths, plugin_builder, shell_cmds, worktree_cmd
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent / "scripts"
 
@@ -71,7 +71,9 @@ Commands:
   update-capabilities [args]           Update project capabilities registry
   run-quality-gates [args]             Run configured static/quality gates
   verify-before-completion [args]      Run pre-completion verification suite
-  ci-check [--root <dir>]              Run repository-level CI checks
+  ci-check [--root <dir>] [--change-id <id>] [--strict-overlap]
+                                       Run repository-level and optional Change PR CI checks
+  worktree <add|list|remove> [args]    Manage isolated git worktrees for parallel Changes
   new-change-assets <change-id> [args] Scaffold supplemental Change design assets
   stage-io-report [--check|--out ...]  Generate or verify stage I/O overview
   gen <target> [args]                  Run generators (baseline-index, stage-evidence,
@@ -216,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
         return migrate.run_migrate(rest)
     if cmd == "ci-check":
         return shell_cmds.run_ci_check(rest)
+    if cmd == "worktree":
+        return worktree_cmd.run_worktree(rest)
     if cmd == "new-change-assets":
         return shell_cmds.run_new_change_assets(rest)
     if cmd == "verify-before-completion":
