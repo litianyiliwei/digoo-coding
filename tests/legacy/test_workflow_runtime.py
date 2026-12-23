@@ -260,17 +260,6 @@ class WorkflowRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Human approval required'):
             w.parse_evidence(str(ep),'05-feature-requirements','sample-change')
 
-    def test_question_coverage_is_optional_for_stage_05(self):
-        # QUESTION-COVERAGE-CHECKLIST.md is an elicitation aid, not a gate:
-        # omitting the block entirely is valid.
-        evidence={'step_id':'05-feature-requirements','change_id':'sample-change',
-                  'outputs':[{'path':'out.md','status':'verified'}],
-                  'methods':[self._method_entry()],
-                  'checks':[{'name':'gate','kind':'automated','status':'passed','command':'python check.py','exit_code':0,'log':'check.log'}],
-                  'approval':{'required':True,'status':'pending'}}
-        errors=w.validate_coverage(evidence,'05-feature-requirements',self.root)
-        self.assertEqual([],errors)
-
     def _write_policy_state(self, current, completed, policy):
         state={'project_name':'test','active_change_id':'','completed_steps':completed,
                'current_step':current,'pending_approvals':[],'blocked_items':[],
@@ -325,19 +314,6 @@ class WorkflowRuntimeTests(unittest.TestCase):
         w.STATE.write_text(json.dumps(state),encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'reviews are pending'):
             w.cmd_set_approval_policy(args)
-
-    def test_check_coverage_subcommand_accepts_valid_coverage(self):
-        evidence={'step_id':'05-feature-requirements','change_id':None,
-                  'question_coverage':[{'item_id':'CUSTOM-01','status':'n/a','reason':'fixture'}]}
-        ep=self._write_evidence('coverage-command-evidence.json',evidence)
-        args=type('Args',(),{'step':'05-feature-requirements','evidence':str(ep)})()
-        self.assertEqual(0,w.cmd_check_coverage(args))
-
-    def test_check_coverage_subcommand_accepts_omitted_block(self):
-        evidence={'step_id':'05-feature-requirements','change_id':None}
-        ep=self._write_evidence('no-coverage-command-evidence.json',evidence)
-        args=type('Args',(),{'step':'05-feature-requirements','evidence':str(ep)})()
-        self.assertEqual(0,w.cmd_check_coverage(args))
 
     def _write_evidence(self, name, payload):
         ep=self.root/name; ep.write_text(json.dumps(payload),encoding='utf-8'); return ep
@@ -1199,7 +1175,7 @@ class WorkflowRuntimeTests(unittest.TestCase):
             args=type('Args',(),{'step':'03-project-architecture-baseline','approver':'Lead','approved_at':None,'evidence':None,'note':'Looks good','change_id':None})()
             self.assertEqual(0,w.cmd_approve(args))
         text=out.getvalue()
-        self.assertIn('FREEZE_BEFORE_TRANSITION=python scripts/baseline-governance.py freeze --promote-drafts',text)
+        self.assertIn('FREEZE_BEFORE_TRANSITION=digoo baseline freeze --promote-drafts',text)
         generated=self.root/'workflow/evidence/03-project-architecture-baseline-approval.md'
         self.assertTrue(generated.is_file())
         body=generated.read_text(encoding='utf-8')

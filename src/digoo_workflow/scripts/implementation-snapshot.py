@@ -2,8 +2,8 @@
 """Capture the stage-08 implementation base snapshot for a Change.
 
 Usage:
-  python scripts/implementation-snapshot.py <change-id>
-  python scripts/implementation-snapshot.py <change-id> --force --reason <text>
+  digoo gen snapshot <change-id>
+  digoo gen snapshot <change-id> --force --reason <text>
 
 Writes ``openspec/changes/<change-id>/design/evidence/implementation-base.json``
 with the current ``git rev-parse HEAD``, a SHA-256 for every counted workspace

@@ -1115,8 +1115,6 @@ OPTIONAL_GATES = (
     "check-reference-research.py",
     "check-api-io-mapping.py",
     "check-interface-catalog.py",
-    "check-traceability.py",
-    "check-api-traceability.py",
     "check-method-evidence.py",
     "check-figma-layout.py",
     "check-design-tokens.py",

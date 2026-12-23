@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Validate code-review evidence content for stage 08.
+"""Validate unified independent code-review evidence content for stage 09.
 
-UI Changes are gated by machine-readable runtime geometry evidence
-(`design/evidence/figma-layout-check.json`), not by screenshots. The
-`## UI fidelity` table is the human summary of that evidence.
+Behavioral UI wiring (`design/evidence/ui-wiring-check.json`) is hard for all
+frontend UI Changes; visual geometry (`design/evidence/figma-layout-check.json`)
+is optional non-blocking advisory evidence summarized in `## UI fidelity`, never screenshots.
 """
 from pathlib import Path
 import csv, json, re, sys

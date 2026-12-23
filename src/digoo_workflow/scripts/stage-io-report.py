@@ -88,8 +88,8 @@ lines = [
     "> Related requirements/AC: N/A (process document)",
     f"> Generation version: `src-sha256:{source_hash}`",
     "",
-    "> This file summarizes only the stage handoff surface. Field-level artifact templates are in `process/OUTPUT-TEMPLATE-MATRIX.csv`; the process entry point is `prompts/00-next-step.md`.",
-    "> To change stage handoffs, first change the two JSON source files, then regenerate with `python scripts/stage-io-report.py --out process/STAGE-IO-OVERVIEW.md`; `scripts/check-package.py` verifies that this file is current.",
+    "> This file summarizes only the stage handoff surface. Field-level artifact templates are in `process/OUTPUT-TEMPLATE-MATRIX.csv`; the process entry point is `digoo next-step` (and the `workflow-orchestrator` Skill).",
+    "> To change stage handoffs, first change the two JSON source files, then regenerate with `digoo stage-io-report --out process/STAGE-IO-OVERVIEW.md`; `digoo check package` verifies that this file is current.",
     "",
     f"{len(contracts)} contract stages: {len(stages)} DAG stages + 00 next-step orchestration (non-DAG stage).",
     "",
@@ -131,7 +131,6 @@ for r in contracts:
         "",
         f"- Scope: {r.get('scope', 'PENDING')}",
         f"- Skill: `{r['skill']}`",
-        f"- Prompt: `{r.get('prompt', 'PENDING')}`",
         f"- Dependencies (DAG): {deps_for(r['step'])}",
         "",
     ]
@@ -209,12 +208,12 @@ text = "\n".join(lines).rstrip() + "\n"
 if mode == "check":
     if not TARGET.is_file():
         print(f"ERROR: missing derived overview: {TARGET.relative_to(ROOT)}", file=sys.stderr)
-        print("Run: python scripts/stage-io-report.py --out process/STAGE-IO-OVERVIEW.md", file=sys.stderr)
+        print("Run: digoo stage-io-report --out process/STAGE-IO-OVERVIEW.md", file=sys.stderr)
         sys.exit(1)
     current = TARGET.read_text(encoding="utf-8")
     if current != text:
         print(f"ERROR: {TARGET.relative_to(ROOT)} is stale; regenerate with:", file=sys.stderr)
-        print("  python scripts/stage-io-report.py --out process/STAGE-IO-OVERVIEW.md", file=sys.stderr)
+        print("  digoo stage-io-report --out process/STAGE-IO-OVERVIEW.md", file=sys.stderr)
         sys.exit(1)
     print(f"Stage I/O overview is current ({len(contracts)} stages, src-sha256:{source_hash}).")
 elif mode == "write":

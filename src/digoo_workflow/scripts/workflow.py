@@ -20,8 +20,8 @@ from gate_common import (
     split_replacement_satisfied,
 )
 from method_evidence import validate_methods, validate_methods_detailed
-from question_coverage import validate_coverage
 import roadmap_deps
+import workflow_leases as _wf_leases
 
 from digoo_workflow import paths as _digoo_paths  # noqa: E402
 from digoo_workflow import state_store as _state_store  # noqa: E402
@@ -338,7 +338,7 @@ def update_capability_registry(cid,action):
 def cmd_start_change(args):
     state=load_state()
     if not is_v2(state):
-        raise ValueError('start-change requires v2 state; run: python scripts/workflow.py upgrade-state --reason <reason>')
+        raise ValueError('start-change requires v2 state; run: digoo workflow upgrade-state --reason <reason>')
     cid=str(getattr(args,'change_id','') or '').strip()
     if not cid: raise ValueError('start-change requires --change-id')
     project=project_lane(state)
@@ -726,6 +726,57 @@ def hash_file(path):
     data=path.read_bytes().replace(b'\r\n',b'\n')
     return hashlib.sha256(data).hexdigest()
 
+def _has_passing_iv_check(checks):
+    """Return True when checks contain a passing independent-verification gate.
+
+    Accepts both direct ``check-independent-verification.py`` / ``digoo check
+    independent-verification`` entries and a Stage 09 ``check-stage`` run whose
+    recorded log proves the ``independent-verification`` sub-gate passed.
+    """
+    for c in checks or []:
+        if not isinstance(c, dict):
+            continue
+        if c.get('exit_code') != 0:
+            continue
+        if 'status' in c and c.get('status') != 'passed':
+            continue
+        cmd = str(c.get('command') or '')
+        if 'check-independent-verification.py' in cmd or re.search(r'\bdigoo\s+check\s+independent-verification\b', cmd):
+            return True
+        if ('check-stage.py' in cmd or re.search(r'\bdigoo\s+check\s+stage\b', cmd)) and re.search(
+            r'--step\s+09(?:-independent-verification)?\b', cmd
+        ):
+            log_rel = str(c.get('log') or '').strip()
+            if not log_rel:
+                continue
+            lp = (ROOT / log_rel).resolve()
+            try:
+                lp.relative_to(ROOT.resolve())
+            except ValueError:
+                continue
+            if not lp.is_file():
+                continue
+            try:
+                text = lp.read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                continue
+            if re.search(r'^\s*\[PASS\]\s+independent-verification\b', text, re.M):
+                return True
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                if any(
+                    isinstance(item, dict)
+                    and item.get('id') == 'independent-verification'
+                    and item.get('status') == 'PASS'
+                    for item in (parsed.get('checks') or [])
+                ):
+                    return True
+    return False
+
+
 def verify_manifest(path):
     if not path.is_file(): return False,[f'Missing handoff manifest: {relpath(path)}']
     try: m=json.loads(path.read_text(encoding='utf-8'))
@@ -761,7 +812,7 @@ def verify_manifest(path):
         paths={a.get('path','') for a in m.get('artifacts',[])}
         if not any(x.endswith('independent-verification-report.md') for x in paths): errors.append('Verifier handoff missing Markdown report')
         if not any(x.endswith('independent-verification.json') for x in paths): errors.append('Verifier handoff missing JSON evidence')
-        if not any('check-independent-verification.py' in c.get('command','') and c.get('exit_code')==0 for c in m.get('checks',[])):
+        if not _has_passing_iv_check(m.get('checks', [])):
             errors.append('Verifier handoff missing passing independent-verification checker')
     if not skipped:
         for item in m.get('artifacts',[]):
@@ -954,17 +1005,14 @@ def parse_evidence(path,step_id,change_id,require_approval=True,include_undeclar
     method_errors, _method_warnings = validate_methods_detailed(e, step_id, ROOT)
     if method_errors:
         raise ValueError('Method evidence failed: '+'; '.join(method_errors))
-    coverage_errors=validate_coverage(e,step_id,ROOT)
-    if coverage_errors:
-        raise ValueError('Question coverage failed: '+'; '.join(coverage_errors))
     if step_id=='09-independent-verification':
         paths={a['path'] for a in artifacts}
         required_suffixes=('independent-verification-report.md','independent-verification.json')
         for suffix in required_suffixes:
             if not any(p.endswith(suffix) for p in paths):
                 raise ValueError(f'Independent verifier must output {suffix}')
-        if not any('check-independent-verification.py' in c.get('command','') and c.get('exit_code')==0 for c in checks):
-            raise ValueError('09-independent-verification requires a real check-independent-verification.py gate with exit_code=0')
+        if not _has_passing_iv_check(checks):
+            raise ValueError('09-independent-verification requires a real check-independent-verification.py (or Stage 09 check-stage) gate with exit_code=0')
     stage=BY_ID[step_id]
     approval=e.get('approval',{})
     if require_approval and (stage['human_approval_required'] or approval.get('required') is True) and approval.get('status')!='approved':
@@ -1057,14 +1105,14 @@ def cmd_request_review(args):
     print('CURRENT_STEP='+lane['current_step'])
     if targets: print('REVIEW_TARGETS='+'; '.join(t['path'] for t in targets))
     print('REVIEW_PACKET='+relpath(packet_path))
-    handoff_cmd=f'python scripts/render-handoff.py --step {sid} --change-id {cid}' if cid else f'python scripts/render-handoff.py --step {sid}'
+    handoff_cmd=f'digoo gen handoff --step {sid} --change-id {cid}' if cid else f'digoo gen handoff --step {sid}'
     print('HANDOFF_REPORT_CMD='+handoff_cmd)
     if warnings:
         print(f'WARNINGS_COUNT={len(warnings)}')
         for w in warnings: print('WARN: '+w)
     print('STATUS=AWAITING_USER_REVIEW')
     print('NEXT_ACTION=End the turn now. Do not read or execute any later stage Prompt/Skill or create later-stage artifacts until the user explicitly approves.')
-    on_approve = f'python scripts/workflow.py approve --step {sid}' + (f' --change-id {cid}' if cid else '') + ' --approver "<user>"'
+    on_approve = f'digoo workflow approve --step {sid}' + (f' --change-id {cid}' if cid else '') + ' --approver "<user>"'
     if sid != '03-project-architecture-baseline':
         on_approve += ' --transition'
     print('ON_APPROVAL=' + on_approve)
@@ -1109,7 +1157,7 @@ def cmd_finish_stage(args):
         check_log=ev_dir/f'{sid}-check-stage.log'
         check_log.write_text(combined,encoding='utf-8')
         check_log_rel=relpath(check_log)
-        check_cmd_display='python scripts/check-stage.py --step '+sid+(f' --change-id {cid}' if stage['scope']=='change' and cid else '')
+        check_cmd_display='digoo check stage --step '+sid+(f' --change-id {cid}' if stage['scope']=='change' and cid else '')
         if proc.returncode!=0:
             if combined.strip():
                 print(combined.strip())
@@ -1258,8 +1306,8 @@ def cmd_approve(args):
         tr_args=argparse.Namespace(step=sid,evidence=stage_ev,change_id=cid)
         return cmd_transition(tr_args)
     if sid=='03-project-architecture-baseline':
-        print(f'FREEZE_BEFORE_TRANSITION=python scripts/baseline-governance.py freeze --promote-drafts --approved-by "{approver}" --approved-at {approved_at} --evidence {relpath(ev)}')
-    print(f'NEXT=python scripts/workflow.py transition --step {sid} --evidence <stage evidence>'+(f' --change-id {cid}' if cid else ''))
+        print(f'FREEZE_BEFORE_TRANSITION=digoo baseline freeze --promote-drafts --approved-by "{approver}" --approved-at {approved_at} --evidence {relpath(ev)}')
+    print(f'NEXT=digoo workflow transition --step {sid} --evidence <stage evidence>'+(f' --change-id {cid}' if cid else ''))
     return 0
 
 def cmd_set_project_name(args):
@@ -1408,7 +1456,7 @@ def cmd_skip_stage(args):
             'checks':[{
                 'name':f'check-figma-audit-{skip_mode}','kind':'automated','status':'passed',
                 'exit_code':0,
-                'command':f'python scripts/check-figma-audit.py --change {cid} --strict {flag} --reason {json.dumps(reason_arg,ensure_ascii=False)}',
+                'command':f'digoo check figma-audit --change {cid} --strict {flag} --reason {json.dumps(reason_arg,ensure_ascii=False)}',
                 'log':relpath(log_path),
             }],
         }
@@ -1426,7 +1474,7 @@ def cmd_skip_stage(args):
         if check.get('kind','automated')!='automated': raise ValueError('Skip checks must be automated')
         if check.get('exit_code')!=0: raise ValueError('Skip automated checks must exit 0')
         command=str(check.get('command',''))
-        if 'check-figma-audit' not in command or ('--no-ui' not in command and '--requirements-direct' not in command):
+        if ('check-figma-audit' not in command and 'check figma-audit' not in command) or ('--no-ui' not in command and '--requirements-direct' not in command):
             raise ValueError('Stage 06 skip requires a real check-figma-audit --no-ui or --requirements-direct check')
         proof=str(check.get('log','')).strip()
         if not proof: raise ValueError('Skip checks require a log path')
@@ -1503,113 +1551,36 @@ def state_transaction(timeout=15.0, interval=0.2, scope=None):
         except FileNotFoundError: pass
 
 def _norm_lease_path(value):
-    value=str(value or '').replace('\\','/').strip()
-    while value.startswith('./'): value=value[2:]
-    value=value.rstrip('/')
-    if value.endswith('/**'): value=value[:-3].rstrip('/')
-    return value
+    return _wf_leases.norm_lease_path(value)
 
 def slice_paths_for_change(cid):
     """Return {'owned': [...], 'integration': [...]} or None when unavailable."""
-    design=ROOT/f'openspec/changes/{cid}/design.md'
-    if not design.is_file(): return None
-    try:
-        import gate_common
-        parsed=gate_common.parse_slice(design.read_text(encoding='utf-8'))
-    except Exception:
-        return None
-    owned=[_norm_lease_path(item) for item in parsed.get('owned') or [] if _norm_lease_path(item)]
-    integration=[]
-    for entry in parsed.get('integration') or []:
-        path=entry.get('path') if isinstance(entry,dict) else entry
-        if path and _norm_lease_path(path): integration.append(_norm_lease_path(path))
-    return {'owned':owned,'integration':integration}
+    return _wf_leases.slice_paths_for_change(ROOT, cid)
 
 def declaration_valid(cid):
-    script=SCRIPTS_DIR/'check-change-footprint.py'
-    if not script.is_file(): return False
-    result=subprocess.run([sys.executable,str(script),cid,'--declaration-only'],cwd=str(ROOT),capture_output=True,text=True)
-    return result.returncode==0
+    return _wf_leases.declaration_valid(ROOT, SCRIPTS_DIR, cid)
 
 def _paths_overlap(left,right):
-    if not left or not right: return False
-    for first in left:
-        for second in right:
-            if first==second or first.startswith(second+'/') or second.startswith(first+'/'):
-                return True
-    return False
+    return _wf_leases.paths_overlap(left, right)
 
 def _lane_at_or_after_implementation(state,cid):
-    lane=(state.get('changes') or {}).get(cid) or {}
-    if str(lane.get('status','')).upper()!='ACTIVE': return False
-    return lane.get('current_step') in ('08-implementation-orchestrator','09-independent-verification','10-acceptance-audit')
+    return _wf_leases.lane_at_or_after_implementation(state, cid)
 
 def acquire_implementation_lease(state,cid):
-    """Acquire an exclusive lease, or a shared one when footprints are disjoint.
-
-    In Schema 3.0 split-state mode, isolation is enforced by git branches /
-    worktrees and PR/CI gates rather than a shared local JSON lease.
-    """
-    if is_split(state):
-        return
-    strategy=project_strategy()
-    lease=state.get('implementation_lease')
-    holders=lambda value: set((value or {}).get('change_ids') or ([value.get('change_id')] if (value or {}).get('change_id') else []))
-    if strategy=='none' or not lease:
-        if lease:
-            existing=holders(lease)
-            if existing and existing!={cid}:
-                raise ValueError('IMPLEMENTATION_LEASE_HELD: '+', '.join(sorted(existing)))
-        state['implementation_lease']={'mode':'exclusive','change_id':cid,'acquired_at':now()}
-        return
-    others=[other for other in active_change_ids(state) if other!=cid and _lane_at_or_after_implementation(state,other)]
-    fallback=False
-    if not others:
-        state['implementation_lease']={'mode':'shared','change_ids':[cid],'acquired_at':now()}
-        return
-    own=slice_paths_for_change(cid)
-    if own:
-        own={'owned':[_norm_lease_path(item) for item in own.get('owned') or []],
-             'integration':[_norm_lease_path(item) for item in own.get('integration') or []]}
-    if not own or not declaration_valid(cid) or not (own['owned'] or own['integration']):
-        fallback=True
-    if not fallback:
-        for other in others:
-            other_slice=slice_paths_for_change(other)
-            if other_slice:
-                other_slice={'owned':[_norm_lease_path(item) for item in other_slice.get('owned') or []],
-                             'integration':[_norm_lease_path(item) for item in other_slice.get('integration') or []]}
-            if not other_slice or not declaration_valid(other):
-                fallback=True; break
-            if not (other_slice['owned'] or other_slice['integration']):
-                fallback=True; break
-            if _paths_overlap(own['owned'],other_slice['owned']) or _paths_overlap(own['integration'],other_slice['integration']):
-                fallback=True; break
-    if fallback:
-        existing=holders(lease)
-        if existing and existing!={cid}:
-            raise ValueError('IMPLEMENTATION_LEASE_HELD: '+', '.join(sorted(existing)))
-        state['implementation_lease']={'mode':'exclusive','change_id':cid,'acquired_at':now()}
-        return
-    existing=holders(lease)
-    existing|= {cid}
-    state['implementation_lease']={'mode':'shared','change_ids':sorted(existing),'acquired_at':now()}
+    """Acquire an exclusive lease, or a shared one when footprints are disjoint."""
+    _wf_leases.acquire_implementation_lease(
+        state,
+        cid,
+        is_split=is_split(state),
+        strategy=project_strategy(),
+        active_ids=active_change_ids(state),
+        slice_paths_fn=slice_paths_for_change,
+        declaration_valid_fn=declaration_valid,
+        now_fn=now,
+    )
 
 def release_implementation_lease(state,cid):
-    if is_split(state):
-        return
-    lease=state.get('implementation_lease')
-    if not lease: return
-    holders=set(lease.get('change_ids') or ([lease.get('change_id')] if lease.get('change_id') else []))
-    if cid in holders:
-        holders.discard(cid)
-        if not holders:
-            state['implementation_lease']=None
-        elif lease.get('mode')=='shared':
-            lease['change_ids']=sorted(holders)
-            state['implementation_lease']=lease
-        else:
-            state['implementation_lease']=None
+    _wf_leases.release_implementation_lease(state, cid, is_split=is_split(state))
 
 def cmd_transition(args):
     s=load_state(); sid=args.step; stage=BY_ID[sid]
@@ -2266,29 +2237,6 @@ def cmd_check_methods(args):
     print(f'METHOD_EVIDENCE_PASSED={args.step}')
     return 0
 
-def cmd_check_coverage(args):
-    p=(ROOT/args.evidence).resolve() if not Path(args.evidence).is_absolute() else Path(args.evidence).resolve()
-    try:
-        p.relative_to(ROOT.resolve())
-    except ValueError:
-        print('QUESTION_COVERAGE_FAILED: evidence file must be inside project root')
-        return 1
-    try:
-        e=json.loads(p.read_text(encoding='utf-8'))
-    except Exception as exc:
-        print(f'QUESTION_COVERAGE_FAILED: cannot read evidence: {exc}')
-        return 1
-    if e.get('step_id')!=args.step:
-        print(f'QUESTION_COVERAGE_FAILED: evidence.step_id must be {args.step}')
-        return 1
-    errors=validate_coverage(e,args.step,ROOT)
-    if errors:
-        print('QUESTION_COVERAGE_FAILED')
-        for error in errors: print(' - '+error)
-        return 1
-    print(f'QUESTION_COVERAGE_PASSED={args.step}')
-    return 0
-
 def cmd_archive_change(args):
     """Gate-protected OpenSpec archive: requires recorded Stage 10 user approval in workflow-state.json."""
     s=load_state()
@@ -2460,7 +2408,6 @@ def main():
     p=sub.add_parser('approve'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--approver',required=True); p.add_argument('--approved-at',default=None); p.add_argument('--evidence',default=None); p.add_argument('--note','--approval-note',dest='note',default=''); p.add_argument('--transition',action='store_true'); p.add_argument('--stage-evidence',default=None); p.add_argument('--change-id')
     p=sub.add_parser('set-project-name'); p.add_argument('--name',required=True)
     p=sub.add_parser('check-methods'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
-    p=sub.add_parser('check-coverage'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
     p=sub.add_parser('set-approval-policy'); p.add_argument('--policy',required=True,choices=('standard','risk-based')); p.add_argument('--reason',required=True); p.add_argument('--by')
     p=sub.add_parser('set-ui-mode'); p.add_argument('--mode',required=True,choices=('design-first','requirements-direct','mixed','no-ui')); p.add_argument('--platform-mode',action='append',default=[]); p.add_argument('--reason',required=True); p.add_argument('--by')
     p=sub.add_parser('set-governance-profile'); p.add_argument('--profile',required=True,choices=('unified','lite','standard')); p.add_argument('--reason',required=True); p.add_argument('--by')
@@ -2484,7 +2431,7 @@ def main():
     context=state_transaction(scope=lock_scope) if args.cmd in mutating else nullcontext()
     try:
         with context:
-            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'finish-stage':cmd_finish_stage,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'set-ui-mode':cmd_set_ui_mode,'set-governance-profile':cmd_set_governance_profile,'set-toolkit-version':cmd_set_toolkit_version,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'archive-change':cmd_archive_change,'upgrade-state':cmd_upgrade_state,'split-state':cmd_split_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods,'check-coverage':cmd_check_coverage}[args.cmd](args)
+            return {'status':cmd_status,'check-entry':cmd_check_entry,'handoff-verify':cmd_handoff_verify,'handoff-create':cmd_handoff_create,'transition':cmd_transition,'request-review':cmd_request_review,'finish-stage':cmd_finish_stage,'approve':cmd_approve,'set-project-name':cmd_set_project_name,'set-approval-policy':cmd_set_approval_policy,'set-ui-mode':cmd_set_ui_mode,'set-governance-profile':cmd_set_governance_profile,'set-toolkit-version':cmd_set_toolkit_version,'migrate-state':cmd_migrate_state,'recover-state':cmd_recover_state,'reopen':cmd_reopen,'skip-stage':cmd_skip_stage,'reset-state':cmd_reset_state,'next-change':cmd_next_change,'abandon-change':cmd_abandon_change,'archive-change':cmd_archive_change,'upgrade-state':cmd_upgrade_state,'split-state':cmd_split_state,'start-change':cmd_start_change,'list-changes':cmd_list_changes,'sync-baseline-index':cmd_sync_baseline_index,'check-methods':cmd_check_methods}[args.cmd](args)
     except Exception as exc:
         print(f'ERROR: {exc}',file=sys.stderr); return 2
 if __name__=='__main__': raise SystemExit(main())

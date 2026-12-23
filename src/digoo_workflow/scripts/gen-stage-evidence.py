@@ -2,7 +2,7 @@
 """Generate a pre-filled stage evidence JSON skeleton from STEP-ARTIFACT-CONTRACTS.json.
 
 Usage:
-  python scripts/gen-stage-evidence.py --step <step-id> [--change-id <id>]
+  digoo gen stage-evidence --step <step-id> [--change-id <id>]
                                        [--output <path>] [--root <path>] [--force]
 
 Reads declared stage outputs and method_policy from process/STEP-ARTIFACT-CONTRACTS.json,

@@ -2,13 +2,13 @@
 """Cross-platform pre-completion verification gate (Windows / macOS / Linux).
 
 Usage:
-  python scripts/verify-before-completion.py <change-id>
+  digoo verify-before-completion <change-id>
     [--openapi <file>] [--test-dir <dir>]...
     [--skip-tests] [--skip-smoke] [--skip-static]
     [--stack <id>]... [--all-stacks]
     [--static-output <path>] [--static-identity <name>]
     [--root <path>]
-  python scripts/verify-before-completion.py <change-id> --smoke-only
+  digoo verify-before-completion <change-id> --smoke-only
     [--stack <id>]... [--all-stacks] [--root <path>]
 """
 from __future__ import annotations

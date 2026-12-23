@@ -23,17 +23,7 @@ _CHANGE_ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _SKIP_SPECS_RE = re.compile(r"^skip_specs:\s*true\s*$", re.MULTILINE)
 _CHECKBOX_RE = re.compile(r"^[-*]\s+\[[ xX]\]\s+", re.MULTILINE)
 _API_SCOPE_NONE_RE = re.compile(r"x-api-scope:\s*none")
-_PLACEHOLDER_RE = re.compile(r"TODO|TBD|PENDING|待确认|待补充")
-
 _UI_MODES = ("design-first", "requirements-direct", "mixed", "no-ui")
-
-_DESIGN_REQUIRED_SECTIONS: tuple[tuple[str, str], ...] = (
-    (r"^## 设计决策$", r"^## Design Decisions$"),
-    (r"^## 接口设计$", r"^## Interface Design$"),
-    (r"^## 前端详细设计$", r"^## Frontend Detailed Design$"),
-    (r"^## 后端详细设计$", r"^## Backend Detailed Design$"),
-    (r"^## 测试设计$", r"^## Test Design$"),
-)
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent / "scripts"
 
@@ -398,7 +388,6 @@ def run_new_change_assets(argv: list[str]) -> int:
         assets.extend(
             [
                 ("design/figma-audit-lite.md", "design/figma-audit.md"),
-                ("evidence/ui-review.md", "design/evidence/ui-review.md"),
                 ("design/ui-actions.csv", "design/ui-actions.csv"),
             ]
         )
@@ -595,17 +584,24 @@ def run_check_change(argv: list[str]) -> int:
 
 
 def run_check_design_assets(argv: list[str]) -> int:
-    """Pure-Python replacement for `scripts/check-design-assets.sh`."""
+    """Delegate Stage 07 design-asset validation to the unified `check-stage.py` runner."""
     parser = argparse.ArgumentParser(
         prog="digoo check design-assets",
-        description="Validate unified Change design assets, sections, OpenAPI, and UI contracts.",
+        description=(
+            "Validate Change design assets via the unified Stage 07 gate runner "
+            "(check-stage.py --step 07) plus optional external OpenAPI linting."
+        ),
     )
     parser.add_argument("change_id", help="Change ID in lowercase kebab-case.")
-    parser.add_argument("--strict", action="store_true", help="Fail on placeholders and warnings.")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Accepted for compatibility (check-stage.py --step 07 already runs strict checks).",
+    )
     parser.add_argument(
         "--lint-api",
         action="store_true",
-        help="Also run external OpenAPI linter via `digoo check openapi`.",
+        help="Also run external OpenAPI linter via `digoo check openapi` when an active API exists.",
     )
     parser.add_argument(
         "--root",
@@ -632,150 +628,22 @@ def run_check_design_assets(argv: list[str]) -> int:
         print(f"Change not found: {change_dir}", file=sys.stderr)
         return 1
 
-    design_md = change_dir / "design.md"
-    trace_csv = change_dir / "traceability.csv"
-    test_cases = change_dir / "design" / "test-cases.csv"
-    openapi = change_dir / "api" / "openapi.yaml"
-    api_map = change_dir / "design" / "api-io-mapping.csv"
-    io_catalog = change_dir / "design" / "io-catalog.csv"
-    interface_catalog = change_dir / "design" / "interface-catalog.csv"
-    figma_audit = change_dir / "design" / "figma-audit.md"
-
-    missing = False
-    for req_file in (design_md, test_cases):
-        if not req_file.is_file() or req_file.stat().st_size == 0:
-            print(f"ERROR MISSING: {_rel_posix(req_file, proj_root)}")
-            missing = True
-    if missing:
-        print("Core design assets missing.", file=sys.stderr)
-        return 1
-
-    design_text = design_md.read_text(encoding="utf-8", errors="replace")
-    for zh_pat, en_pat in _DESIGN_REQUIRED_SECTIONS:
-        if not re.search(f"{zh_pat}|{en_pat}", design_text, re.MULTILINE):
-            print(f"ERROR MISSING SECTION: design.md -> {zh_pat} / {en_pat}")
-            missing = True
-    if missing:
-        print("design.md is missing unified design sections.", file=sys.stderr)
-        return 1
-
-    api_scope_none = False
-    if openapi.is_file():
-        openapi_text = openapi.read_text(encoding="utf-8", errors="replace")
-        if _API_SCOPE_NONE_RE.search(openapi_text):
-            api_scope_none = True
-    if not openapi.is_file() or not api_scope_none:
-        if not openapi.is_file() or openapi.stat().st_size == 0:
-            print(f"ERROR MISSING: {_rel_posix(openapi, proj_root)}")
-            missing = True
-    if missing:
-        print("API design assets missing (or use x-api-scope: none).", file=sys.stderr)
-        return 1
-
-    placeholders = False
-    for candidate in (design_md, trace_csv, test_cases, api_map, io_catalog):
-        if not candidate.is_file():
-            continue
-        text = candidate.read_text(encoding="utf-8", errors="replace")
-        if _PLACEHOLDER_RE.search(text):
-            print(f"WARN PLACEHOLDER: {_rel_posix(candidate, proj_root)}")
-            placeholders = True
-    if args.strict and placeholders:
-        print("Strict mode failed: design placeholders remain.", file=sys.stderr)
-        return 1
-
-    strict_flag = ["--strict"] if args.strict else []
     with _project_root_env(proj_root):
-        if trace_csv.is_file():
-            rc = _run_script(
-                "check-traceability.py",
-                ["--file", str(trace_csv), *strict_flag],
-                check_version=False,
-            )
-            if rc != 0:
-                return rc
-
-        for script_name in ("check-test-cases.py", "check-design-sections.py"):
-            rc = _run_script(script_name, ["--change", change_id, *strict_flag], check_version=False)
-            if rc != 0:
-                return rc
-
-        if interface_catalog.is_file():
-            rc = _run_script(
-                "check-interface-catalog.py",
-                ["--change", change_id, *strict_flag],
-                check_version=False,
-            )
-            if rc != 0:
-                return rc
-        elif "interface-catalog.csv" in design_text:
-            print(
-                f"ERROR MISSING: {_rel_posix(interface_catalog, proj_root)} "
-                "(design.md references it)",
-                file=sys.stderr,
-            )
-            return 1
-
-        if trace_csv.is_file():
-            rc = _run_script(
-                "check-api-traceability.py",
-                ["--change", change_id, *strict_flag],
-                check_version=False,
-            )
-            if rc != 0:
-                return rc
-
-        if figma_audit.is_file():
-            figma_args = ["--change", change_id]
-            if args.strict:
-                figma_args.extend(["--strict", "--require-framework"])
-            rc = _run_script("check-figma-audit.py", figma_args, check_version=False)
-            if rc != 0:
-                return rc
-        else:
-            print(
-                "UI design contract: design/figma-audit.md absent; "
-                "stage 06 was skipped (no-ui or requirements-direct)."
-            )
-
         rc = _run_script(
-            "check-ui-actions.py",
-            ["--change", change_id, *strict_flag],
+            "check-stage.py",
+            ["--step", "07-detailed-design", "--change-id", change_id, "--root", str(proj_root)],
             check_version=False,
         )
         if rc != 0:
             return rc
 
-        if openapi.is_file() and not api_scope_none:
-            rc = _run_script("check-openapi-schema.py", [str(openapi)], check_version=False)
-            if rc != 0:
-                return rc
-            rc = _run_script(
-                "check-field-consistency.py",
-                ["--change", change_id, "--root", str(proj_root), "--design-only"],
-                check_version=False,
-            )
-            if rc != 0:
-                return rc
-            if api_map.is_file() and io_catalog.is_file():
-                rc = _run_script(
-                    "check-api-io-mapping.py",
-                    [str(openapi), str(api_map), str(io_catalog), *strict_flag],
-                    check_version=False,
-                )
-                if rc != 0:
-                    return rc
-            if args.lint_api:
+        openapi = change_dir / "api" / "openapi.yaml"
+        if args.lint_api and openapi.is_file():
+            openapi_text = openapi.read_text(encoding="utf-8", errors="replace")
+            if not _API_SCOPE_NONE_RE.search(openapi_text):
                 rc = run_validate_openapi([str(openapi), "--root", str(proj_root)])
                 if rc != 0:
                     return rc
-        else:
-            print("API scope: none (x-api-scope: none); API→IO checks skipped.")
-
-    print(
-        "Unified design (design.md sections), test-case matrix, traceability, "
-        "interface catalog, API→IO mapping and UI action mapping passed."
-    )
     return 0
 
 

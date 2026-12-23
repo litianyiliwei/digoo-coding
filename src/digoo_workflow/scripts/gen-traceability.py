@@ -2,7 +2,7 @@
 """Generate openspec/changes/<change-id>/traceability.csv from test-cases and API-IO mappings.
 
 Usage:
-  python scripts/gen-traceability.py --change <change-id> [--out <path>] [--root <dir>]
+  digoo gen traceability --change <change-id> [--out <path>] [--root <dir>]
 """
 from __future__ import annotations
 

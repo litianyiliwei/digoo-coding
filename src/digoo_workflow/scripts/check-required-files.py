@@ -2,7 +2,7 @@
 """Verify required project baseline files exist and scan for unfilled template placeholders.
 
 Usage:
-  python scripts/check-required-files.py [--strict] [--root <path>]
+  digoo check required-files [--strict] [--root <path>]
 """
 from __future__ import annotations
 

@@ -7,10 +7,10 @@ UI / API presence, and conditional gates, then executes every applicable
 gate for the requested stage and prints actionable remediation on failure.
 
 Usage:
-  python scripts/check-stage.py --step 06 --change-id <change-id>
-  python scripts/check-stage.py --step 02-requirements-analysis
-  python scripts/check-stage.py --step 07 --change-id <change-id> --dry-run
-  python scripts/check-stage.py --step 07 --change-id <change-id> --json
+  digoo check stage --step 06 --change-id <change-id>
+  digoo check stage --step 02-requirements-analysis
+  digoo check stage --step 07 --change-id <change-id> --dry-run
+  digoo check stage --step 07 --change-id <change-id> --json
 """
 from __future__ import annotations
 
@@ -189,31 +189,31 @@ def py_cmd(root: Path, script_name: str, extra_args: list[str]) -> list[str]:
     return cmd
 
 
-def maybe_method_evidence_gate(root: Path, step: str, profile: str, change_id: str | None) -> GateItem:
+def maybe_method_evidence_gate(root: Path, step: str, profile: str, change_id: str | None) -> GateItem | None:
+    """Return a method-evidence gate only when the stage evidence actually declares methods[]."""
     ev_path = (
         root / "workflow" / "evidence" / change_id / f"{step}.json"
         if change_id
         else root / "workflow" / "evidence" / "project" / f"{step}.json"
     )
     if not ev_path.is_file():
-        return GateItem(
-            id="method-evidence",
-            skip_reason="optional under unified governance (evidence file absent)",
-        )
+        return None
     try:
         ev_doc = json.loads(ev_path.read_text(encoding="utf-8"))
     except Exception:
         ev_doc = {}
     if not isinstance(ev_doc, dict) or not ev_doc.get("methods"):
-        return GateItem(
-            id="method-evidence",
-            skip_reason="optional under unified governance (no methods block)",
-        )
+        return None
     return GateItem(
         id="method-evidence",
         command=py_cmd(root, "check-method-evidence.py", ["--step", step, "--evidence", str(ev_path)]),
         hint="Fix methods[] entries in stage evidence JSON.",
     )
+
+
+def _append_if_present(gates: list[GateItem], item: GateItem | None) -> None:
+    if item is not None:
+        gates.append(item)
 
 
 def maybe_openspec_validate(change_id: str) -> GateItem:
@@ -272,12 +272,13 @@ def plan_gates(
             gates.append(GateItem(
                 id="baseline-index",
                 command=py_cmd(root, "gen-baseline-index.py", ["--check"]),
-                hint="Regenerate docs/product/BASELINE-INDEX.md via `python scripts/gen-baseline-index.py --write`.",
+                hint="Regenerate docs/product/BASELINE-INDEX.md via `digoo gen baseline-index --write`.",
             ))
         gates.append(GateItem(
             id="output-context",
             command=py_cmd(root, "check-output-context.py", ["--stage", "02"]),
-            hint="Keep docs/product/BASELINE-BRIEF.md within summary budget.",
+            hint="Advisory summary budget only (non-blocking): keep docs/product/BASELINE-BRIEF.md concise.",
+            advisory=True,
         ))
         if not (root / "docs" / "product" / "reference-research.md").is_file():
             gates.append(GateItem(id="reference-research", skip_reason="reference-research.md absent (optional under unified governance)"))
@@ -287,7 +288,7 @@ def plan_gates(
                 command=py_cmd(root, "check-reference-research.py", ["--strict"]),
                 hint="Complete docs/product/reference-research.md with real URLs and Section 9 deviation confirmation.",
             ))
-        gates.append(maybe_method_evidence_gate(root, step, profile, None))
+        _append_if_present(gates, maybe_method_evidence_gate(root, step, profile, None))
 
     elif step == "03-project-architecture-baseline":
         gates.append(GateItem(
@@ -316,7 +317,7 @@ def plan_gates(
             command=py_cmd(root, "baseline-governance.py", audit_args),
             hint="Run baseline-governance.py freeze / refresh hashes and check constraint-registry.json.",
         ))
-        gates.append(maybe_method_evidence_gate(root, step, profile, None))
+        _append_if_present(gates, maybe_method_evidence_gate(root, step, profile, None))
 
     elif step == "04-proposal-planning":
         gates.append(GateItem(
@@ -338,7 +339,7 @@ def plan_gates(
         else:
             gates.append(GateItem(id="capabilities", skip_reason=f"strategy={strategy} (module-packages only)"))
             gates.append(GateItem(id="modules", skip_reason=f"strategy={strategy} (module-packages only)"))
-        gates.append(maybe_method_evidence_gate(root, step, profile, None))
+        _append_if_present(gates, maybe_method_evidence_gate(root, step, profile, None))
 
     elif step == "05-feature-requirements":
         assert change_id
@@ -356,7 +357,7 @@ def plan_gates(
         gates.append(GateItem(
             id="baseline-binding",
             command=py_cmd(root, "baseline-governance.py", ["check-change", "--change-id", change_id, "--phase", "requirement"]),
-            hint="Run `python scripts/baseline-governance.py init-binding --change-id " + change_id + "` and satisfy active constraints.",
+            hint="Run `digoo baseline init-binding --change-id " + change_id + "` and satisfy active constraints.",
         ))
         if strategy == "module-packages":
             gates.append(GateItem(id="capabilities", command=py_cmd(root, "check-capabilities.py", [])))
@@ -368,7 +369,7 @@ def plan_gates(
             gates.append(GateItem(id="roadmap-amendment", command=py_cmd(root, "check-roadmap.py", ["--strict"])))
         else:
             gates.append(GateItem(id="roadmap-amendment", skip_reason="no Roadmap Amendments in proposal.md"))
-        gates.append(maybe_method_evidence_gate(root, step, profile, change_id))
+        _append_if_present(gates, maybe_method_evidence_gate(root, step, profile, change_id))
 
     elif step == "06-figma-design-review":
         assert change_id
@@ -386,18 +387,17 @@ def plan_gates(
                 id="ui-design-audit",
                 skip_reason=(
                     f"ui_mode={ui_ctx['effective_ui_mode']} (no Stage 06 visual design; close via "
-                    f"`python scripts/workflow.py skip-stage --step 06-figma-design-review "
+                    f"`digoo workflow skip-stage --step 06-figma-design-review "
                     f"--change-id {change_id} --mode {skip_mode} --reason \"...\"`)"
                 ),
             ))
-        gates.append(maybe_method_evidence_gate(root, step, profile, change_id))
+        _append_if_present(gates, maybe_method_evidence_gate(root, step, profile, change_id))
 
     elif step == "07-detailed-design":
         assert change_id
         ui_ctx = gm.resolve_ui_context(root, change_id)
         cdir = root / "openspec" / "changes" / change_id
         ddir = cdir / "design"
-        trace = cdir / "traceability.csv"
         openapi = cdir / "api" / "openapi.yaml"
         api_map = ddir / "api-io-mapping.csv"
         io_cat = ddir / "io-catalog.csv"
@@ -414,20 +414,6 @@ def plan_gates(
             command=py_cmd(root, "check-test-cases.py", ["--change", change_id, "--strict"]),
             hint="Ensure design/test-cases.csv covers every AC/PAGE/operationId with valid columns.",
         ))
-        if trace.is_file():
-            gates.append(GateItem(
-                id="traceability",
-                command=py_cmd(root, "check-traceability.py", ["--file", str(trace), "--strict"]),
-                hint="Regenerate traceability.csv via `python scripts/gen-traceability.py --change " + change_id + "`.",
-            ))
-            gates.append(GateItem(
-                id="api-traceability",
-                command=py_cmd(root, "check-api-traceability.py", ["--change", change_id, "--strict"]),
-                hint="Align operationIds between api/openapi.yaml and traceability.csv.",
-            ))
-        else:
-            gates.append(GateItem(id="traceability", skip_reason="traceability.csv absent (optional under unified governance)"))
-            gates.append(GateItem(id="api-traceability", skip_reason="traceability.csv absent (optional under unified governance)"))
         if iface_cat.is_file():
             gates.append(GateItem(
                 id="interface-catalog",
@@ -490,7 +476,7 @@ def plan_gates(
             command=py_cmd(root, "check-change-footprint.py", [change_id, "--declaration-only"]),
             hint="Ensure ### Implementation Slice in design.md declares Owned/Integration paths cleanly.",
         ))
-        gates.append(maybe_method_evidence_gate(root, step, profile, change_id))
+        _append_if_present(gates, maybe_method_evidence_gate(root, step, profile, change_id))
 
     elif step == "08-implementation-orchestrator":
         assert change_id
@@ -512,7 +498,7 @@ def plan_gates(
             command=py_cmd(root, "check-change-footprint.py", [change_id]),
             hint="Keep edits inside Owned/Integration paths or declare non-frozen tweaks in design/footprint-delta.json for Stage 09 review.",
         ))
-        gates.append(maybe_method_evidence_gate(root, step, profile, change_id))
+        _append_if_present(gates, maybe_method_evidence_gate(root, step, profile, change_id))
 
     elif step == "09-independent-verification":
         assert change_id
@@ -542,7 +528,8 @@ def plan_gates(
         gates.append(GateItem(
             id="output-context",
             command=py_cmd(root, "check-output-context.py", ["--stage", "09", "--change", change_id]),
-            hint="Keep independent-verification-report.md concise (<= 150 lines).",
+            hint="Advisory summary budget only (non-blocking): keep independent-verification-report.md concise (<= 150 lines).",
+            advisory=True,
         ))
         # Stage 09 advisory (non-blocking) visual UI checks: run when visual artifacts
         # and CLI targets are supplied; WARN/SKIP never blocks Stage 09 -> 10.
@@ -592,7 +579,7 @@ def plan_gates(
                 skip_reason=f"no visual design (ui_mode={ui_ctx['effective_ui_mode']})",
                 advisory=True,
             ))
-        gates.append(maybe_method_evidence_gate(root, step, profile, change_id))
+        _append_if_present(gates, maybe_method_evidence_gate(root, step, profile, change_id))
 
     elif step == "10-acceptance-audit":
         assert change_id
@@ -610,9 +597,10 @@ def plan_gates(
         gates.append(GateItem(
             id="output-context",
             command=py_cmd(root, "check-output-context.py", ["--stage", "10", "--change", change_id]),
-            hint="Keep design/evidence/acceptance.md concise (<= 120 lines).",
+            hint="Advisory summary budget only (non-blocking): keep design/evidence/acceptance.md concise (<= 120 lines).",
+            advisory=True,
         ))
-        gates.append(maybe_method_evidence_gate(root, step, profile, change_id))
+        _append_if_present(gates, maybe_method_evidence_gate(root, step, profile, change_id))
 
     return gates
 

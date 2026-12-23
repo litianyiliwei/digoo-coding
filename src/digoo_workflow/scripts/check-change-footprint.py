@@ -2,9 +2,9 @@
 """Validate a Change's Implementation Slice declaration and its code footprint.
 
 Usage:
-  python scripts/check-change-footprint.py <change-id> --declaration-only
-  python scripts/check-change-footprint.py <change-id>
-  python scripts/check-change-footprint.py <change-id> --verify
+  digoo check change-footprint <change-id> --declaration-only
+  digoo check change-footprint <change-id>
+  digoo check change-footprint <change-id> --verify
 
 ``--declaration-only`` is the stage-07 gate: it reads ``design.md`` and validates
 the ``### Implementation Slice`` against ``docs/product/modules.csv``,

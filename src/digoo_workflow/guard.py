@@ -457,7 +457,11 @@ def run_guard(argv: list[str], *, stdin_text: str | None = None) -> int:
     """CLI handler for `digoo guard`."""
     parser = argparse.ArgumentParser(
         prog="digoo guard",
-        description="Stage-boundary write guard for agent tool-use hooks.",
+        description=(
+            "Stage-boundary write guard for agent tool-use hooks. "
+            "Live PreToolUse enforcement is currently implemented for --adapter claude-code; "
+            "antigravity and cursor adapters are pass-through no-ops."
+        ),
     )
     parser.add_argument(
         "--adapter",

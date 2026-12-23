@@ -53,6 +53,19 @@ for rule_rel in ("rules/workflow-rules.md", "rules/workflow-rules-zh.md"):
     if not rule_path.is_file():
         errors.append(f"Missing bundled rule file: {rule_rel}")
 
+# Verify Chinese stage I/O overview stays synced with the generated English master hash.
+en_overview = TOOLKIT_ROOT / "process" / "STAGE-IO-OVERVIEW.md"
+zh_overview = TOOLKIT_ROOT / "process" / "STAGE-IO-OVERVIEW-zh.md"
+if en_overview.is_file() and zh_overview.is_file():
+    en_sha = re.search(r"src-sha256:([0-9a-f]+)", en_overview.read_text(encoding="utf-8"))
+    zh_sha = re.search(r"src-sha256:([0-9a-f]+)", zh_overview.read_text(encoding="utf-8"))
+    if not en_sha or not zh_sha or en_sha.group(1) != zh_sha.group(1):
+        errors.append(
+            "STAGE-IO-OVERVIEW-zh.md src-sha256 does not match STAGE-IO-OVERVIEW.md "
+            f"(en={en_sha.group(1) if en_sha else 'missing'}, "
+            f"zh={zh_sha.group(1) if zh_sha else 'missing'})"
+        )
+
 # Run sub-checks via the unified digoo_workflow CLI entrypoint.
 _env = os.environ.copy()
 _subchecks = [

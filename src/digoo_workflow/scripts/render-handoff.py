@@ -6,7 +6,7 @@ warnings, and baseline metadata so agents only author key decisions, risks, and
 open questions for the human reviewer.
 
 Usage:
-  python scripts/render-handoff.py --step <step-id> [--change-id <id>]
+  digoo gen handoff --step <step-id> [--change-id <id>]
                                    [--evidence <path>] [--out <path>] [--root <dir>]
 """
 from __future__ import annotations

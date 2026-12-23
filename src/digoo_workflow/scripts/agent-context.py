@@ -2,8 +2,8 @@
 """Print the minimal context bundle for a workflow stage.
 
 Usage:
-  python scripts/agent-context.py --stage 02
-  python scripts/agent-context.py --stage 05 --change <change-id>
+  digoo agent-context --stage 02
+  digoo agent-context --stage 05 --change <change-id>
 """
 import csv
 import json

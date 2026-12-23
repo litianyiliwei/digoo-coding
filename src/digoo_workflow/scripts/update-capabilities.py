@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Add or remove a Change from a capability's ``active_changes`` cell.
 
-Usage: ``python scripts/update-capabilities.py --change <change-id> --action add|remove``
+Usage: ``digoo update-capabilities --change <change-id> --action add|remove``
 
 The capability is taken from the Change's roadmap main row or approved
 amendment row (``Primary Capability``). Writes preserve the CSV header and all

@@ -11,5 +11,5 @@
     "Run digoo next-step and guide me through the current workflow stage.",
     "Prepare the current stage for review and generate the handoff report."
   ],
-  "version": "3.1.1"
+  "version": "3.2.0"
 }

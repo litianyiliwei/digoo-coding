@@ -1,5 +1,5 @@
 {
-  "version": "2.1",
+  "version": "3.0",
   "handoff_policy": {
     "hash_undeclared_outputs": false,
     "require_evidence_for_review": true,
@@ -485,7 +485,6 @@
     {
       "step": "00",
       "skill": "workflow-orchestrator",
-      "prompt": "prompts/00-next-step.md",
       "title": "Next-step orchestration",
       "scope": "Applies to project-level and feature-level",
       "inputs": [
@@ -520,7 +519,6 @@
     {
       "step": "01",
       "skill": "project-bootstrap",
-      "prompt": "prompts/01-project-bootstrap.md",
       "title": "Project initialization and toolchain check",
       "scope": "project-level",
       "inputs": [
@@ -554,7 +552,6 @@
     {
       "step": "02",
       "skill": "requirements-analysis",
-      "prompt": "prompts/02-requirements-analysis.md",
       "title": "Requirements business analysis",
       "scope": "project-level",
       "inputs": [
@@ -607,7 +604,6 @@
     {
       "step": "03",
       "skill": "project-architecture-baseline",
-      "prompt": "prompts/03-project-architecture-baseline.md",
       "title": "Project overall architecture design",
       "scope": "project-level",
       "inputs": [
@@ -664,7 +660,6 @@
     {
       "step": "04",
       "skill": "proposal-planning",
-      "prompt": "prompts/04-proposal-planning.md",
       "title": "Proposal breakdown, dependency ordering, and roadmap",
       "scope": "project-level to feature-level",
       "inputs": [
@@ -717,7 +712,6 @@
     {
       "step": "05",
       "skill": "feature-requirements",
-      "prompt": "prompts/05-feature-requirements.md",
       "title": "Proposal-level requirements analysis",
       "scope": "single feature Change",
       "inputs": [
@@ -778,7 +772,6 @@
     {
       "step": "06",
       "skill": "figma-design-review",
-      "prompt": "prompts/06-figma-design-review.md",
       "title": "UI/prototype design and Requirements-UI consistency review",
       "scope": "single feature Change",
       "inputs": [
@@ -831,7 +824,6 @@
     {
       "step": "07",
       "skill": "detailed-design",
-      "prompt": "prompts/07-detailed-design.md",
       "title": "Detailed design, interface and test design",
       "scope": "single feature Change",
       "inputs": [
@@ -897,7 +889,6 @@
     {
       "step": "08",
       "skill": "implementation-orchestrator",
-      "prompt": "prompts/08-implementation-orchestrator.md",
       "title": "Implementation, TDD, and Builder verification",
       "scope": "single feature Change",
       "inputs": [
@@ -968,7 +959,6 @@
     {
       "step": "09",
       "skill": "independent-verifier",
-      "prompt": "prompts/09-independent-verification.md",
       "title": "Unified independent code review and verification",
       "scope": "feature-level",
       "inputs": [
@@ -1036,7 +1026,6 @@
     {
       "step": "10",
       "skill": "acceptance-audit",
-      "prompt": "prompts/10-acceptance-audit.md",
       "title": "Human acceptance, archive, and baseline write-back",
       "scope": "single feature Change",
       "inputs": [

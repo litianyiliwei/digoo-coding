@@ -6,7 +6,7 @@ Markdown report so the unified Stage 09 Independent Reviewer & Verifier can
 focus on deep code review and adversarial verification.
 
 Usage:
-  python scripts/gen-verification-bundle.py <change-id> --verifier <id> --builder <id>
+  digoo gen verification-bundle <change-id> --verifier <id> --builder <id>
                                             [--source-revision <rev>] [--root <dir>]
 """
 from __future__ import annotations
@@ -194,7 +194,7 @@ def build_bundle(
         test_runs.append(entry)
     if not test_runs and indep_test_path.is_file():
         test_runs.append({
-            "command": f"python scripts/check-test-execution.py --change {change_id} --independent",
+            "command": f"digoo check test-execution --change {change_id} --independent",
             "exit_code": 0 if test_exec.get("verdict") == "PASS" else 1,
             "log": _rel(indep_test_path, base),
         })

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Validate independent verification report and machine-readable evidence.
 
-UI Changes are verified by independent runtime geometry measurements
-(`layout_checks` + `figma-layout-check.json`), not by screenshots.
+UI Changes keep behavioral UI wiring (`ui-wiring-check.json`) hard; visual
+geometry/token checks (`check-figma-layout.py` / `check-design-tokens.py`) are
+optional non-blocking advisory checks in Stage 09, never screenshots.
 """
 import argparse, csv, hashlib, json, re, sys
 from pathlib import Path
@@ -53,6 +54,16 @@ def blocking_gate_pairs(gates_doc):
 def _as_str(val):
     """Return stripped string when ``val`` is a ``str``, else empty string."""
     return val.strip() if isinstance(val, str) else ""
+
+
+def _matches_checker_command(command, short_name):
+    """Accept both unified ``digoo check <name>`` and legacy ``check-<name>.py`` forms."""
+    cmd = _as_str(command)
+    if not cmd:
+        return False
+    return (f"check-{short_name}.py" in cmd) or bool(
+        re.search(rf"\bdigoo\s+check\s+{re.escape(short_name)}\b", cmd)
+    )
 
 
 def load_verified_diff_sha(root, change, evidence_doc, errors):
@@ -465,9 +476,9 @@ try:
             validate_independent_evidence(
                 wiring_block, "ui_wiring_check", change, errors
             )
-            if not any("check-ui-wiring.py" in _as_str(t.get("command")) for t in passing_runs):
+            if not any(_matches_checker_command(t.get("command"), "ui-wiring") for t in passing_runs):
                 errors.append(
-                    "UI Change requires a passing check-ui-wiring.py test run"
+                    "UI Change requires a passing check-ui-wiring.py (or `digoo check ui-wiring`) test run"
                 )
 
     # 1b. Cross-layer Field Consistency Check (DB <-> Backend <-> OpenAPI <-> Frontend)
@@ -481,9 +492,9 @@ try:
             validate_independent_evidence(
                 fc_block, "field_consistency_check", change, errors
             )
-            if not any("check-field-consistency.py" in _as_str(t.get("command")) for t in passing_runs):
+            if not any(_matches_checker_command(t.get("command"), "field-consistency") for t in passing_runs):
                 errors.append(
-                    "field_consistency_check requires a passing check-field-consistency.py test run"
+                    "field_consistency_check requires a passing check-field-consistency.py (or `digoo check field-consistency`) test run"
                 )
     else:
         for fc_name in ("independent-field-consistency-check.json", "field-consistency-check.json"):
@@ -540,9 +551,9 @@ try:
         exec_doc = validate_independent_evidence(
             d.get("test_execution_check"), "test_execution_check", change, errors
         )
-        if not any("check-test-execution.py" in _as_str(t.get("command")) for t in passing_runs):
+        if not any(_matches_checker_command(t.get("command"), "test-execution") for t in passing_runs):
             errors.append(
-                "test_execution_check requires a passing check-test-execution.py test run"
+                "test_execution_check requires a passing check-test-execution.py (or `digoo check test-execution`) test run"
             )
 
     # 3. AC -> Real TEST-xxx Binding

@@ -38,7 +38,6 @@ def emit(stage, cid=None, *, verbose=False):
         print(f"CHANGE={cid}")
     print(f"NEXT_STEP={sid}")
     print(f"TITLE={stage['title']}")
-    print(f"PROMPT={stage['prompt']}")
     print(f"SKILL={s.relative_to(ROOT) if s.is_file() else stage['skill']}")
     print(f"GOVERNANCE_PROFILE={gm.get_governance_profile(ROOT)}")
     ui_ctx = gm.resolve_ui_context(ROOT, cid)
@@ -169,7 +168,7 @@ def main_v2(state, *, verbose=False):
         print("IMPLEMENTATION_LEASE=" + json.dumps(lease, ensure_ascii=False))
     if not any_lane and project.get("current_step") in ("PROJECT_COMPLETE", "ALL_STEPS_COMPLETE"):
         print("NO_ACTIVE_LANES")
-        print("Start a Change with: python scripts/workflow.py start-change --change-id <change-id>")
+        print("Start a Change with: digoo workflow start-change --change-id <change-id>")
     return 0
 
 

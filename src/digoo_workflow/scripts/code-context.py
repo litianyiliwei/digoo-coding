@@ -2,7 +2,7 @@
 """Generate the stage-08 implementation context manifest for a Change.
 
 Usage:
-  python scripts/code-context.py <change-id>
+  digoo code-context <change-id>
 
 Reads ``openspec/changes/<change-id>/design.md`` (its ``### Implementation
 Slice`` block), ``docs/product/capabilities.csv``, ``docs/product/modules.csv``

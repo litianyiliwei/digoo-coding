@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate project requirement-business artifacts or a Change's proposal-level US/AC.
 
-CLI: ``python scripts/check-requirements.py [--change <change-id>] [--strict]``.
+CLI: ``digoo check requirements [--change <change-id>] [--strict]``.
 
 Without ``--change`` the project-level requirement business artifacts
 (workflows, data objects, RD matrix, business rules) are checked.

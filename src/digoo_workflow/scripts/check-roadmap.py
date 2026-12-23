@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the proposal roadmap structure (``docs/product/proposal-roadmap.md``).
 
-CLI: ``python scripts/check-roadmap.py [--strict]``.
+CLI: ``digoo check roadmap [--strict]``.
 
 The rule set follows the project's code-layout strategy:
 

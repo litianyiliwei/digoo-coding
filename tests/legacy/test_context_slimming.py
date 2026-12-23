@@ -482,7 +482,7 @@ class ContextSlimmingTests(unittest.TestCase):
             )
             self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
             self.assertIn("REVIEW_REQUESTED=01-project-bootstrap", r_ok.stdout)
-            self.assertIn("ON_APPROVAL=python scripts/workflow.py approve --step 01-project-bootstrap --approver \"<user>\" --transition", r_ok.stdout)
+            self.assertIn("ON_APPROVAL=digoo workflow approve --step 01-project-bootstrap --approver \"<user>\" --transition", r_ok.stdout)
             self.assertTrue((base / "workflow/evidence/project/01-project-bootstrap.json").is_file())
             self.assertTrue((base / "workflow/evidence/project/01-project-bootstrap-review.json").is_file())
             state_ok = json.loads((base / "workflow-state.json").read_text(encoding="utf-8"))

@@ -1,11 +1,10 @@
 {
-  "version": "2.0",
+  "version": "3.0",
   "stages": [
     {
       "id": "01-project-bootstrap",
       "title": "Project initialization and toolchain check",
       "skill": "project-bootstrap",
-      "prompt": "prompts/01-project-bootstrap.md",
       "dependencies": [],
       "scope": "project",
       "human_approval_required": true,
@@ -15,7 +14,6 @@
       "id": "02-requirements-analysis",
       "title": "Requirements business analysis",
       "skill": "requirements-analysis",
-      "prompt": "prompts/02-requirements-analysis.md",
       "dependencies": [
         "01-project-bootstrap"
       ],
@@ -27,7 +25,6 @@
       "id": "03-project-architecture-baseline",
       "title": "Project overall architecture design",
       "skill": "project-architecture-baseline",
-      "prompt": "prompts/03-project-architecture-baseline.md",
       "dependencies": [
         "02-requirements-analysis"
       ],
@@ -39,7 +36,6 @@
       "id": "04-proposal-planning",
       "title": "Proposal breakdown, dependency ordering, and roadmap",
       "skill": "proposal-planning",
-      "prompt": "prompts/04-proposal-planning.md",
       "dependencies": [
         "03-project-architecture-baseline"
       ],
@@ -51,7 +47,6 @@
       "id": "05-feature-requirements",
       "title": "Proposal-level requirements analysis",
       "skill": "feature-requirements",
-      "prompt": "prompts/05-feature-requirements.md",
       "dependencies": [
         "04-proposal-planning"
       ],
@@ -63,7 +58,6 @@
       "id": "06-figma-design-review",
       "title": "UI/prototype design and Requirements-UI consistency review",
       "skill": "figma-design-review",
-      "prompt": "prompts/06-figma-design-review.md",
       "dependencies": [
         "05-feature-requirements"
       ],
@@ -76,7 +70,6 @@
       "id": "07-detailed-design",
       "title": "Detailed design, interface and test design",
       "skill": "detailed-design",
-      "prompt": "prompts/07-detailed-design.md",
       "dependencies": [
         "06-figma-design-review"
       ],
@@ -88,7 +81,6 @@
       "id": "08-implementation-orchestrator",
       "title": "Implementation, TDD, and Builder verification",
       "skill": "implementation-orchestrator",
-      "prompt": "prompts/08-implementation-orchestrator.md",
       "dependencies": [
         "07-detailed-design"
       ],
@@ -100,7 +92,6 @@
       "id": "09-independent-verification",
       "title": "Independent verification and acceptance evidence",
       "skill": "independent-verifier",
-      "prompt": "prompts/09-independent-verification.md",
       "dependencies": [
         "08-implementation-orchestrator"
       ],
@@ -112,7 +103,6 @@
       "id": "10-acceptance-audit",
       "title": "Human acceptance, archive, and baseline write-back",
       "skill": "acceptance-audit",
-      "prompt": "prompts/10-acceptance-audit.md",
       "dependencies": [
         "09-independent-verification"
       ],

@@ -6,10 +6,10 @@
 > Change ID: N/A (project-level process overview)
 > Source baseline: `process/STEP-ARTIFACT-CONTRACTS.json` (inputs/outputs/approval/gates), `process/WORKFLOW-STAGES.json` (dependency DAG)
 > Related requirements/AC: N/A (process document)
-> Generation version: `src-sha256:85dca674be50`
+> Generation version: `src-sha256:80fc23dd7abb`
 
-> This file summarizes only the stage handoff surface. Field-level artifact templates are in `process/OUTPUT-TEMPLATE-MATRIX.csv`; the process entry point is `prompts/00-next-step.md`.
-> To change stage handoffs, first change the two JSON source files, then regenerate with `python scripts/stage-io-report.py --out process/STAGE-IO-OVERVIEW.md`; `scripts/check-package.py` verifies that this file is current.
+> This file summarizes only the stage handoff surface. Field-level artifact templates are in `process/OUTPUT-TEMPLATE-MATRIX.csv`; the process entry point is `digoo next-step` (and the `workflow-orchestrator` Skill).
+> To change stage handoffs, first change the two JSON source files, then regenerate with `digoo stage-io-report --out process/STAGE-IO-OVERVIEW.md`; `digoo check package` verifies that this file is current.
 
 11 contract stages: 10 DAG stages + 00 next-step orchestration (non-DAG stage).
 
@@ -45,7 +45,6 @@
 
 - Scope: Applies to project-level and feature-level
 - Skill: `workflow-orchestrator`
-- Prompt: `prompts/00-next-step.md`
 - Dependencies (DAG): N/A (orchestration entry point; not a DAG stage)
 
 **Full contract inputs (content/material, audit set)**
@@ -89,7 +88,6 @@
 
 - Scope: project-level
 - Skill: `project-bootstrap`
-- Prompt: `prompts/01-project-bootstrap.md`
 - Dependencies (DAG): none (process start)
 
 **Full contract inputs (content/material, audit set)**
@@ -136,7 +134,6 @@
 
 - Scope: project-level
 - Skill: `requirements-analysis`
-- Prompt: `prompts/02-requirements-analysis.md`
 - Dependencies (DAG): `01-project-bootstrap`
 
 **Lean inputs (default reads, advisory budget)**
@@ -224,7 +221,6 @@
 
 - Scope: project-level
 - Skill: `project-architecture-baseline`
-- Prompt: `prompts/03-project-architecture-baseline.md`
 - Dependencies (DAG): `02-requirements-analysis`
 
 **Lean inputs (default reads, advisory budget)**
@@ -325,7 +321,6 @@
 
 - Scope: project-level to feature-level
 - Skill: `proposal-planning`
-- Prompt: `prompts/04-proposal-planning.md`
 - Dependencies (DAG): `03-project-architecture-baseline`
 
 **Lean inputs (default reads, advisory budget)**
@@ -404,7 +399,6 @@
 
 - Scope: single feature Change
 - Skill: `feature-requirements`
-- Prompt: `prompts/05-feature-requirements.md`
 - Dependencies (DAG): `04-proposal-planning`
 
 **Lean inputs (default reads, advisory budget)**
@@ -504,7 +498,6 @@
 
 - Scope: single feature Change
 - Skill: `figma-design-review`
-- Prompt: `prompts/06-figma-design-review.md`
 - Dependencies (DAG): `05-feature-requirements`
 
 **Lean inputs (default reads, advisory budget)**
@@ -588,7 +581,6 @@
 
 - Scope: single feature Change
 - Skill: `detailed-design`
-- Prompt: `prompts/07-detailed-design.md`
 - Dependencies (DAG): `06-figma-design-review`
 
 **Lean inputs (default reads, advisory budget)**
@@ -694,7 +686,6 @@
 
 - Scope: single feature Change
 - Skill: `implementation-orchestrator`
-- Prompt: `prompts/08-implementation-orchestrator.md`
 - Dependencies (DAG): `07-detailed-design`
 
 **Lean inputs (default reads, advisory budget)**
@@ -809,7 +800,6 @@
 
 - Scope: feature-level
 - Skill: `independent-verifier`
-- Prompt: `prompts/09-independent-verification.md`
 - Dependencies (DAG): `08-implementation-orchestrator`
 
 **Lean inputs (default reads, advisory budget)**
@@ -918,7 +908,6 @@
 
 - Scope: single feature Change
 - Skill: `acceptance-audit`
-- Prompt: `prompts/10-acceptance-audit.md`
 - Dependencies (DAG): `09-independent-verification`
 
 **Lean inputs (default reads, advisory budget)**

@@ -8,8 +8,8 @@ as ``view.put("memo", "")`` or ``view.put("type", "PROJECT")``) to business
 fields declared in ``api/openapi.yaml``.
 
 Usage:
-    python scripts/check-backend-wiring.py --change <change-id>
-    python scripts/check-backend-wiring.py --change <change-id> --src-root platform/agriculture-server
+    digoo check backend-wiring --change <change-id>
+    digoo check backend-wiring --change <change-id> --src-root platform/agriculture-server
 """
 from __future__ import annotations
 

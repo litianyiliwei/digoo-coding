@@ -5,7 +5,7 @@ Eliminates manual copying of AC and per-PAGE UI sign-off tables so Stage 10
 focuses on human walkthrough and approval.
 
 Usage:
-  python scripts/gen-acceptance.py <change-id> --owner <name> [--base-url <url>] [--root <dir>]
+  digoo gen acceptance <change-id> --owner <name> [--base-url <url>] [--root <dir>]
 """
 from __future__ import annotations
 

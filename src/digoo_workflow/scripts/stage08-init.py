@@ -2,16 +2,16 @@
 """Single-command Stage 08 entry setup and compact work card generator.
 
 Runs the required Stage 08 Phase 1 setup steps in one fail-closed pass:
-  1. workflow.py check-entry --step 08-implementation-orchestrator --change-id <id>
-  2. baseline-governance.py check-change --change-id <id> --phase design
-  3. implementation-snapshot.py <id>
-  4. code-context.py <id> (when strategy != none)
+  1. digoo workflow check-entry --step 08-implementation-orchestrator --change-id <id>
+     (also validates frozen baseline, design-phase binding, and baseline-impact)
+  2. digoo gen snapshot <id>
+  3. digoo code-context <id> (when strategy != none)
 
 Then prints a compact Stage 08 Work Card (< 1.5 KB) with slice boundaries,
 scope counts (tasks/API/UI/tests), and recommended worker split.
 
 Usage:
-  python scripts/stage08-init.py <change-id> [--force-snapshot --reason "<why>"] [--skip-entry-checks] [--root <dir>]
+  digoo stage08-init <change-id> [--force-snapshot --reason "<why>"] [--skip-entry-checks] [--root <dir>]
 """
 from __future__ import annotations
 
@@ -148,7 +148,7 @@ def build_work_card(base: Path, change_id: str) -> str:
             "- Context split hint: multi-stack, multi-page, or milestone-sized tasks — execute Phase 2 in focused batches (e.g. schema/backend -> frontend -> integration) via `code-context.py <id> --stack <root>`."
         )
     lines.append(
-        f"- Finish: `verify-before-completion.py {change_id} --static-identity <builder>` -> `check-change-footprint.py {change_id}` -> `request-review` (unified independent code review + verification runs in Stage 09)."
+        f"- Finish: `digoo workflow finish-stage --step 08-implementation-orchestrator --change-id {change_id} --static-identity <builder> --summary \"<summary>\"` (unified independent code review + verification runs in Stage 09)."
     )
     return "\n".join(lines) + "\n"
 
@@ -177,16 +177,6 @@ def main(argv: list[str] | None = None) -> int:
         if not ok:
             print("STAGE08_INIT_BLOCKED: workflow.py check-entry failed:\n" + out, file=sys.stderr)
             return 1
-
-        if (base / "docs" / "architecture" / "baseline-manifest.json").is_file():
-            ok, out = _run_step(
-                "baseline-governance",
-                [sys.executable, str(_resolve_script(base, "baseline-governance.py")), "check-change", "--change-id", change_id, "--phase", "design"],
-                base,
-            )
-            if not ok:
-                print("STAGE08_INIT_BLOCKED: baseline-governance check-change failed:\n" + out, file=sys.stderr)
-                return 1
 
         snap_cmd = [sys.executable, str(_resolve_script(base, "implementation-snapshot.py")), change_id]
         if args.force_snapshot:

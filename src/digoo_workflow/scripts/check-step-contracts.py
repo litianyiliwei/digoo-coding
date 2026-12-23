@@ -44,8 +44,6 @@ if dag_skills | ORCHESTRATOR_SKILLS != seen:
     errors.append(f'Contract/DAG skill mismatch: contract-only={sorted(seen - dag_skills)} dag-only={sorted(dag_skills - seen)}')
 for s in stages:
     row = contract_by_skill.get(s['skill'])
-    if row and row.get('prompt') != s.get('prompt'):
-        errors.append(f"Prompt metadata mismatch for {s['skill']}: contract={row.get('prompt')} dag={s.get('prompt')}")
     if s.get('conditional') and not (row or {}).get('conditional'):
         errors.append(f"Conditional DAG stage has no contract conditional spec: {s['id']}")
     if (row or {}).get('conditional') and not s.get('conditional'):

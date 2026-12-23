@@ -71,7 +71,7 @@ class CheckStageTests(unittest.TestCase):
             statuses02 = {c["id"]: c["status"] for c in d02["checks"]}
             self.assertEqual(statuses02["requirements"], "PLANNED")
             self.assertEqual(statuses02["reference-research"], "SKIP")
-            self.assertEqual(statuses02["method-evidence"], "SKIP")
+            self.assertNotIn("method-evidence", statuses02)
 
             # Stage 04 skips capabilities & modules under footprint
             r04 = run_cli("--step", "04", "--root", str(root), "--dry-run", "--json")
@@ -92,9 +92,10 @@ class CheckStageTests(unittest.TestCase):
             self.assertEqual(statuses07["ui-actions"], "PLANNED")
             self.assertEqual(statuses07["openapi-schema"], "PLANNED")
             self.assertEqual(statuses07["field-consistency-design"], "PLANNED")
-            self.assertEqual(statuses07["traceability"], "SKIP")
+            self.assertNotIn("traceability", statuses07)
+            self.assertNotIn("api-traceability", statuses07)
             self.assertEqual(statuses07["api-io-mapping"], "SKIP")
-            self.assertEqual(statuses07["method-evidence"], "SKIP")
+            self.assertNotIn("method-evidence", statuses07)
 
     def test_dry_run_standard_module_packages_enables_full_gates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -116,17 +117,16 @@ class CheckStageTests(unittest.TestCase):
             r07_absent = run_cli("--step", "07", "--change-id", "demo", "--root", str(root), "--dry-run", "--json")
             self.assertEqual(r07_absent.returncode, 0, r07_absent.stderr)
             s_absent = {c["id"]: c["status"] for c in json.loads(r07_absent.stdout)["checks"]}
-            self.assertEqual(s_absent["traceability"], "SKIP")
+            self.assertNotIn("traceability", s_absent)
             self.assertEqual(s_absent["api-io-mapping"], "SKIP")
 
-            (cdir / "traceability.csv").write_text("source_id,target_id\n", encoding="utf-8")
             (cdir / "design" / "api-io-mapping.csv").write_text("operation_id,io_ids\n", encoding="utf-8")
             (cdir / "design" / "io-catalog.csv").write_text("io_id\n", encoding="utf-8")
             r07 = run_cli("--step", "07", "--change-id", "demo", "--root", str(root), "--dry-run", "--json")
             self.assertEqual(r07.returncode, 0, r07.stderr)
             statuses07 = {c["id"]: c["status"] for c in json.loads(r07.stdout)["checks"]}
-            self.assertEqual(statuses07["traceability"], "PLANNED")
-            self.assertEqual(statuses07["api-traceability"], "PLANNED")
+            self.assertNotIn("traceability", statuses07)
+            self.assertNotIn("api-traceability", statuses07)
             self.assertEqual(statuses07["api-io-mapping"], "PLANNED")
 
     def test_all_ten_stages_resolve_cleanly(self) -> None:

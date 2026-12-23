@@ -58,6 +58,7 @@ Commands:
                                        Initialize a clean v3 project workspace
   guard [--adapter <claude-code|antigravity|cursor>] [--root <dir>]
                                        Run stage-boundary write guard on hook JSON stdin
+                                       (live PreToolUse enforcement: claude-code; others no-op)
   plugin <build|install|status|uninstall> [args]
                                        Build or manage user-scope 7-agent plugins
   migrate-from-vendor [--dry-run] [--force-drop-forks] [--root <dir>]
