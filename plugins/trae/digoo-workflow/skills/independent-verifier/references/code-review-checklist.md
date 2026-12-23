@@ -19,6 +19,10 @@ Any violation below is a **blocking** finding:
    - Confirm backend APIs use dedicated typed Request/Response DTO/VO classes matching `api/openapi.yaml` (no raw `Map<String, Object>` business payloads, no direct DB `*DO`/`*PO`/`*Entity` controller exposure, and no hardcoded placeholder literals in response builders; confirm `backend-wiring-check.json` PASS).
 3. **Session State, Privilege Scope & Token Lifecycle Walkthrough**:
    - When auth, token scope/replacement, identity/tenant switching, role assignment, or protected (`x-permission` / `x-auth-state`) endpoints are involved, walk through the AC journey end-to-end (unactivated-state rejection, token replacement/clearing, privilege-scope isolation, full-set replacement on membership/permission updates).
+4. **Shared-Contract Evolution, Real-Producer Fixtures & Boundary Policy (`DO`/`DF`/`BR`)**:
+   - When the diff touches shared tables/columns, JSON/BLOB payloads, MQ/event bodies, shared configs/cache keys, or multi-writer `DO-xxx`/`DF-xxx`, confirm real writers/readers were enumerated repo-wide (no single-shape assumption on shared columns) and any `COMPATIBLE_EXTEND` / `BREAKING_CHANGE` was written back to the baseline (or escalated via `BASELINE_CHANGE_REQUIRED`).
+   - Confirm tests exercise real producer serialization round-trips and/or sourced golden snapshots (covering other-producer and legacy/unknown/missing-field shapes) rather than only unsourced hand-crafted simplified JSON.
+   - Confirm boundary discipline: persisted/async/config deserialization uses **Tolerant Reader** (never raw primitives failing on evolved optional fields), while live internal API DTOs stay **Fail-Fast** (no silent fallback masking drift).
 
 ## Gate
 - Author `openspec/changes/<change-id>/design/evidence/code-review.md` (from `digoo template show change-assets/evidence/code-review.md`; optional `## Static analysis`, `## UI fidelity`, and `## Open-Source Implementation References` tables are validated strictly when present, while machine JSON evidence is always HARD).

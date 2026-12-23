@@ -40,6 +40,7 @@
 | Topic | Decision / Convention | Exceptions / Notes |
 |---|---|---|
 | DB Migration & Seed Data | PENDING — migration tool/naming, Expand-Contract compatibility rules, idempotent base seeds (admin/roles/dicts) vs demo-data isolation | PENDING |
+| Shared Contract & Payload Evolution | PENDING — new shared columns ban un-discriminated multi-shape payloads (separate table or require `type`/`schemaVersion`); existing shared columns require discriminator branches or full backward compat; **Tolerant Reader** (persisted JSON/MQ/config: ignore unknown fields, schema-declared defaults/nullables for optional evolved fields) vs **Fail-Fast** (live internal API DTOs: no silent fallback masking drift); change tiers (`LOCAL_ONLY`, `COMPATIBLE_EXTEND` → write back to `DO`/`ENT`/`DF` + minor bump, `BREAKING_CHANGE` → `BASELINE_CHANGE_REQUIRED` + Expand-Contract); tests cover live-producer round-trips + sourced golden snapshots | `N/A + reason` if no shared contracts |
 | Config, Secrets & Env Isolation | PENDING — env config hierarchy, secrets source & rotation (never in repo), feature flags, external sandbox/mock toggles | PENDING |
 | Security Baseline | PENDING — CORS, XSS/rich-text sanitization, CSRF, dynamic sort/field allowlist, SSRF, upload anti-exec, dependency scanning | PENDING |
 | Shared Module Boundary | PENDING — what belongs in `common`/`shared` vs forbidden business dependencies | PENDING |

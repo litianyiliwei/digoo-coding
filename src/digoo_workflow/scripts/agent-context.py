@@ -500,7 +500,7 @@ def collect_preflight_hints(step, change_id):
                 'frontend skeleton (global vs. page/server/URL state, dirty-form guard, logout/multi-tab cleanup, storage versioning, request layer & 401 queue, route/button guards, feedback shell)'
             )
         core_groups.extend([
-            'DB migration tool/Expand-Contract & idempotent base seeds vs. demo isolation',
+            'DB migration tool/Expand-Contract, idempotent base seeds vs. demo isolation & shared-contract/payload evolution (DO/DF discriminator, Tolerant Reader vs Fail-Fast, 3-tier write-back)',
             'config/secrets, sandbox/mock toggles, security baseline & shared-module boundary',
         ])
         hints.append(

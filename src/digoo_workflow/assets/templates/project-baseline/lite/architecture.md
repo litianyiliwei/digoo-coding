@@ -18,8 +18,9 @@
 
 | DF ID | Flow | Sync / Async | Transaction Boundary | Failure / Compensation |
 |---|---|---|---|---|
-| DF-001 | PENDING | Sync | PENDING | PENDING |
+| DF-001 | PENDING | Sync | PENDING | PENDING (note `DO-xxx` payload anchor / discriminator / replay compatibility for async or cross-module payloads) |
 
 ## Logical ERD & Invariants
 
 - Core entities (`DO-xxx` mapping), relationships, tenant/soft-delete/audit columns, domain invariants: PENDING
+- Multi-writer / cross-Change shared `DO-xxx` (and any pure-technical shared config/cache keys without a `DO`): mark owner domain, discriminator/version (`type`/`schemaVersion`), shared status enum, and immutable legacy skeleton fields here; private/optional display fields stay in Stage 07.

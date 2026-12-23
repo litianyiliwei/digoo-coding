@@ -55,6 +55,7 @@ _API_ADVISORY_ANCHORS = (
     ("shared-protocols (pagination/ID/time/currency/dict)", re.compile(r"pagination|timezone|currency|bigint|dict|enum|分页|时区|金额|精度|字典|枚举", re.I)),
     ("runtime-aspects/context/audit", re.compile(r"aspect|interceptor|filter|context|traceid|audit|masking|切面|拦截器|过滤器|上下文|审计|脱敏", re.I)),
     ("data-access/concurrency (soft-delete/lock/idempotency)", re.compile(r"soft[- ]?delete|optimistic|lock|idempoten|tenant|软删|乐观锁|分布式锁|幂等|多租户", re.I)),
+    ("shared-contract/payload-evolution (tolerant-reader/discriminator)", re.compile(r"tolerant[- ]?reader|schema[-_]?version|discriminator|shared[- ]contract|payload[- ]evolution|多形态|判别字段|共享契约|载荷演进|向前兼容|向后兼容", re.I)),
     ("security/secrets", re.compile(r"cors|xss|csrf|ssrf|secret|security|安全|密钥|越权", re.I)),
 )
 _MIGRATION_ADVISORY_ANCHOR = (

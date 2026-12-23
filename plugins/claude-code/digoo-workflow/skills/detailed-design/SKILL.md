@@ -14,7 +14,7 @@ Produce the unified `design.md`, machine-verifiable interface/UI/test contracts 
 - **Reuse Stage 03 mechanisms**: never redesign global auth/envelope/state/error mechanisms locally; backport missing cross-cutting rules via `BASELINE_CHANGE_REQUIRED`.
 - **Infer-first**: upstream specs and UI are frozen—adopt clear conventions with `ASSUMED: <basis>` and focus on data model, contracts, authz, concurrency, and failure paths.
 - **Conditional references**:
-  - `existing-code-impact-analysis` skill: load **only** when modifying existing code.
+  - `existing-code-impact-analysis` skill: load **only** when modifying existing code or touching shared/multi-writer `DO-xxx`, cross-module `DF-xxx`, shared tables/JSON payloads, MQ bodies, or shared config keys.
   - `references/ui-actions-guide.md`: load for **every** frontend UI Change (`design-first`, `requirements-direct`, and `mixed`).
   - `opensource-reference-research` skill: consult when helpful (opt-in: if `### Open-Source Reference Projects` is written in `design.md`, it requires a real URL or `NONE + reason`).
   - Optional checklist: pass `--checklist` to `digoo agent-context --stage 07 --change <change-id>` (or open `digoo doc show QUESTION-COVERAGE-CHECKLIST`) only when full elicitation is needed.

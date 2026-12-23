@@ -33,6 +33,7 @@
 - **UI 检查分层（行为硬门禁 / 视觉 09 软报）**：设计稿内部格式交由设计软件/Skill 保证；阶段 06 强制做需求-UI 一致性核对并呈送用户评审；阶段 07 `ui-actions.csv` 与阶段 08/09/10 `digoo check ui-wiring` 对所有前端 UI 常硬；`digoo check figma-layout` 与 `digoo check design-tokens` 统一收口到**阶段 09 作为非硬门禁（Advisory）**按需输出参考报告（`figma-layout.csv` 为可选），最终视觉拍板权归阶段 10 人工验收。全流程不使用截图作为证据。
 - **模块/切片硬门禁**：`07→08` 校验 `### Implementation Slice` 并获取实现租约（旧版 `v2.0` 单文件状态）；`08→09` 校验 footprint（`digoo check change-footprint --verify`；非冻结微调可在阶段 08 登记 `design/footprint-delta.json` 交阶段 09 审批）。`strategy=none` 时显式跳过。
 - **单人/多人多 Change 并行（Schema `3.0` 分泳道状态）**：新项目可用 `digoo init --state-layout split` 初始化（旧 `2.0` 项目用 `digoo workflow split-state --reason "<原因>"` 无损迁移），状态拆分为 `workflow/state/project.json`、`workflow/state/changes/<change-id>.json` 与 `workflow/events/<scope>.jsonl`，消除跨分支合并冲突。单人并行用 `digoo worktree add <change-id>`，多人并行各自独立分支/clone；用 `digoo check slice-overlap [--strict]` 提前检查切片碰撞，用 `digoo ci-check --change-id <change-id> [--strict-overlap]` 校验 PR 依赖与 09/10 证据。禁止直接编辑 `workflow/state/**`。
+- **共享契约演进红线（跨 Change `DO`/`DF`/`BR`）**：改动涉及共享表/列、JSON/BLOB 载荷、MQ/事件体、跨模块配置/缓存 key 或多写入 `DO-xxx` 时，必须按物理名全仓枚举全部真实写入方/读取方（未可见外部方标 `UNKNOWN` 并向用户或真实库/日志求证），测试覆盖现役生产者 round-trip 与历史/他方真实形态（禁止无来源手写简化 JSON 冒充），严格区分 **Tolerant Reader**（持久化/异步/配置）与 **Fail-Fast**（实时内部 API）边界；兼容扩展须同步回写基线，破坏性变更走 `BASELINE_CHANGE_REQUIRED`。
 
 ## 产物、OpenSpec 与行为边界
 

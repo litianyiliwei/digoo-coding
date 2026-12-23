@@ -48,6 +48,7 @@ def test_agent_context_stage03_core_and_conditional_hints(tmp_path: Path) -> Non
 
     proc = _run_script("agent-context.py", ["--stage", "03", "--root", str(tmp_path)])
     assert "Cross-cutting decision matrix" in proc.stdout
+    assert "shared-contract/payload evolution" in proc.stdout
     assert "frontend skeleton" in proc.stdout
     assert "multi-tenant isolation" in proc.stdout
     assert "file authz" in proc.stdout
@@ -80,6 +81,7 @@ def test_architecture_baseline_advisories_warn_without_blocking(tmp_path: Path) 
     )
     assert proc.returncode == 0
     assert "WARN: cross-cutting anchor missing in conventions.md: auth/data-scope" in proc.stdout
+    assert "WARN: cross-cutting anchor missing in conventions.md: shared-contract/payload-evolution" in proc.stdout
     assert "WARN: cross-cutting anchor missing in conventions.md: frontend-request/401" in proc.stdout
     assert "Architecture baseline passed:" in proc.stdout
 
@@ -99,6 +101,7 @@ def test_architecture_baseline_advisories_clean_for_complete_no_ui(tmp_path: Pat
         "- Runtime aspects: filter order, UserContext propagation, TraceId audit & masking.\n"
         "- Soft-delete, optimistic lock, idempotency, multi-tenant.\n"
         "- DB migration (Flyway) & idempotent seed.\n"
+        "- Shared contract & payload evolution: discriminator/schemaVersion, Tolerant Reader vs Fail-Fast.\n"
         "- Security (CORS/XSS/CSRF) & secrets management.\n",
         encoding="utf-8",
     )

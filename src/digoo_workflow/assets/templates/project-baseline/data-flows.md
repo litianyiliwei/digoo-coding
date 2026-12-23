@@ -12,7 +12,7 @@
 
 | DF ID | FLOW/NODE/DO/RD | Sync/Async | Transaction Boundary | Failure and Compensation |
 |---|---|---|---|---|
-| DF-001 | PENDING | PENDING | PENDING | PENDING |
+| DF-001 | PENDING | PENDING | PENDING | PENDING (note `DO-xxx` payload anchor / discriminator / replay compatibility for async or cross-module payloads) |
 
 ## Assumptions and Open Questions
 
