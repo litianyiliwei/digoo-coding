@@ -316,13 +316,13 @@ for row in rows:
 
 ui_ctx = gate_common.resolve_ui_context(root, change)
 has_frontend_ui = bool(ui_ctx.get("has_frontend_ui"))
-has_visual_design = bool(ui_ctx.get("has_visual_design"))
+has_visual_fidelity_checks = bool(ui_ctx.get("has_visual_fidelity_checks", ui_ctx.get("has_visual_design")))
 expected_design_pages = list(ui_ctx.get("design_first_pages") or [])
 
 # Visual UI geometry fidelity (figma-layout-check.json / ## UI fidelity) is a
 # non-blocking advisory visual check in Stage 09 rather than a hard code-review blocker.
 advisories: list[str] = []
-if has_visual_design and layout_check_path.is_file():
+if has_visual_fidelity_checks and layout_check_path.is_file():
     try:
         evidence = json.loads(layout_check_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:

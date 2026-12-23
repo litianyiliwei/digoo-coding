@@ -422,10 +422,10 @@ try:
     base = root / "openspec" / "changes" / str(change) / "design"
     ui_ctx = gate_common.resolve_ui_context(root, str(change))
     has_frontend_ui = bool(ui_ctx.get("has_frontend_ui"))
-    has_visual_design = bool(ui_ctx.get("has_visual_design"))
+    has_visual_fidelity_checks = bool(ui_ctx.get("has_visual_fidelity_checks", ui_ctx.get("has_visual_design")))
     advisories: list[str] = []
 
-    if has_visual_design:
+    if has_visual_fidelity_checks:
         raw_layout = d.get("layout_checks")
         if isinstance(raw_layout, list) and raw_layout:
             for ui in raw_layout:

@@ -485,7 +485,7 @@ def collect_preflight_hints(step, change_id):
         if not has_valid_ui or (not manifest_frozen and not has_ui_history):
             hints.append(
                 'Project UI mode is not yet confirmed with the user: explicitly ask the user to choose one of '
-                'design-first | requirements-direct | mixed (+ ui_platform_modes) | no-ui, and record it via '
+                'design-first | design-prototype-reuse | requirements-direct | mixed (+ ui_platform_modes) | no-ui, and record it via '
                 '`digoo workflow set-ui-mode --mode <mode> [--platform-mode <p>=<m>] --reason "<user confirmation>"` '
                 '(never silently assume design-first or leave `REPLACE_WITH_UI_MODE`).'
             )
@@ -689,7 +689,7 @@ def main():
             ui_detail = f'`{ui_ctx["effective_ui_mode"]}`'
             if ui_ctx["design_first_platforms"] or ui_ctx["direct_platforms"]:
                 ui_detail += (
-                    f' (design-first: {", ".join(ui_ctx["design_first_platforms"]) or "none"}; '
+                    f' ({ui_ctx["effective_ui_mode"]}: {", ".join(ui_ctx["design_first_platforms"]) or "none"}; '
                     f'requirements-direct: {", ".join(ui_ctx["direct_platforms"]) or "none"})'
                 )
             print(f'- UI mode: {ui_detail}')

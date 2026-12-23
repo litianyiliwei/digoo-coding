@@ -2302,7 +2302,7 @@ def _manifest_is_frozen() -> bool:
     return str(mdata.get('status') or mdata.get('overall_status') or '').upper()=='FROZEN'
 
 def cmd_set_ui_mode(args):
-    """Set project ui_mode (design-first | requirements-direct | mixed | no-ui) in workflow-state.json."""
+    """Set project ui_mode (design-first | design-prototype-reuse | requirements-direct | mixed | no-ui) in workflow-state.json."""
     s=load_state()
     mode=normalize_ui_mode(args.mode)
     if mode not in UI_MODE_SET:
@@ -2409,7 +2409,7 @@ def main():
     p=sub.add_parser('set-project-name'); p.add_argument('--name',required=True)
     p=sub.add_parser('check-methods'); p.add_argument('--step',required=True,choices=ORDER); p.add_argument('--evidence',required=True)
     p=sub.add_parser('set-approval-policy'); p.add_argument('--policy',required=True,choices=('standard','risk-based')); p.add_argument('--reason',required=True); p.add_argument('--by')
-    p=sub.add_parser('set-ui-mode'); p.add_argument('--mode',required=True,choices=('design-first','requirements-direct','mixed','no-ui')); p.add_argument('--platform-mode',action='append',default=[]); p.add_argument('--reason',required=True); p.add_argument('--by')
+    p=sub.add_parser('set-ui-mode'); p.add_argument('--mode',required=True,choices=('design-first','design-prototype-reuse','requirements-direct','mixed','no-ui')); p.add_argument('--platform-mode',action='append',default=[]); p.add_argument('--reason',required=True); p.add_argument('--by')
     p=sub.add_parser('set-governance-profile'); p.add_argument('--profile',required=True,choices=('unified','lite','standard')); p.add_argument('--reason',required=True); p.add_argument('--by')
     p=sub.add_parser('set-toolkit-version'); p.add_argument('spec')
     p=sub.add_parser('migrate-state'); p.add_argument('--reason',required=True); p.add_argument('--note'); p.add_argument('--reset-step',action='append',default=[],choices=ORDER); p.add_argument('--change-id')

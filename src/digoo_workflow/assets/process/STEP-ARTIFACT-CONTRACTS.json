@@ -635,7 +635,7 @@
       "gate": "scripts/check-required-files.sh --strict; cross-document consistency audit (system boundaries/data flows/ERD/shared contracts/glossary); python scripts/check-quality-gates.py --root . --strict (when quality-gates.json exists: structure/selection, not materialized at 03; when the file is absent it reports QUALITY_GATES_NOT_ADOPTED and passes); python scripts/check-method-evidence.py --step 03-project-architecture-baseline --evidence <evidence> (required method skills, a real evidence path, and a landing section); python scripts/check-architecture-baseline.py --strict (existing system extension constraints/third-party interface dependency list/LEGACY-*/EXT-*); docs/architecture/technology-decisions.md must contain existing system extension constraints and third-party interface dependency list; scripts/baseline-governance.py audit --require-frozen (end-of-stage freeze audit, which is also the approval of the gates file when adopted); docs/architecture/code-layout.json structure, strategy enum and path legality are validated when first consumed at 04/05 by scripts/check-capabilities.py, scripts/check-modules.py and scripts/check-roadmap.py (gate_common.strategy fails closed on a malformed layout)",
       "start_guidance": {
         "must_do": [
-          "Explicitly ask the user to confirm tech stack per platform, project ui_mode (design-first | requirements-direct | mixed + ui_platform_modes | no-ui) recorded via `digoo workflow set-ui-mode`, legacy constraints, and third-party interfaces via interview before freezing.",
+          "Explicitly ask the user to confirm tech stack per platform, project ui_mode (design-first | design-prototype-reuse | requirements-direct | mixed + ui_platform_modes | no-ui) recorded via `digoo workflow set-ui-mode`, legacy constraints, and third-party interfaces via interview before freezing.",
           "When adopting quality-gates.json, align stacks[].root 1:1 with code-layout.json roots and include test/ui_wiring/smoke blocks."
         ],
         "avoid": [
@@ -870,7 +870,7 @@
       "start_guidance": {
         "must_do": [
           "Focus design.md on substantive decisions, data model/seeds, OpenAPI field schemas, and Implementation Slice.",
-          "For ALL frontend UI modes (design-first, requirements-direct, mixed), declare PAGE-00N routes & viewports in design.md and map EVERY interactive control and mandatory page data initialization (element_type=lifecycle) in compact 12-column design/ui-actions.csv (figma-layout.csv and token tables are optional/advisory only).",
+          "For ALL frontend UI modes (design-first, design-prototype-reuse, requirements-direct, mixed), declare PAGE-00N routes & viewports in design.md and map EVERY interactive control and mandatory page data initialization (element_type=lifecycle) in compact 12-column design/ui-actions.csv (figma-layout.csv and token tables are optional/advisory only).",
           "Cover every AC/PAGE/operationId in design/test-cases.csv including Edit -> Reload Round-Trip persistence assertions."
         ],
         "avoid": [
@@ -941,7 +941,7 @@
       "start_guidance": {
         "must_do": [
           "Run stage08-init.py first, execute milestone-sized Changes in focused batches (schema/backend -> frontend -> integration), and load only the active stack reference(s) (references/stack-*.md) and per-stack code-context slice.",
-          "Bind typed API DTOs to real persisted/computed domain data (with idempotent DB seed scripts) and wire real UI state/forms/feedback for every design/ui-actions.csv row (for design-first pages, also match design/ui-html/ and tokens.css).",
+          "Bind typed API DTOs to real persisted/computed domain data (with idempotent DB seed scripts) and wire real UI state/forms/feedback for every design/ui-actions.csv row (for design-prototype-reuse pages, directly reuse/migrate the declared design prototype code instead of rewriting UI from scratch; for design-first pages, also match design/ui-html/ and tokens.css).",
           "Run verify-before-completion.py across all affected stacks (includes HARD check-ui-wiring.py for all frontend UI modes) and run check-change-footprint.py after the final edit (visual layout/token checks run optionally in Stage 09 as non-blocking advisory checks)."
         ],
         "avoid": [

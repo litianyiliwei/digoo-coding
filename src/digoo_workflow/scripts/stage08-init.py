@@ -132,9 +132,14 @@ def build_work_card(base: Path, change_id: str) -> str:
     if ui_ctx["has_frontend_ui"] and (ui_rows or ui_pages):
         if ui_ctx["has_visual_design"]:
             ui_ref = "design/figma-code/<PAGE>.<ext>" if (design_dir / "figma-code").is_dir() else "design/ui-html/"
-            lines.append(
-                f"  - Frontend ({', '.join(ui_pages)}): `design/ui-actions.csv` + `{ui_ref}` + frontend rows of `design/test-cases.csv`"
-            )
+            if ui_ctx["effective_ui_mode"] == "design-prototype-reuse":
+                lines.append(
+                    f"  - Frontend ({', '.join(ui_pages)}, design-prototype-reuse): reuse declared design prototype code directly (via `design/figma-audit.md` / `{ui_ref}`), wire real APIs/routes/state per `design/ui-actions.csv` (replace static/mock data), + frontend rows of `design/test-cases.csv`"
+                )
+            else:
+                lines.append(
+                    f"  - Frontend ({', '.join(ui_pages)}): `design/ui-actions.csv` + `{ui_ref}` + frontend rows of `design/test-cases.csv`"
+                )
         else:
             lines.append(
                 f"  - Frontend ({', '.join(ui_pages)}, requirements-direct): `design/ui-actions.csv` + `design.md` routes/events + frontend rows of `design/test-cases.csv`"

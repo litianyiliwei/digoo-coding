@@ -70,7 +70,7 @@ for line_no, cells in rows:
 base = ROOT / "openspec/changes" / change_id / "design"
 ui_ctx = gm.resolve_ui_context(ROOT, change_id)
 has_frontend_ui = bool(ui_ctx.get("has_frontend_ui"))
-has_visual_design = bool(ui_ctx.get("has_visual_design"))
+has_visual_fidelity_checks = bool(ui_ctx.get("has_visual_fidelity_checks", ui_ctx.get("has_visual_design")))
 design_first_pages = set(ui_ctx.get("design_first_pages") or [])
 direct_pages = set(ui_ctx.get("direct_pages") or [])
 expected_all_pages = list(ui_ctx.get("all_pages") or [])
@@ -135,7 +135,7 @@ if has_frontend_ui:
 
     # Advisory visual geometry evidence from Stage 09 (non-blocking reference for human acceptance).
     advisories = []
-    if has_visual_design:
+    if has_visual_fidelity_checks:
         indep_layout = base / "evidence/independent-figma-layout-check.json"
         layout_check = indep_layout if indep_layout.is_file() else (base / "evidence/figma-layout-check.json")
         if layout_check.is_file():

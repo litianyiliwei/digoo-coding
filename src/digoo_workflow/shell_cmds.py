@@ -23,7 +23,7 @@ _CHANGE_ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _SKIP_SPECS_RE = re.compile(r"^skip_specs:\s*true\s*$", re.MULTILINE)
 _CHECKBOX_RE = re.compile(r"^[-*]\s+\[[ xX]\]\s+", re.MULTILINE)
 _API_SCOPE_NONE_RE = re.compile(r"x-api-scope:\s*none")
-_UI_MODES = ("design-first", "requirements-direct", "mixed", "no-ui")
+_UI_MODES = ("design-first", "design-prototype-reuse", "requirements-direct", "mixed", "no-ui")
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent / "scripts"
 
@@ -332,7 +332,7 @@ def run_new_change_assets(argv: list[str]) -> int:
         "--ui-mode",
         dest="ui_mode",
         default="",
-        help="Override effective UI mode (design-first|requirements-direct|mixed|no-ui).",
+        help="Override effective UI mode (design-first|design-prototype-reuse|requirements-direct|mixed|no-ui).",
     )
     parser.add_argument(
         "--root",
@@ -384,7 +384,7 @@ def run_new_change_assets(argv: list[str]) -> int:
         ),
         ("evidence/acceptance.md", "design/evidence/acceptance.md"),
     ]
-    if ui_mode in ("design-first", "mixed"):
+    if ui_mode in ("design-first", "design-prototype-reuse", "mixed"):
         assets.extend(
             [
                 ("design/figma-audit-lite.md", "design/figma-audit.md"),

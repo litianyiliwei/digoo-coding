@@ -12,7 +12,7 @@ Facilitate human acceptance in `## Acceptance Walkthrough` order using Stage 09'
 
 ## Hard Red Lines
 - **Zero pre-approval global mutations**: Never run `approve`, `transition`, `openspec archive`, or mutate global registries/baseline docs before explicit user approval. Never pass `-y` directly to `openspec archive`.
-- **Evidence-first (`verification-before-completion` + `baseline-impact-classification`)**: Require Stage 09 `verdict == "PASS"` on unchanged code and **HARD `PASS` `ui-wiring-check.json`** for all frontend UI Changes (`design-first`, `requirements-direct`, `mixed`). Stage 09 visual geometry/token checks (`figma-layout-check.json`, `advisory_ui_checks`) are **advisory reference notes only** and never block human sign-off (`side-by-side verification`, `prototype review`, `functional verification`, or `machine evidence sign-off`). Cite Stage 09/08 evidence without re-running static analysis a third time or saving screenshots.
+- **Evidence-first (`verification-before-completion` + `baseline-impact-classification`)**: Require Stage 09 `verdict == "PASS"` on unchanged code and **HARD `PASS` `ui-wiring-check.json`** for all frontend UI Changes (`design-first`, `design-prototype-reuse`, `requirements-direct`, `mixed`). Stage 09 visual geometry/token checks (`figma-layout-check.json`, `advisory_ui_checks`) are **advisory reference notes only** and never block human sign-off (`side-by-side verification`, `prototype review`, `functional verification`, or `machine evidence sign-off`). Cite Stage 09/08 evidence without re-running static analysis a third time or saving screenshots.
 
 ## Execution Flow
 

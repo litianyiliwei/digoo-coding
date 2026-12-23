@@ -1223,6 +1223,111 @@ class UiModesAndUnifiedTests(unittest.TestCase):
             self.assertIn("UI mode: `requirements-direct`", r_ctx_after.stdout)
             self.assertNotIn("Project UI mode is not yet confirmed with the user", r_ctx_after.stdout)
 
+    def test_design_prototype_reuse_mode(self) -> None:
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            import gate_common as gm
+        finally:
+            if str(SCRIPTS) in sys.path:
+                sys.path.remove(str(SCRIPTS))
+
+        self.assertIn("design-prototype-reuse", gm.UI_MODES)
+        for alias in (
+            "design-prototype-reuse",
+            "design_prototype_reuse",
+            "prototype-reuse",
+            "design-code-reuse",
+            "原型代码复用",
+            "复用原型代码",
+        ):
+            self.assertEqual(gm.normalize_ui_mode(alias), "design-prototype-reuse")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            copy_workflow_runtime(base)
+            cid = "proto-demo"
+            cdir = base / "openspec" / "changes" / cid
+            ddir = cdir / "design"
+            ddir.mkdir(parents=True, exist_ok=True)
+            write_manifest(base, ui_mode="design-prototype-reuse", status="DRAFT")
+
+            state = json.loads((ROOT / "templates" / "workflow" / "workflow-state.default.json").read_text(encoding="utf-8"))
+            (base / "workflow-state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+            r_set = run_py(
+                "workflow.py",
+                ["set-ui-mode", "--mode", "design-prototype-reuse", "--reason", "reuse prototype code"],
+                cwd=base,
+            )
+            self.assertEqual(r_set.returncode, 0, r_set.stdout + r_set.stderr)
+            self.assertIn("UI_MODE=design-prototype-reuse", r_set.stdout)
+
+            # Project-level capability flags
+            p_ctx = gm.resolve_ui_context(base)
+            self.assertEqual(p_ctx["effective_ui_mode"], "design-prototype-reuse")
+            self.assertTrue(p_ctx["has_frontend_ui"])
+            self.assertTrue(p_ctx["has_visual_design"])
+            self.assertFalse(p_ctx["has_visual_fidelity_checks"])
+
+            # Change-level capability flags with declared web platform + figma-audit.md
+            (ddir / "user-stories.md").write_text(
+                "# User Stories\n\n- Target platforms: `web`\n\n### US-001 Demo\n- AC-001: Works\n",
+                encoding="utf-8",
+            )
+            (ddir / "figma-audit.md").write_text(
+                f"# UI Design Audit\n\n- Change ID: {cid}\n- Status: APPROVED\n\n"
+                "## Design Source and Selection\n\n"
+                "- Prototype code dir: `prototype/web/`\n\n"
+                "## PAGEs and Nodes\n\n"
+                "| PAGE ID | Platform | Design / Prototype Ref |\n"
+                "| --- | --- | --- |\n"
+                "| PAGE-001 | web | prototype/web/Dashboard.vue |\n",
+                encoding="utf-8",
+            )
+            (ddir / "ui-actions.csv").write_text(
+                "page_id,element_id,element_type,label,event,action_type,target,feedback,notes\n"
+                "PAGE-001,EL-001,lifecycle,init,onMounted,local-ui,-,ready,init\n",
+                encoding="utf-8",
+            )
+            c_ctx = gm.resolve_ui_context(base, cid)
+            self.assertEqual(c_ctx["effective_ui_mode"], "design-prototype-reuse")
+            self.assertTrue(c_ctx["has_frontend_ui"])
+            self.assertTrue(c_ctx["has_visual_design"])
+            self.assertFalse(c_ctx["has_visual_fidelity_checks"])
+
+            # Stage 09 skips advisory visual fidelity checks even when tokens/layout artifacts exist
+            (ddir / "figma-layout.csv").write_text(
+                "page_id,route,element_id,figma_node_id,x,y,width,height,dom_selector,assert_geometry,assert_text,tolerance_px,text_content,font_size,font_weight,notes\n",
+                encoding="utf-8",
+            )
+            tok_file = ddir / "tokens.css"
+            tok_file.write_text(":root { --primary: #000; }\n", encoding="utf-8")
+            r_s09 = run_py(
+                "check-stage.py",
+                [
+                    "--step", "09",
+                    "--change-id", cid,
+                    "--root", str(base),
+                    "--tokens", str(tok_file),
+                    "--base-url", "http://localhost:3000",
+                    "--dry-run",
+                ],
+            )
+            self.assertEqual(r_s09.returncode, 0, r_s09.stdout + r_s09.stderr)
+            self.assertIn("design-prototype-reuse", r_s09.stdout)
+            self.assertIn("SKIP", r_s09.stdout)
+
+            # Stage 06 is NOT flagged for skipping
+            r_ctx06 = run_py("agent-context.py", ["--stage", "06", "--change", cid, "--root", str(base)])
+            self.assertIn("UI mode: `design-prototype-reuse`", r_ctx06.stdout)
+            self.assertNotIn("Close Stage 06 with:", r_ctx06.stdout)
+
+            # Stage 08 work card instructs direct prototype code reuse
+            r_s08 = run_py("stage08-init.py", [cid, "--root", str(base), "--skip-entry-checks"])
+            self.assertEqual(r_s08.returncode, 0, r_s08.stdout + r_s08.stderr)
+            self.assertIn("design-prototype-reuse", r_s08.stdout)
+            self.assertIn("reuse declared design prototype code directly", r_s08.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

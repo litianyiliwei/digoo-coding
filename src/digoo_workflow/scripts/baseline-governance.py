@@ -22,7 +22,7 @@ HEX = re.compile(r"^[0-9a-f]{64}$")
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 CHANGE_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 GOVERNANCE_PROFILES = {"unified", "standard", "lite"}
-UI_MODES = {"design-first", "requirements-direct", "mixed", "no-ui"}
+UI_MODES = {"design-first", "design-prototype-reuse", "requirements-direct", "mixed", "no-ui"}
 UI_PLATFORM_MODES = {"design-first", "requirements-direct"}
 UI_PLATFORMS = {"web", "h5", "mini-program", "app", "android", "ios", "harmonyos", "desktop", "pda"}
 

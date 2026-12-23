@@ -6,7 +6,7 @@
 > Change ID: N/A (project-level process overview)
 > Source baseline: `process/STEP-ARTIFACT-CONTRACTS.json` (inputs/outputs/approval/gates), `process/WORKFLOW-STAGES.json` (dependency DAG)
 > Related requirements/AC: N/A (process document)
-> Generation version: `src-sha256:80fc23dd7abb`
+> Generation version: `src-sha256:0884d7d9aa7c`
 
 > This file summarizes only the stage handoff surface. Field-level artifact templates are in `process/OUTPUT-TEMPLATE-MATRIX.csv`; the process entry point is `digoo next-step` (and the `workflow-orchestrator` Skill).
 > To change stage handoffs, first change the two JSON source files, then regenerate with `digoo stage-io-report --out process/STAGE-IO-OVERVIEW.md`; `digoo check package` verifies that this file is current.

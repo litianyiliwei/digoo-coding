@@ -1,7 +1,7 @@
 # Proposal Roadmap (Footprint / Milestone-Aligned)
 
 > Status: DRAFT | Version/Date: PENDING
-> Prefer 2–5 cohesive domain milestones (AC ≤ 30 each) over tiny page-by-page slices. `UI Mode` is optional (`inherit` follows Stage 03 `baseline-manifest.json`, or override with `design-first | requirements-direct | mixed | no-ui`). Under `strategy=footprint`, `Code Target` is optional (omit or write `-`; exact owned/integration paths are declared and hard-gated at Stage 07 `### Implementation Slice`).
+> Prefer 2–5 cohesive domain milestones (AC ≤ 30 each) over tiny page-by-page slices. `UI Mode` is optional (`inherit` follows Stage 03 `baseline-manifest.json`, or override with `design-first | design-prototype-reuse | requirements-direct | mixed | no-ui`). Under `strategy=footprint`, `Code Target` is optional (omit or write `-`; exact owned/integration paths are declared and hard-gated at Stage 07 `### Implementation Slice`).
 
 ## Candidate Changes
 

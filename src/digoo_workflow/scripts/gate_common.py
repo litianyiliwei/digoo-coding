@@ -90,16 +90,23 @@ PLATFORM_ALIASES = {
 }
 PLATFORM_SPLIT_RE = re.compile(r"[;,；，、]")
 
-# Native 4-strategy UI model (Stage 03 project default + per-Change override).
+# Native 5-strategy UI model (Stage 03 project default + per-Change override).
 # Stage 01/02 are UI-strategy-agnostic; Stage 03 selects ui_mode; downstream
-# scripts read resolve_ui_context() capability flags instead of branching on 4 modes.
-UI_MODES = ("design-first", "requirements-direct", "mixed", "no-ui")
+# scripts read resolve_ui_context() capability flags instead of branching on 5 modes.
+UI_MODES = ("design-first", "design-prototype-reuse", "requirements-direct", "mixed", "no-ui")
 UI_MODE_SET = set(UI_MODES)
 UI_MODE_ALIASES = {
     "design-first": "design-first",
     "design_first": "design-first",
     "ui-first": "design-first",
     "先设计ui": "design-first",
+    "design-prototype-reuse": "design-prototype-reuse",
+    "design_prototype_reuse": "design-prototype-reuse",
+    "prototype-reuse": "design-prototype-reuse",
+    "prototype_reuse": "design-prototype-reuse",
+    "design-code-reuse": "design-prototype-reuse",
+    "原型代码复用": "design-prototype-reuse",
+    "复用原型代码": "design-prototype-reuse",
     "requirements-direct": "requirements-direct",
     "requirements_direct": "requirements-direct",
     "direct": "requirements-direct",
@@ -142,7 +149,7 @@ _AUDIT_PENDING_RE = re.compile(
 
 
 def normalize_ui_mode(value: str) -> str:
-    """Return canonical ui_mode ('design-first'|'requirements-direct'|'mixed'|'no-ui') or ''."""
+    """Return canonical ui_mode ('design-first'|'design-prototype-reuse'|'requirements-direct'|'mixed'|'no-ui') or ''."""
     text = str(value or "").strip().strip("`").strip().casefold()
     if not text:
         return ""
@@ -1359,12 +1366,16 @@ def _has_legacy_ui_files(design_dir: Path) -> bool:
 def resolve_ui_context(root: Path | None = None, change_id: str | None = None) -> dict:
     """Resolve unified UI capability flags for a project or Change.
 
-    Collapses the 4 user-facing UI strategies (``design-first``,
-    ``requirements-direct``, ``mixed``, ``no-ui``) into two orthogonal flags
-    consumed by all downstream gate scripts:
-      * ``has_frontend_ui``   -> enables behavioral UI gates (ui-actions, ui-wiring)
-      * ``has_visual_design`` -> enables Stage 06 & visual fidelity gates on
-                                 ``design_first_platforms`` / ``design_first_pages``
+    Collapses the 5 user-facing UI strategies (``design-first``,
+    ``design-prototype-reuse``, ``requirements-direct``, ``mixed``, ``no-ui``)
+    into orthogonal flags consumed by all downstream gate scripts:
+      * ``has_frontend_ui``            -> enables behavioral UI gates (ui-actions, ui-wiring)
+      * ``has_visual_design``          -> enables Stage 06 on
+                                          ``design_first_platforms`` / ``design_first_pages``
+      * ``has_visual_fidelity_checks`` -> enables Stage 09 advisory visual checks
+                                          (figma-layout, design-tokens); False for
+                                          ``design-prototype-reuse`` because frontend
+                                          reuses the design prototype code directly.
     """
     base = _resolve(root)
     project_mode, platform_modes = get_project_ui_mode(base)
@@ -1379,7 +1390,8 @@ def resolve_ui_context(root: Path | None = None, change_id: str | None = None) -
             "design_first_platforms": [],
             "direct_platforms": [],
             "has_frontend_ui": project_mode != "no-ui",
-            "has_visual_design": project_mode in ("design-first", "mixed"),
+            "has_visual_design": project_mode in ("design-first", "design-prototype-reuse", "mixed"),
+            "has_visual_fidelity_checks": project_mode in ("design-first", "mixed"),
             "design_first_pages": [],
             "direct_pages": [],
             "all_pages": [],
@@ -1409,7 +1421,7 @@ def resolve_ui_context(root: Path | None = None, change_id: str | None = None) -
     audit_direct_platforms = set(_extract_audit_direct_platforms(audit_path))
     design_first_platforms: list[str] = []
     direct_platforms: list[str] = []
-    if effective_mode == "design-first":
+    if effective_mode in ("design-first", "design-prototype-reuse"):
         design_first_platforms = [p for p in ui_platforms if p not in audit_direct_platforms]
         direct_platforms = [p for p in ui_platforms if p in audit_direct_platforms]
     elif effective_mode == "requirements-direct":
@@ -1434,7 +1446,7 @@ def resolve_ui_context(root: Path | None = None, change_id: str | None = None) -
     elif effective_mode == "requirements-direct":
         has_frontend_ui = True
         has_visual_design = False
-    elif effective_mode == "design-first":
+    elif effective_mode in ("design-first", "design-prototype-reuse"):
         if audit_status == "design-first":
             has_frontend_ui = True
             has_visual_design = True
@@ -1443,7 +1455,11 @@ def resolve_ui_context(root: Path | None = None, change_id: str | None = None) -
             has_visual_design = bool(design_first_platforms)
         elif legacy_ui:
             has_frontend_ui = True
-            has_visual_design = (design_dir / "figma-layout.csv").is_file()
+            has_visual_design = (
+                True
+                if effective_mode == "design-prototype-reuse"
+                else (design_dir / "figma-layout.csv").is_file()
+            )
         else:
             has_frontend_ui = False
             has_visual_design = False
@@ -1471,6 +1487,8 @@ def resolve_ui_context(root: Path | None = None, change_id: str | None = None) -
     )
     all_pages = sorted(set(design_first_pages) | set(direct_pages))
 
+    has_visual_fidelity_checks = has_visual_design and effective_mode != "design-prototype-reuse"
+
     return {
         "project_ui_mode": project_mode,
         "effective_ui_mode": effective_mode,
@@ -1482,6 +1500,7 @@ def resolve_ui_context(root: Path | None = None, change_id: str | None = None) -
         "direct_platforms": direct_platforms,
         "has_frontend_ui": has_frontend_ui,
         "has_visual_design": has_visual_design,
+        "has_visual_fidelity_checks": has_visual_fidelity_checks,
         "design_first_pages": design_first_pages,
         "direct_pages": direct_pages,
         "all_pages": all_pages,

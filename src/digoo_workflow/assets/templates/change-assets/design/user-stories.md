@@ -4,10 +4,10 @@
 > Status: DRAFT (output of proposal-level requirements analysis in stage 05)
 > Source: project business flows/RD matrix, proposal.md, specs/<capability>/spec.md
 > Boundary: specs are the sole source of normative behavior; this file only retains scenarios, ACs, and tracking IDs, and does not copy full specifications.
-> Target platforms must be declared here and match `## Target Platforms` in `proposal.md` (and the roadmap `Target Platforms` column when present). Use the canonical vocabulary: UI (`web | h5 | mini-program | app | android | ios | harmonyos | desktop | pda`) and/or non-UI (`api | backend | cli | service | worker | sdk`); semicolon-separated. Optional `- UI mode:` overrides Stage 03 `baseline-manifest.json` (`design-first | requirements-direct | mixed | no-ui | inherit`).
+> Target platforms must be declared here and match `## Target Platforms` in `proposal.md` (and the roadmap `Target Platforms` column when present). Use the canonical vocabulary: UI (`web | h5 | mini-program | app | android | ios | harmonyos | desktop | pda`) and/or non-UI (`api | backend | cli | service | worker | sdk`); semicolon-separated. Optional `- UI mode:` overrides Stage 03 `baseline-manifest.json` (`design-first | design-prototype-reuse | requirements-direct | mixed | no-ui | inherit`).
 
 - Target platforms: `<web; app; api>`
-- UI mode: `inherit` <!-- optional override: design-first | requirements-direct | mixed | no-ui | inherit -->
+- UI mode: `inherit` <!-- optional override: design-first | design-prototype-reuse | requirements-direct | mixed | no-ui | inherit -->
 
 | US ID | User role | Story/value | Related FLOW/NODE/BR | AC IDs | Status | Source/approval |
 |---|---|---|---|---|---|---|

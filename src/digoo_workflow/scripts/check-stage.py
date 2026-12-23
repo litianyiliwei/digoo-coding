@@ -535,7 +535,7 @@ def plan_gates(
         # and CLI targets are supplied; WARN/SKIP never blocks Stage 09 -> 10.
         ui_ctx = gm.resolve_ui_context(root, change_id)
         design_dir = root / "openspec" / "changes" / change_id / "design"
-        if ui_ctx["has_visual_design"]:
+        if ui_ctx.get("has_visual_fidelity_checks", ui_ctx["has_visual_design"]):
             has_token_source = (design_dir / "figma-audit.md").is_file() or (design_dir / "ui-html" / "tokens.css").is_file()
             if tokens and has_token_source:
                 tok_args = ["--change", change_id]
@@ -569,14 +569,19 @@ def plan_gates(
                     advisory=True,
                 ))
         else:
+            vis_skip = (
+                f"visual fidelity check skipped (ui_mode={ui_ctx['effective_ui_mode']}; frontend reuses design prototype code)"
+                if ui_ctx["has_visual_design"]
+                else f"no visual design (ui_mode={ui_ctx['effective_ui_mode']})"
+            )
             gates.append(GateItem(
                 id="advisory-design-tokens",
-                skip_reason=f"no visual design (ui_mode={ui_ctx['effective_ui_mode']})",
+                skip_reason=vis_skip,
                 advisory=True,
             ))
             gates.append(GateItem(
                 id="advisory-figma-layout",
-                skip_reason=f"no visual design (ui_mode={ui_ctx['effective_ui_mode']})",
+                skip_reason=vis_skip,
                 advisory=True,
             ))
         _append_if_present(gates, maybe_method_evidence_gate(root, step, profile, change_id))

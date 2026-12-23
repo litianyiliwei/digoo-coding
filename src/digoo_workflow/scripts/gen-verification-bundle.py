@@ -203,13 +203,13 @@ def build_bundle(
     # check-figma-layout.py & check-design-tokens.py NEVER block overall_pass).
     ui_ctx = gm.resolve_ui_context(base, change_id)
     has_frontend_ui = bool(ui_ctx.get("has_frontend_ui"))
-    has_visual_design = bool(ui_ctx.get("has_visual_design"))
+    has_visual_fidelity_checks = bool(ui_ctx.get("has_visual_fidelity_checks", ui_ctx.get("has_visual_design")))
     layout_checks: list[dict] = []
     advisory_ui_checks: dict[str, dict] = {}
     indep_layout_path = ev_dir / "independent-figma-layout-check.json"
     layout_path = indep_layout_path if indep_layout_path.is_file() else (ev_dir / "figma-layout-check.json")
     layout_doc = _load_json(layout_path) if layout_path.is_file() else None
-    if has_visual_design or layout_doc:
+    if has_visual_fidelity_checks or layout_doc:
         if layout_doc and isinstance(layout_doc.get("pages"), list):
             for p in layout_doc["pages"]:
                 if not isinstance(p, dict):
