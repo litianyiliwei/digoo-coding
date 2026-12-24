@@ -1,20 +1,11 @@
-# Python and runtime artifacts
 __pycache__/
 *.py[cod]
-*.pyo
+*.egg-info/
 .pytest_cache/
+.venv/
+venv/
 dist/
 build/
-*.egg-info/
-
-# Workflow lock/temp files
-*.lock
-*.tmp
-
-# Local agent settings and scratch data
-.claude/settings.local.json
-_trash/
-
-# OS/editor noise
 .DS_Store
 Thumbs.db
+_trash/

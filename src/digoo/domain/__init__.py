@@ -1,0 +1,48 @@
+"""Domain models and error types."""
+from .errors import (
+    DigooError,
+    GuardViolationError,
+    IRValidationError,
+    ProjectRootError,
+    SpecError,
+    StateError,
+    TransitionError,
+    VersionMismatchError,
+)
+from .models import (
+    ArtifactSpec,
+    Diagnostic,
+    GateBinding,
+    GateReport,
+    GateStatus,
+    GuardDecision,
+    InputSpec,
+    RunContext,
+    Severity,
+    StageSpec,
+    TrackSpec,
+    UICapabilities,
+)
+
+__all__ = [
+    "ArtifactSpec",
+    "Diagnostic",
+    "DigooError",
+    "GateBinding",
+    "GateReport",
+    "GateStatus",
+    "GuardDecision",
+    "GuardViolationError",
+    "IRValidationError",
+    "InputSpec",
+    "ProjectRootError",
+    "RunContext",
+    "Severity",
+    "SpecError",
+    "StageSpec",
+    "StateError",
+    "TrackSpec",
+    "TransitionError",
+    "UICapabilities",
+    "VersionMismatchError",
+]

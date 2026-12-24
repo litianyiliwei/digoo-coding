@@ -1,8 +1,0 @@
-{
-  "author": {
-    "name": "litianyiliwei"
-  },
-  "description": "Staged AI R&D workflow governance plugin powered by the digoo CLI. Provides 15 stage skills and workflow rules for deterministic software delivery.",
-  "name": "digoo-workflow",
-  "version": "3.2.0"
-}

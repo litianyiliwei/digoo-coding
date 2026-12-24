@@ -1,0 +1,937 @@
+"""Structured Canonical IR storage, referential validation, precision ID slicing, and Markdown rendering.
+
+Core principle:
+  Machines validate & query `.digoo/ir/*.json` (zero Markdown regex fragility).
+  Humans read deterministically rendered Markdown views (`docs/product/*`, `changes/<id>/*`).
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from digoo.domain import Diagnostic, IRValidationError, Severity
+from digoo.storage.paths import validate_change_id
+from digoo.storage.state_store import atomic_write_json
+
+IR_DOMAIN_REL = ".digoo/ir/domain.json"
+IR_ROADMAP_REL = ".digoo/ir/roadmap.json"
+IR_GOVERNANCE_REL = ".digoo/ir/governance.json"
+IR_CHANGES_DIR_REL = ".digoo/ir/changes"
+
+UI_PLATFORMS = frozenset({"web", "h5", "mini-program", "app", "android", "ios", "harmonyos", "desktop", "pda"})
+NON_UI_PLATFORMS = frozenset({"api", "backend", "cli", "service", "worker", "sdk"})
+ALL_PLATFORMS = UI_PLATFORMS | NON_UI_PLATFORMS
+EVOLUTION_POLICIES = frozenset({"LOCAL_ONLY", "COMPATIBLE_EXTEND", "BREAKING_CHANGE"})
+BOUNDARY_MODES = frozenset({"TOLERANT_READER", "FAIL_FAST"})
+LAYOUT_STRATEGIES = frozenset({"footprint", "module-packages", "none"})
+PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|PENDING|REPLACE_WITH_[A-Z0-9_]+)\b")
+
+
+def domain_ir_path(root: Path) -> Path:
+    return Path(root) / IR_DOMAIN_REL
+
+
+def roadmap_ir_path(root: Path) -> Path:
+    return Path(root) / IR_ROADMAP_REL
+
+
+def governance_ir_path(root: Path) -> Path:
+    return Path(root) / IR_GOVERNANCE_REL
+
+
+def change_ir_path(root: Path, change_id: str) -> Path:
+    return Path(root) / IR_CHANGES_DIR_REL / f"{validate_change_id(change_id)}.json"
+
+
+def load_governance_ir(root: Path) -> dict[str, Any] | None:
+    path = governance_ir_path(root)
+    if not path.is_file():
+        return None
+    try:
+        return _load_json_dict(path)
+    except IRValidationError:
+        return None
+
+
+def load_code_layout_roots(root: Path) -> dict[str, list[str]]:
+    """Return optional `{frontend, backend, shared}` source root lists from Governance IR."""
+    gov = load_governance_ir(root)
+    if not gov:
+        return {}
+    roots = ((gov.get("code_layout") or {}).get("roots")) or {}
+    if not isinstance(roots, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for key in ("frontend", "backend", "shared"):
+        val = roots.get(key)
+        if isinstance(val, list):
+            cleaned = [str(x).strip() for x in val if str(x).strip()]
+            if cleaned:
+                out[key] = cleaned
+    return out
+
+
+def _load_json_dict(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise IRValidationError(f"Missing IR file: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise IRValidationError(f"Invalid JSON in {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise IRValidationError(f"IR root must be a JSON object: {path}")
+    return data
+
+
+def _has_placeholder(obj: Any) -> str | None:
+    if isinstance(obj, str):
+        m = PLACEHOLDER_RE.search(obj)
+        return m.group(0) if m else None
+    if isinstance(obj, list):
+        for item in obj:
+            hit = _has_placeholder(item)
+            if hit:
+                return hit
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            hit = _has_placeholder(v)
+            if hit:
+                return hit
+    return None
+
+
+def validate_domain_ir(root: Path) -> list[Diagnostic]:
+    """Validate `.digoo/ir/domain.json` schema, uniqueness, and cross-references."""
+    path = domain_ir_path(root)
+    rel = IR_DOMAIN_REL
+    if not path.is_file():
+        return [Diagnostic("IR_DOMAIN_MISSING", Severity.ERROR, f"Missing {rel}", path=rel)]
+
+    try:
+        doc = _load_json_dict(path)
+    except IRValidationError as exc:
+        return [Diagnostic("IR_DOMAIN_PARSE", Severity.ERROR, str(exc), path=rel)]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(doc)
+    if hit:
+        diags.append(
+            Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in {rel}", path=rel)
+        )
+
+    platforms = doc.get("target_platforms") or []
+    if not isinstance(platforms, list) or not platforms:
+        diags.append(Diagnostic("IR_PLATFORMS_EMPTY", Severity.ERROR, "target_platforms must be a non-empty list", path=rel))
+    else:
+        for p in platforms:
+            if str(p).lower() not in ALL_PLATFORMS:
+                diags.append(
+                    Diagnostic("IR_PLATFORM_UNKNOWN", Severity.ERROR, f"Unknown platform {p!r}", path=rel)
+                )
+
+    roles = {str(r.get("id")) for r in (doc.get("roles") or []) if isinstance(r, dict) and r.get("id")}
+    if not roles:
+        diags.append(Diagnostic("IR_ROLES_EMPTY", Severity.ERROR, "roles must declare at least one ROLE-xxx", path=rel))
+
+    flows = doc.get("flows") or []
+    flow_ids: set[str] = set()
+    node_ids: set[str] = set()
+    if not flows:
+        diags.append(Diagnostic("IR_FLOWS_EMPTY", Severity.ERROR, "flows must declare at least one FLOW-xxx", path=rel))
+    for fl in flows:
+        if not isinstance(fl, dict):
+            continue
+        fid = str(fl.get("id") or "")
+        if not fid or fid in flow_ids:
+            diags.append(Diagnostic("IR_FLOW_ID", Severity.ERROR, f"Invalid/duplicate flow id: {fid!r}", path=rel))
+        flow_ids.add(fid)
+        for node in fl.get("nodes") or []:
+            nid = str(node.get("id") or "") if isinstance(node, dict) else ""
+            if not nid or nid in node_ids:
+                diags.append(Diagnostic("IR_NODE_ID", Severity.ERROR, f"Invalid/duplicate node id: {nid!r}", path=rel))
+            node_ids.add(nid)
+            role = str(node.get("role") or "") if isinstance(node, dict) else ""
+            if role and role not in roles:
+                diags.append(
+                    Diagnostic("IR_NODE_ROLE_REF", Severity.ERROR, f"Node {nid} references unknown role {role!r}", path=rel)
+                )
+
+    do_ids: set[str] = set()
+    for do in doc.get("data_objects") or []:
+        if not isinstance(do, dict):
+            continue
+        did = str(do.get("id") or "")
+        if not did or did in do_ids:
+            diags.append(Diagnostic("IR_DO_ID", Severity.ERROR, f"Invalid/duplicate DO id: {did!r}", path=rel))
+        do_ids.add(did)
+        policy = str(do.get("evolution_policy") or "COMPATIBLE_EXTEND")
+        if policy not in EVOLUTION_POLICIES:
+            diags.append(
+                Diagnostic("IR_DO_POLICY", Severity.ERROR, f"{did} has invalid evolution_policy {policy!r}", path=rel)
+            )
+        if not do.get("fields"):
+            diags.append(Diagnostic("IR_DO_FIELDS", Severity.ERROR, f"{did} must declare non-empty fields", path=rel))
+
+    br_ids: set[str] = set()
+    for br in doc.get("business_rules") or []:
+        if not isinstance(br, dict):
+            continue
+        bid = str(br.get("id") or "")
+        if not bid or bid in br_ids:
+            diags.append(Diagnostic("IR_BR_ID", Severity.ERROR, f"Invalid/duplicate BR id: {bid!r}", path=rel))
+        br_ids.add(bid)
+        for ref_do in br.get("data_objects") or []:
+            if ref_do not in do_ids:
+                diags.append(
+                    Diagnostic("IR_BR_DO_REF", Severity.ERROR, f"Rule {bid} references unknown DO {ref_do!r}", path=rel)
+                )
+
+    # Optional glossary validation
+    seen_terms: set[str] = set()
+    for entry in doc.get("glossary") or []:
+        if not isinstance(entry, dict):
+            diags.append(Diagnostic("IR_GLOSSARY_FORMAT", Severity.ERROR, "glossary entries must be objects", path=rel))
+            continue
+        term = str(entry.get("term") or "").strip()
+        defn = str(entry.get("definition") or "").strip()
+        if not term or not defn:
+            diags.append(
+                Diagnostic("IR_GLOSSARY_INCOMPLETE", Severity.ERROR, "glossary entry requires non-empty term and definition", path=rel)
+            )
+        elif term.lower() in seen_terms:
+            diags.append(
+                Diagnostic("IR_GLOSSARY_DUP", Severity.ERROR, f"Duplicate glossary term: {term!r}", path=rel)
+            )
+        seen_terms.add(term.lower())
+
+    # Optional acceptance_policy validation
+    ap = doc.get("acceptance_policy")
+    if ap is not None:
+        if not isinstance(ap, dict) or not str(ap.get("criteria") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "IR_ACCEPTANCE_POLICY",
+                    Severity.ERROR,
+                    "acceptance_policy must be an object with non-empty criteria",
+                    path=rel,
+                )
+            )
+
+    return diags
+
+
+def validate_roadmap_ir(root: Path) -> list[Diagnostic]:
+    """Validate `.digoo/ir/roadmap.json` and check that Change dependencies are acyclic."""
+    path = roadmap_ir_path(root)
+    rel = IR_ROADMAP_REL
+    if not path.is_file():
+        return [Diagnostic("IR_ROADMAP_MISSING", Severity.ERROR, f"Missing {rel}", path=rel)]
+
+    try:
+        doc = _load_json_dict(path)
+    except IRValidationError as exc:
+        return [Diagnostic("IR_ROADMAP_PARSE", Severity.ERROR, str(exc), path=rel)]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(doc)
+    if hit:
+        diags.append(Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in {rel}", path=rel))
+
+    changes = doc.get("changes") or []
+    if not isinstance(changes, list) or not changes:
+        diags.append(Diagnostic("IR_ROADMAP_EMPTY", Severity.ERROR, "roadmap changes must be non-empty", path=rel))
+        return diags
+
+    deps_map: dict[str, list[str]] = {}
+    for ch in changes:
+        if not isinstance(ch, dict):
+            continue
+        cid = str(ch.get("id") or "")
+        try:
+            validate_change_id(cid)
+        except ValueError as exc:
+            diags.append(Diagnostic("IR_CHANGE_ID", Severity.ERROR, str(exc), path=rel))
+            continue
+        if cid in deps_map:
+            diags.append(Diagnostic("IR_CHANGE_DUP", Severity.ERROR, f"Duplicate Change ID in roadmap: {cid}", path=rel))
+        deps_map[cid] = [str(d) for d in (ch.get("dependencies") or [])]
+
+    for cid, deps in deps_map.items():
+        for dep in deps:
+            if dep not in deps_map:
+                diags.append(
+                    Diagnostic(
+                        "IR_ROADMAP_DEP_UNKNOWN",
+                        Severity.ERROR,
+                        f"Change {cid!r} depends on unknown Change {dep!r}",
+                        path=rel,
+                    )
+                )
+
+    # Cycle detection (3-color DFS)
+    color: dict[str, int] = {cid: 0 for cid in deps_map}
+
+    def dfs(node: str, stack: list[str]) -> None:
+        color[node] = 1
+        for dep in deps_map.get(node, []):
+            if dep not in color:
+                continue
+            if color[dep] == 1:
+                cycle = " -> ".join(stack[stack.index(dep) :] + [dep]) if dep in stack else f"{node} -> {dep}"
+                diags.append(Diagnostic("IR_ROADMAP_CYCLE", Severity.ERROR, f"Dependency cycle detected: {cycle}", path=rel))
+            elif color[dep] == 0:
+                dfs(dep, stack + [dep])
+        color[node] = 2
+
+    for cid in deps_map:
+        if color[cid] == 0:
+            dfs(cid, [cid])
+
+    return diags
+
+
+def validate_governance_ir(root: Path) -> list[Diagnostic]:
+    """Validate optional `.digoo/ir/governance.json` (constraints, code_layout, OQ, DEC, ASM, LESSON)."""
+    path = governance_ir_path(root)
+    rel = IR_GOVERNANCE_REL
+    if not path.is_file():
+        return []
+    try:
+        doc = _load_json_dict(path)
+    except IRValidationError as exc:
+        return [Diagnostic("IR_GOV_PARSE", Severity.ERROR, str(exc), path=rel)]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(doc)
+    if hit:
+        diags.append(Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in {rel}", path=rel))
+
+    cl = doc.get("code_layout")
+    if cl is not None:
+        if not isinstance(cl, dict):
+            diags.append(Diagnostic("IR_GOV_LAYOUT", Severity.ERROR, "code_layout must be an object", path=rel))
+        else:
+            strat = str(cl.get("strategy") or "footprint")
+            if strat not in LAYOUT_STRATEGIES:
+                diags.append(
+                    Diagnostic(
+                        "IR_GOV_STRATEGY",
+                        Severity.ERROR,
+                        f"Invalid code_layout.strategy {strat!r}; expected footprint, module-packages, or none",
+                        path=rel,
+                    )
+                )
+
+    for bucket, prefix in (
+        ("open_questions", "IR_GOV_OQ"),
+        ("decisions", "IR_GOV_DEC"),
+        ("assumptions", "IR_GOV_ASM"),
+        ("lessons", "IR_GOV_LESSON"),
+        ("constraints", "IR_GOV_CON"),
+    ):
+        seen: set[str] = set()
+        for item in doc.get(bucket) or []:
+            if not isinstance(item, dict):
+                diags.append(Diagnostic(prefix, Severity.ERROR, f"{bucket} entries must be objects", path=rel))
+                continue
+            iid = str(item.get("id") or "").strip()
+            if not iid or iid in seen:
+                diags.append(Diagnostic(prefix, Severity.ERROR, f"Invalid/duplicate id {iid!r} in {bucket}", path=rel))
+            seen.add(iid)
+
+    for con in doc.get("constraints") or []:
+        if not isinstance(con, dict):
+            continue
+        lvl = str(con.get("level") or "HARD").upper()
+        if lvl not in ("HARD", "ADVISORY"):
+            diags.append(
+                Diagnostic("IR_GOV_CON_LEVEL", Severity.ERROR, f"Constraint {con.get('id')} has invalid level {lvl!r}", path=rel)
+            )
+        if not str(con.get("rule") or "").strip():
+            diags.append(
+                Diagnostic("IR_GOV_CON_RULE", Severity.ERROR, f"Constraint {con.get('id')} requires non-empty rule", path=rel)
+            )
+
+    for oq in doc.get("open_questions") or []:
+        if not isinstance(oq, dict):
+            continue
+        status = str(oq.get("status") or "OPEN").upper()
+        if status not in ("OPEN", "CLOSED"):
+            diags.append(
+                Diagnostic("IR_GOV_OQ_STATUS", Severity.ERROR, f"Open question {oq.get('id')} has invalid status {status!r}", path=rel)
+            )
+        elif status == "OPEN" and bool(oq.get("blocking", False)):
+            diags.append(
+                Diagnostic(
+                    "IR_GOV_OQ_BLOCKING",
+                    Severity.ERROR,
+                    f"Blocking open question {oq.get('id')} is still OPEN: {oq.get('question', '')}",
+                    path=rel,
+                    fix_hint="Resolve with the owner and set status='CLOSED' + resolution.",
+                )
+            )
+
+    return diags
+
+
+def validate_change_ir(
+    root: Path,
+    change_id: str,
+    *,
+    phase: str = "requirements",
+    ac_budget: int = 30,
+    has_frontend_ui: bool = False,
+) -> list[Diagnostic]:
+    """Validate `.digoo/ir/changes/<change-id>.json` for Stage 05 (`requirements`) or Stage 07 (`design`)."""
+    cid = validate_change_id(change_id)
+    path = change_ir_path(root, cid)
+    rel = f"{IR_CHANGES_DIR_REL}/{cid}.json"
+    if not path.is_file():
+        return [Diagnostic("IR_CHANGE_MISSING", Severity.ERROR, f"Missing Change IR: {rel}", path=rel)]
+
+    try:
+        doc = _load_json_dict(path)
+    except IRValidationError as exc:
+        return [Diagnostic("IR_CHANGE_PARSE", Severity.ERROR, str(exc), path=rel)]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(doc)
+    if hit:
+        diags.append(Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in {rel}", path=rel))
+
+    acs = doc.get("acceptance_criteria") or []
+    if not isinstance(acs, list) or not acs:
+        diags.append(Diagnostic("IR_AC_EMPTY", Severity.ERROR, "acceptance_criteria must declare at least one AC-xxx", path=rel))
+    elif len(acs) > ac_budget and not str(doc.get("budget_exception") or "").strip():
+        diags.append(
+            Diagnostic(
+                "IR_AC_BUDGET",
+                Severity.ERROR,
+                f"{len(acs)} ACs exceed track budget ({ac_budget}); split Change or record budget_exception",
+                path=rel,
+            )
+        )
+
+    ac_ids: set[str] = set()
+    for ac in acs:
+        aid = str(ac.get("id") or "") if isinstance(ac, dict) else ""
+        if not aid or aid in ac_ids:
+            diags.append(Diagnostic("IR_AC_ID", Severity.ERROR, f"Invalid/duplicate AC id: {aid!r}", path=rel))
+        ac_ids.add(aid)
+
+    # Cross-check referenced DO/BR IDs against domain IR when present.
+    known_dos: set[str] = set()
+    if domain_ir_path(root).is_file():
+        try:
+            dom = _load_json_dict(domain_ir_path(root))
+            known_dos = {str(d.get("id")) for d in (dom.get("data_objects") or []) if isinstance(d, dict)}
+            known_brs = {str(b.get("id")) for b in (dom.get("business_rules") or []) if isinstance(b, dict)}
+            for ref in doc.get("data_object_refs") or []:
+                if ref not in known_dos:
+                    diags.append(
+                        Diagnostic("IR_CHANGE_DO_REF", Severity.ERROR, f"Unknown DO reference: {ref!r}", path=rel)
+                    )
+            for ref in doc.get("business_rule_refs") or []:
+                if ref not in known_brs:
+                    diags.append(
+                        Diagnostic("IR_CHANGE_BR_REF", Severity.ERROR, f"Unknown BR reference: {ref!r}", path=rel)
+                    )
+        except IRValidationError:
+            pass
+
+    # Optional DO CRUD/event operations matrix (Stage 05+)
+    for op in doc.get("do_operations") or []:
+        if not isinstance(op, dict):
+            diags.append(Diagnostic("IR_DO_OP_FORMAT", Severity.ERROR, "do_operations entries must be objects", path=rel))
+            continue
+        did = str(op.get("do_id") or "").strip()
+        if not did:
+            diags.append(Diagnostic("IR_DO_OP_ID", Severity.ERROR, "do_operations entry missing do_id", path=rel))
+        elif known_dos and did not in known_dos:
+            diags.append(Diagnostic("IR_DO_OP_REF", Severity.ERROR, f"do_operations references unknown DO {did!r}", path=rel))
+
+    impact = doc.get("baseline_impact")
+    if not isinstance(impact, dict) or impact.get("classification") not in (
+        "NO_IMPACT",
+        "COMPATIBLE_EXTEND",
+        "BASELINE_CHANGE_REQUIRED",
+    ):
+        diags.append(
+            Diagnostic(
+                "IR_BASELINE_IMPACT",
+                Severity.ERROR,
+                "baseline_impact.classification must be NO_IMPACT, COMPATIBLE_EXTEND, or BASELINE_CHANGE_REQUIRED",
+                path=rel,
+            )
+        )
+
+    impact_cls = impact.get("classification") if isinstance(impact, dict) else ""
+
+    if phase == "design":
+        # Shared-contract evolution check (writers/readers + Tolerant Reader vs Fail-Fast boundary)
+        for sci in doc.get("shared_contract_impacts") or []:
+            if not isinstance(sci, dict):
+                continue
+            target = str(sci.get("target") or "").strip()
+            boundary = str(sci.get("boundary") or "").upper()
+            policy = str(sci.get("policy") or "").upper()
+            if not target:
+                diags.append(Diagnostic("IR_SCI_TARGET", Severity.ERROR, "shared_contract_impacts entry missing target", path=rel))
+            if boundary not in BOUNDARY_MODES:
+                diags.append(
+                    Diagnostic(
+                        "IR_SCI_BOUNDARY",
+                        Severity.ERROR,
+                        f"shared_contract_impacts[{target}] boundary must be TOLERANT_READER or FAIL_FAST",
+                        path=rel,
+                    )
+                )
+            if policy not in EVOLUTION_POLICIES:
+                diags.append(
+                    Diagnostic(
+                        "IR_SCI_POLICY",
+                        Severity.ERROR,
+                        f"shared_contract_impacts[{target}] policy must be LOCAL_ONLY, COMPATIBLE_EXTEND, or BREAKING_CHANGE",
+                        path=rel,
+                    )
+                )
+            elif policy == "BREAKING_CHANGE" and impact_cls != "BASELINE_CHANGE_REQUIRED":
+                diags.append(
+                    Diagnostic(
+                        "IR_SCI_BREAKING_ESCALATION",
+                        Severity.ERROR,
+                        f"BREAKING_CHANGE on shared contract {target!r} requires baseline_impact.classification='BASELINE_CHANGE_REQUIRED'",
+                        path=rel,
+                    )
+                )
+
+        # External/third-party interface contract check
+        for ext in doc.get("external_interfaces") or []:
+            if not isinstance(ext, dict):
+                continue
+            eid = str(ext.get("id") or "").strip()
+            if not eid or not str(ext.get("provider") or "").strip() or not str(ext.get("test_double") or "").strip():
+                diags.append(
+                    Diagnostic(
+                        "IR_EXT_IFACE_INCOMPLETE",
+                        Severity.ERROR,
+                        f"external_interfaces[{eid or '?'}] requires non-empty id, provider, and test_double",
+                        path=rel,
+                    )
+                )
+
+        # Static waiver ledger check
+        for w in doc.get("static_waivers") or []:
+            if not isinstance(w, dict) or not all(str(w.get(k) or "").strip() for k in ("rule", "path", "reason", "approver")):
+                diags.append(
+                    Diagnostic(
+                        "IR_STATIC_WAIVER_INCOMPLETE",
+                        Severity.ERROR,
+                        "Each static_waivers entry requires rule, path, reason, and approver",
+                        path=rel,
+                    )
+                )
+
+        # Governance frozen HARD constraint binding check
+        gov = load_governance_ir(root)
+        if gov:
+            hard_ids = {
+                str(c["id"])
+                for c in (gov.get("constraints") or [])
+                if isinstance(c, dict)
+                and c.get("id")
+                and bool(c.get("frozen", True))
+                and str(c.get("level") or "HARD").upper() == "HARD"
+            }
+            if hard_ids:
+                bindings = {
+                    str(b.get("constraint_id")): b
+                    for b in (doc.get("constraint_bindings") or [])
+                    if isinstance(b, dict) and b.get("constraint_id")
+                }
+                for cid_req in sorted(hard_ids):
+                    b = bindings.get(cid_req)
+                    if b is None:
+                        diags.append(
+                            Diagnostic(
+                                "IR_CONSTRAINT_UNBOUND",
+                                Severity.ERROR,
+                                f"Frozen HARD constraint {cid_req!r} is missing from constraint_bindings[]",
+                                path=rel,
+                                fix_hint=f"Bind {cid_req!r} with status ('SATISFIED'|'N/A') and evidence/reason.",
+                            )
+                        )
+                    elif str(b.get("status") or "").upper() not in ("SATISFIED", "N/A") or not str(b.get("evidence") or "").strip():
+                        diags.append(
+                            Diagnostic(
+                                "IR_CONSTRAINT_INVALID",
+                                Severity.ERROR,
+                                f"constraint_bindings[{cid_req!r}] requires status ('SATISFIED'|'N/A') and non-empty evidence",
+                                path=rel,
+                            )
+                        )
+        sl = doc.get("slice") or {}
+        owned = sl.get("owned") or []
+        if not isinstance(sl, dict) or not owned:
+            diags.append(
+                Diagnostic(
+                    "IR_SLICE_EMPTY",
+                    Severity.ERROR,
+                    "Stage 07 requires slice.owned paths in Change IR for Implementation Slice isolation",
+                    path=rel,
+                    fix_hint="Add owned path globs (e.g. 'src/orders/**') to slice.owned",
+                )
+            )
+        tcs = doc.get("test_cases") or []
+        if not tcs:
+            diags.append(Diagnostic("IR_TESTS_EMPTY", Severity.ERROR, "Stage 07 requires test_cases covering ACs", path=rel))
+        else:
+            covered_acs = {
+                str(ref)
+                for tc in tcs
+                if isinstance(tc, dict)
+                for ref in (tc.get("ac_ids") or [])
+            }
+            uncovered = sorted(ac_ids - covered_acs)
+            if uncovered:
+                diags.append(
+                    Diagnostic(
+                        "IR_TEST_AC_GAP",
+                        Severity.ERROR,
+                        f"Acceptance criteria not covered by any test_case: {', '.join(uncovered)}",
+                        path=rel,
+                    )
+                )
+
+        if has_frontend_ui:
+            pages = [p for p in (doc.get("pages") or []) if isinstance(p, dict) and p.get("id")]
+            page_ids = {str(p["id"]) for p in pages}
+            actions = [a for a in (doc.get("ui_actions") or []) if isinstance(a, dict)]
+            if not pages:
+                diags.append(Diagnostic("IR_PAGES_EMPTY", Severity.ERROR, "Frontend UI Change must declare pages[]", path=rel))
+            if not actions:
+                diags.append(Diagnostic("IR_UI_ACTIONS_EMPTY", Severity.ERROR, "Frontend UI Change must declare ui_actions[]", path=rel))
+            else:
+                lifecycle_pages = {
+                    str(a.get("page_id"))
+                    for a in actions
+                    if str(a.get("element_type") or "").lower() == "lifecycle"
+                }
+                for pid in sorted(page_ids - lifecycle_pages):
+                    diags.append(
+                        Diagnostic(
+                            "IR_PAGE_INIT_MISSING",
+                            Severity.ERROR,
+                            f"Page {pid} is missing a mandatory element_type='lifecycle' data-init action in ui_actions[]",
+                            path=rel,
+                            fix_hint=f"Add an init action (element_type='lifecycle', page_id='{pid}') to ui_actions[]",
+                        )
+                    )
+
+    return diags
+
+
+def query_ir_by_ids(root: Path, ids: list[str], *, change_id: str | None = None) -> dict[str, Any]:
+    """Precision-slice Canonical IR objects by ID (FLOW/NODE/DO/BR/ROLE/AC/PAGE/TC)."""
+    wanted = {str(x).strip() for x in ids if str(x).strip()}
+    result: dict[str, Any] = {"matched": {}, "missing": []}
+    index: dict[str, Any] = {}
+
+    if domain_ir_path(root).is_file():
+        dom = _load_json_dict(domain_ir_path(root))
+        for bucket in ("roles", "data_objects", "business_rules"):
+            for item in dom.get(bucket) or []:
+                if isinstance(item, dict) and item.get("id"):
+                    index[str(item["id"])] = {"source": IR_DOMAIN_REL, "kind": bucket, "item": item}
+        for fl in dom.get("flows") or []:
+            if isinstance(fl, dict) and fl.get("id"):
+                index[str(fl["id"])] = {"source": IR_DOMAIN_REL, "kind": "flow", "item": fl}
+                for node in fl.get("nodes") or []:
+                    if isinstance(node, dict) and node.get("id"):
+                        index[str(node["id"])] = {"source": IR_DOMAIN_REL, "kind": "node", "item": node}
+
+    if governance_ir_path(root).is_file():
+        gov = _load_json_dict(governance_ir_path(root))
+        for bucket in ("open_questions", "decisions", "assumptions", "lessons", "constraints"):
+            for item in gov.get(bucket) or []:
+                if isinstance(item, dict) and item.get("id"):
+                    index[str(item["id"])] = {"source": IR_GOVERNANCE_REL, "kind": bucket, "item": item}
+
+    if change_id and change_ir_path(root, change_id).is_file():
+        ch = _load_json_dict(change_ir_path(root, change_id))
+        src = f"{IR_CHANGES_DIR_REL}/{change_id}.json"
+        for bucket in ("acceptance_criteria", "pages", "ui_actions", "test_cases"):
+            for item in ch.get(bucket) or []:
+                if isinstance(item, dict) and item.get("id"):
+                    index[str(item["id"])] = {"source": src, "kind": bucket, "item": item}
+
+    for key in sorted(wanted):
+        if key in index:
+            result["matched"][key] = index[key]
+        else:
+            result["missing"].append(key)
+    return result
+
+
+def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[str]:
+    """Deterministically render human-readable Markdown views from Canonical IR."""
+    written: list[str] = []
+
+    if domain_ir_path(root).is_file():
+        dom = _load_json_dict(domain_ir_path(root))
+        lines = [
+            f"# Product Requirements — {dom.get('project_name', 'Project')}",
+            "",
+            f"> Rendered deterministically from `{IR_DOMAIN_REL}`. Edit IR as SSOT.",
+            "",
+            f"- **Target Platforms**: {', '.join(dom.get('target_platforms') or [])}",
+            "",
+            "## Roles",
+            "",
+            "| ID | Name | Permissions |",
+            "|---|---|---|",
+        ]
+        for r in dom.get("roles") or []:
+            lines.append(f"| `{r.get('id')}` | {r.get('name', '')} | {', '.join(r.get('permissions') or [])} |")
+        lines.extend(["", "## Data Objects", "", "| ID | Name | Owner | Evolution Policy | Key Fields |", "|---|---|---|---|---|"])
+        for do in dom.get("data_objects") or []:
+            lines.append(
+                f"| `{do.get('id')}` | {do.get('name', '')} | {do.get('owner', '')} | "
+                f"`{do.get('evolution_policy', 'COMPATIBLE_EXTEND')}` | {', '.join(do.get('fields') or [])} |"
+            )
+        lines.extend(["", "## Business Rules", ""])
+        for br in dom.get("business_rules") or []:
+            lines.append(f"- **`{br.get('id')}`**: {br.get('statement', '')}")
+        if dom.get("glossary"):
+            lines.extend(["", "## Glossary", "", "| Term | Definition |", "|---|---|"])
+            for g in dom["glossary"]:
+                lines.append(f"| `{g.get('term', '')}` | {g.get('definition', '')} |")
+        if isinstance(dom.get("acceptance_policy"), dict):
+            ap = dom["acceptance_policy"]
+            lines.extend(
+                [
+                    "",
+                    "## Acceptance Policy",
+                    "",
+                    f"- **Criteria**: {ap.get('criteria', '')}",
+                    f"- **Sign-off Roles**: {', '.join(ap.get('signoff_roles') or []) or '-'}",
+                ]
+            )
+        out_req = Path(root) / "docs" / "product" / "requirements.md"
+        out_req.parent.mkdir(parents=True, exist_ok=True)
+        out_req.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        written.append("docs/product/requirements.md")
+
+    if roadmap_ir_path(root).is_file():
+        rm = _load_json_dict(roadmap_ir_path(root))
+        lines = [
+            "# Proposal Roadmap",
+            "",
+            f"> Rendered deterministically from `{IR_ROADMAP_REL}`.",
+            "",
+            "| Change ID | Milestone | Track | UI Mode | Dependencies | Title |",
+            "|---|---|---|---|---|---|",
+        ]
+        for ch in rm.get("changes") or []:
+            deps = ", ".join(ch.get("dependencies") or []) or "-"
+            lines.append(
+                f"| `{ch.get('id')}` | {ch.get('milestone', '-')} | `{ch.get('track', 'full')}` | "
+                f"`{ch.get('ui_mode', 'inherit')}` | {deps} | {ch.get('title', '')} |"
+            )
+        out_rm = Path(root) / "docs" / "product" / "roadmap.md"
+        out_rm.parent.mkdir(parents=True, exist_ok=True)
+        out_rm.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        written.append("docs/product/roadmap.md")
+
+    if governance_ir_path(root).is_file():
+        gov = _load_json_dict(governance_ir_path(root))
+        cl = gov.get("code_layout") or {}
+        glines = [
+            "# Architecture Governance",
+            "",
+            f"> Rendered deterministically from `{IR_GOVERNANCE_REL}`.",
+            "",
+            f"- **Code Layout Strategy**: `{cl.get('strategy', 'footprint')}`",
+            "",
+            "## Constraints",
+            "",
+            "| ID | Level | Frozen | Scope | Rule |",
+            "|---|---|---|---|---|",
+        ]
+        for con in gov.get("constraints") or []:
+            glines.append(
+                f"| `{con.get('id', '')}` | `{con.get('level', 'HARD')}` | `{con.get('frozen', True)}` | "
+                f"{con.get('scope', '-')} | {con.get('rule', '')} |"
+            )
+        glines.extend(["", "## Decisions (ADR)", "", "| ID | Status | Title | Rationale |", "|---|---|---|---|"])
+        for dec in gov.get("decisions") or []:
+            glines.append(
+                f"| `{dec.get('id', '')}` | `{dec.get('status', 'ACCEPTED')}` | {dec.get('title', '')} | {dec.get('rationale', '')} |"
+            )
+        glines.extend(["", "## Open Questions", "", "| ID | Status | Blocking | Owner | Question |", "|---|---|---|---|---|"])
+        for oq in gov.get("open_questions") or []:
+            glines.append(
+                f"| `{oq.get('id', '')}` | `{oq.get('status', 'OPEN')}` | `{oq.get('blocking', False)}` | "
+                f"{oq.get('owner', '-')} | {oq.get('question', '')} |"
+            )
+        glines.extend(["", "## Lessons Learned", ""])
+        for les in gov.get("lessons") or []:
+            glines.append(f"- **`{les.get('id', '')}`** (`{les.get('stage', '*')}`): {les.get('summary', '')}")
+        out_gov = Path(root) / "docs" / "architecture" / "governance.md"
+        out_gov.parent.mkdir(parents=True, exist_ok=True)
+        out_gov.write_text("\n".join(glines) + "\n", encoding="utf-8")
+        written.append("docs/architecture/governance.md")
+
+    cids = [change_id] if change_id else [p.stem for p in sorted((Path(root) / IR_CHANGES_DIR_REL).glob("*.json"))] if (Path(root) / IR_CHANGES_DIR_REL).is_dir() else []
+    for cid in cids:
+        if not cid or not change_ir_path(root, cid).is_file():
+            continue
+        ch = _load_json_dict(change_ir_path(root, cid))
+        # Render proposal.md
+        prop_lines = [
+            f"# Change Proposal: `{cid}`",
+            "",
+            f"> Rendered from `.digoo/ir/changes/{cid}.json`.",
+            "",
+            f"- **Title**: {ch.get('title', cid)}",
+            f"- **Track**: `{ch.get('track', 'full')}`",
+            f"- **Target Platforms**: {', '.join(ch.get('target_platforms') or [])}",
+            f"- **Baseline Impact**: `{(ch.get('baseline_impact') or {}).get('classification', 'UNKNOWN')}`",
+            "",
+            "## Acceptance Criteria",
+            "",
+        ]
+        for ac in ch.get("acceptance_criteria") or []:
+            prop_lines.append(f"- **`{ac.get('id')}`**: {ac.get('description', '')}")
+        prop_path = Path(root) / "changes" / cid / "proposal.md"
+        prop_path.parent.mkdir(parents=True, exist_ok=True)
+        prop_path.write_text("\n".join(prop_lines) + "\n", encoding="utf-8")
+        written.append(f"changes/{cid}/proposal.md")
+
+        # Render design.md
+        sl = ch.get("slice") or {}
+        des_lines = [
+            f"# Detailed Design: `{cid}`",
+            "",
+            f"> Rendered from `.digoo/ir/changes/{cid}.json`.",
+            "",
+            "## Implementation Slice",
+            "",
+            f"- **Owned Paths**: {', '.join(sl.get('owned') or []) or '-'}",
+            f"- **Integration Paths**: {', '.join(sl.get('integration') or []) or '-'}",
+            "",
+            "## UI Actions",
+            "",
+            "| ID | Page | Element | Type | Action | Handler | API Operation |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for act in ch.get("ui_actions") or []:
+            des_lines.append(
+                f"| `{act.get('id', '')}` | `{act.get('page_id', '')}` | `{act.get('element_id', '')}` | "
+                f"`{act.get('element_type', '')}` | `{act.get('action_type', '')}` | "
+                f"`{act.get('handler', '')}` | `{act.get('operation_id', '-')}` |"
+            )
+        des_lines.extend(["", "## Field Mappings", "", "| API Field | DB Column / Source | DTO Field | UI Field |", "|---|---|---|---|"])
+        for fm in ch.get("field_mappings") or []:
+            des_lines.append(
+                f"| `{fm.get('api_field', '')}` | `{fm.get('db_column', '')}` | "
+                f"`{fm.get('dto_field', '')}` | `{fm.get('ui_field', '-')}` |"
+            )
+        des_lines.extend(["", "## Test Cases", "", "| ID | ACs | Level | Summary |", "|---|---|---|---|"])
+        for tc in ch.get("test_cases") or []:
+            des_lines.append(
+                f"| `{tc.get('id', '')}` | {', '.join(tc.get('ac_ids') or [])} | `{tc.get('level', 'unit')}` | {tc.get('summary', '')} |"
+            )
+        if ch.get("do_operations"):
+            des_lines.extend(["", "## Data Object Operations", "", "| DO | C | R | U | D | Source | Destination | Events |", "|---|---|---|---|---|---|---|---|"])
+            for op in ch["do_operations"]:
+                des_lines.append(
+                    f"| `{op.get('do_id', '')}` | {op.get('create', '-')} | {op.get('read', '-')} | "
+                    f"{op.get('update', '-')} | {op.get('delete', '-')} | {op.get('source', '-')} | "
+                    f"{op.get('destination', '-')} | {', '.join(op.get('events') or []) or '-'} |"
+                )
+        if ch.get("shared_contract_impacts"):
+            des_lines.extend(["", "## Shared Contract Impacts", "", "| Target | Boundary | Policy | Writers | Readers |", "|---|---|---|---|---|"])
+            for sci in ch["shared_contract_impacts"]:
+                des_lines.append(
+                    f"| `{sci.get('target', '')}` | `{sci.get('boundary', '')}` | `{sci.get('policy', '')}` | "
+                    f"{', '.join(sci.get('writers') or []) or '-'} | {', '.join(sci.get('readers') or []) or '-'} |"
+                )
+        if ch.get("external_interfaces"):
+            des_lines.extend(["", "## External Interfaces", "", "| ID | Provider | Contract | Sandbox | Test Double |", "|---|---|---|---|---|"])
+            for ext in ch["external_interfaces"]:
+                des_lines.append(
+                    f"| `{ext.get('id', '')}` | {ext.get('provider', '')} | {ext.get('contract_url', '-')} | "
+                    f"{ext.get('sandbox', '-')} | {ext.get('test_double', '')} |"
+                )
+        if ch.get("constraint_bindings"):
+            des_lines.extend(["", "## Constraint Bindings", "", "| Constraint ID | Status | Evidence |", "|---|---|---|"])
+            for cb in ch["constraint_bindings"]:
+                des_lines.append(
+                    f"| `{cb.get('constraint_id', '')}` | `{cb.get('status', '')}` | {cb.get('evidence', '')} |"
+                )
+        des_path = Path(root) / "changes" / cid / "design.md"
+        des_path.parent.mkdir(parents=True, exist_ok=True)
+        des_path.write_text("\n".join(des_lines) + "\n", encoding="utf-8")
+        written.append(f"changes/{cid}/design.md")
+
+        # Auto-derive traceability.md matrix (AC -> DO -> UI Actions -> API Ops -> Test Cases)
+        acs = [a for a in (ch.get("acceptance_criteria") or []) if isinstance(a, dict) and a.get("id")]
+        if acs or ch.get("test_cases") or ch.get("ui_actions"):
+            do_refs = ", ".join(ch.get("data_object_refs") or []) or "-"
+            ui_ops = sorted({str(a.get("operation_id")) for a in (ch.get("ui_actions") or []) if isinstance(a, dict) and a.get("operation_id")})
+            ui_ids = sorted({str(a.get("id")) for a in (ch.get("ui_actions") or []) if isinstance(a, dict) and a.get("id")})
+            tr_lines = [
+                f"# Traceability Matrix: `{cid}`",
+                "",
+                f"> Auto-derived from `.digoo/ir/changes/{cid}.json`. Never hand-edit.",
+                "",
+                "| AC ID | Data Objects | UI Actions | API Operations | Test Cases |",
+                "|---|---|---|---|---|",
+            ]
+            tcs = [t for t in (ch.get("test_cases") or []) if isinstance(t, dict)]
+            for ac in acs:
+                aid = str(ac["id"])
+                matched_tcs = [str(t.get("id")) for t in tcs if aid in (t.get("ac_ids") or []) and t.get("id")]
+                tr_lines.append(
+                    f"| `{aid}` | {do_refs} | {', '.join(ui_ids) or '-'} | "
+                    f"{', '.join(ui_ops) or '-'} | {', '.join(matched_tcs) or '-'} |"
+                )
+            tr_path = Path(root) / "changes" / cid / "traceability.md"
+            tr_path.parent.mkdir(parents=True, exist_ok=True)
+            tr_path.write_text("\n".join(tr_lines) + "\n", encoding="utf-8")
+            written.append(f"changes/{cid}/traceability.md")
+
+    return written
+
+
+def scaffold_sample_change_ir(root: Path, change_id: str, *, track: str = "full") -> Path:
+    """Create a starter Change IR JSON file if absent."""
+    cid = validate_change_id(change_id)
+    path = change_ir_path(root, cid)
+    if not path.is_file():
+        atomic_write_json(
+            path,
+            {
+                "change_id": cid,
+                "title": f"PENDING title for {cid}",
+                "track": track,
+                "ui_mode": "",
+                "target_platforms": ["web"],
+                "baseline_impact": {
+                    "classification": "NO_IMPACT",
+                    "notes": "",
+                },
+                "data_object_refs": [],
+                "business_rule_refs": [],
+                "acceptance_criteria": [],
+                "pages": [],
+                "ui_actions": [],
+                "field_mappings": [],
+                "slice": {"owned": [], "integration": []},
+                "test_cases": [],
+            },
+        )
+    return path

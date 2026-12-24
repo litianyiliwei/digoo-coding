@@ -1,0 +1,117 @@
+"""Shared pytest helpers for Digoo v4 tests."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+
+def write_json(path: Path, data: Any) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def write_text(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def sample_domain_ir() -> dict[str, Any]:
+    return {
+        "project_name": "AgriDemo",
+        "target_platforms": ["web", "backend"],
+        "roles": [{"id": "ROLE-001", "name": "Farm Admin", "permissions": ["order:create", "order:read"]}],
+        "flows": [
+            {
+                "id": "FLOW-001",
+                "name": "Order Checkout",
+                "nodes": [{"id": "NODE-001", "role": "ROLE-001", "action": "Create order"}],
+            }
+        ],
+        "data_objects": [
+            {
+                "id": "DO-001",
+                "name": "Order",
+                "owner": "orders-service",
+                "evolution_policy": "COMPATIBLE_EXTEND",
+                "fields": ["order_id", "crop_name", "memo"],
+            }
+        ],
+        "business_rules": [
+            {"id": "BR-001", "statement": "Order crop_name is required.", "data_objects": ["DO-001"]}
+        ],
+    }
+
+
+def sample_roadmap_ir() -> dict[str, Any]:
+    return {
+        "changes": [
+            {
+                "id": "order-crud",
+                "milestone": "M1",
+                "title": "Order CRUD",
+                "track": "full",
+                "ui_mode": "requirements-direct",
+                "dependencies": [],
+            },
+            {
+                "id": "order-analytics",
+                "milestone": "M2",
+                "title": "Order Analytics",
+                "track": "full",
+                "ui_mode": "no-ui",
+                "dependencies": ["order-crud"],
+            },
+        ]
+    }
+
+
+def sample_change_ir(change_id: str = "order-crud", *, ui_mode: str = "requirements-direct") -> dict[str, Any]:
+    return {
+        "change_id": change_id,
+        "title": "Order CRUD",
+        "track": "full",
+        "ui_mode": ui_mode,
+        "target_platforms": ["web", "backend"] if ui_mode != "no-ui" else ["backend"],
+        "baseline_impact": {"classification": "NO_IMPACT", "notes": "Uses existing DO-001"},
+        "data_object_refs": ["DO-001"],
+        "business_rule_refs": ["BR-001"],
+        "acceptance_criteria": [
+            {"id": "AC-001", "description": "Admin creates an order and sees it persisted after reload."}
+        ],
+        "pages": [{"id": "PAGE-001", "platform": "web", "route": "/orders"}] if ui_mode != "no-ui" else [],
+        "ui_actions": (
+            [
+                {
+                    "id": "ACT-001",
+                    "page_id": "PAGE-001",
+                    "element_id": "page-init",
+                    "element_type": "lifecycle",
+                    "action_type": "query",
+                    "handler": "loadOrders",
+                    "operation_id": "listOrders",
+                    "response_fields": ["cropName", "memo"],
+                },
+                {
+                    "id": "ACT-002",
+                    "page_id": "PAGE-001",
+                    "element_id": "btn-submit",
+                    "element_type": "button",
+                    "action_type": "mutation",
+                    "handler": "submitOrder",
+                    "operation_id": "createOrder",
+                    "request_fields": ["cropName", "memo"],
+                },
+            ]
+            if ui_mode != "no-ui"
+            else []
+        ),
+        "field_mappings": [
+            {"api_field": "cropName", "db_column": "orders.crop_name", "dto_field": "cropName", "ui_field": "cropName"},
+            {"api_field": "memo", "db_column": "orders.memo", "dto_field": "memo", "ui_field": "memo"},
+        ],
+        "slice": {"owned": ["src/orders/**"], "integration": ["src/router.ts"]},
+        "test_cases": [{"id": "TC-001", "ac_ids": ["AC-001"], "level": "integration", "summary": "Create & reload order"}],
+    }

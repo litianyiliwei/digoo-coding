@@ -1,0 +1,202 @@
+"""Tests for absorbed P0-P2 governance designs: Governance IR, Change enrichments, diff pinning, and Stage 10 checks."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from conftest import sample_change_ir, sample_domain_ir, write_json, write_text
+from digoo.analyzers.footprint import check_change_footprint, compute_diff_snapshot
+from digoo.cli.init_cmd import init_project
+from digoo.domain import GateStatus, RunContext
+from digoo.engine import context as ctx_engine
+from digoo.gates import run_single_gate
+from digoo.storage import ir_store
+
+
+def _sample_governance_ir() -> dict:
+    return {
+        "code_layout": {
+            "strategy": "footprint",
+            "roots": {"frontend": ["web/src"], "backend": ["backend/src"]},
+        },
+        "constraints": [
+            {"id": "CON-001", "level": "HARD", "frozen": True, "scope": "api", "rule": "Use typed DTOs only."}
+        ],
+        "decisions": [
+            {"id": "DEC-001", "status": "ACCEPTED", "title": "Modular monolith", "rationale": "Low operational overhead."}
+        ],
+        "open_questions": [
+            {"id": "OQ-001", "status": "OPEN", "blocking": False, "owner": "pm", "question": "Confirm export CSV limit."}
+        ],
+        "assumptions": [
+            {"id": "ASM-001", "statement": "PostgreSQL 15+ available.", "verified": True}
+        ],
+        "lessons": [
+            {"id": "LESSON-001", "stage": "08", "summary": "Always verify reload round-trip persistence."}
+        ],
+    }
+
+
+def test_governance_ir_validation_context_injection_and_rendering(tmp_path: Path) -> None:
+    write_json(ir_store.governance_ir_path(tmp_path), _sample_governance_ir())
+    assert ir_store.validate_governance_ir(tmp_path) == []
+
+    # Rendering produces governance.md
+    written = ir_store.render_markdown_views(tmp_path)
+    assert "docs/architecture/governance.md" in written
+    assert "CON-001" in (tmp_path / "docs/architecture/governance.md").read_text(encoding="utf-8")
+
+    # Precision ID slicing resolves Governance IR IDs
+    sliced = ir_store.query_ir_by_ids(tmp_path, ["CON-001", "DEC-001", "LESSON-001"])
+    assert set(sliced["matched"]) == {"CON-001", "DEC-001", "LESSON-001"}
+
+    # Context injection delivers lessons + hard constraints to Stage 08
+    bundle08 = ctx_engine.build_stage_context(tmp_path, "08")
+    assert len(bundle08["governance"]["lessons"]) == 1
+    assert len(bundle08["governance"]["hard_constraints"]) == 1
+
+    # Blocking OPEN question fails closed
+    bad = _sample_governance_ir()
+    bad["open_questions"][0]["blocking"] = True
+    write_json(ir_store.governance_ir_path(tmp_path), bad)
+    codes = {d.code for d in ir_store.validate_governance_ir(tmp_path)}
+    assert "IR_GOV_OQ_BLOCKING" in codes
+
+
+def test_change_ir_shared_contract_external_iface_and_constraint_binding(tmp_path: Path) -> None:
+    write_json(ir_store.domain_ir_path(tmp_path), sample_domain_ir())
+    write_json(ir_store.governance_ir_path(tmp_path), _sample_governance_ir())
+
+    ch = sample_change_ir("order-crud", ui_mode="no-ui")
+    ch["do_operations"] = [{"do_id": "DO-999", "create": "Y"}]
+    ch["shared_contract_impacts"] = [
+        {
+            "target": "orders.payload",
+            "writers": ["order-svc"],
+            "readers": ["report-svc"],
+            "boundary": "TOLERANT_READER",
+            "policy": "BREAKING_CHANGE",
+        }
+    ]
+    ch["external_interfaces"] = [{"id": "EXT-001", "provider": "SMS Gateway"}]  # missing test_double
+    ch["static_waivers"] = [{"rule": "no-any", "path": "src/a.ts"}]  # missing reason & approver
+    # missing constraint_bindings for CON-001
+    write_json(ir_store.change_ir_path(tmp_path, "order-crud"), ch)
+
+    codes = {
+        d.code
+        for d in ir_store.validate_change_ir(tmp_path, "order-crud", phase="design", has_frontend_ui=False)
+    }
+    assert {
+        "IR_DO_OP_REF",
+        "IR_SCI_BREAKING_ESCALATION",
+        "IR_EXT_IFACE_INCOMPLETE",
+        "IR_STATIC_WAIVER_INCOMPLETE",
+        "IR_CONSTRAINT_UNBOUND",
+    } <= codes
+
+    # Fix all issues -> passes cleanly and renders enriched design.md tables
+    ch["baseline_impact"] = {"classification": "BASELINE_CHANGE_REQUIRED", "notes": "Breaking payload v2"}
+    ch["do_operations"] = [{"do_id": "DO-001", "create": "Y", "events": ["order.created"]}]
+    ch["external_interfaces"] = [{"id": "EXT-001", "provider": "SMS Gateway", "sandbox": "yes", "test_double": "MockSmsClient"}]
+    ch["static_waivers"] = [{"rule": "no-any", "path": "src/a.ts", "reason": "legacy lib", "approver": "alice"}]
+    ch["constraint_bindings"] = [{"constraint_id": "CON-001", "status": "SATISFIED", "evidence": "Typed OrderResp DTO"}]
+    write_json(ir_store.change_ir_path(tmp_path, "order-crud"), ch)
+    assert ir_store.validate_change_ir(tmp_path, "order-crud", phase="design", has_frontend_ui=False) == []
+
+    ir_store.render_markdown_views(tmp_path, change_id="order-crud")
+    design_md = (tmp_path / "changes/order-crud/design.md").read_text(encoding="utf-8")
+    assert "## Data Object Operations" in design_md
+    assert "## Shared Contract Impacts" in design_md
+    assert "## External Interfaces" in design_md
+    assert "## Constraint Bindings" in design_md
+
+
+def test_stage08_09_diff_pinning_cross_check_and_delta_approval(tmp_path: Path) -> None:
+    init_project(tmp_path, project_name="PinDemo", track="micro")
+    cid = "fix-pin"
+    ir = sample_change_ir(cid, ui_mode="no-ui")
+    write_json(ir_store.change_ir_path(tmp_path, cid), ir)
+    write_text(tmp_path / "src/orders/svc.py", "def ok(): return 1\n")
+
+    snap = compute_diff_snapshot(tmp_path, changed_files=["src/orders/svc.py"])
+    write_json(
+        tmp_path / f"changes/{cid}/evidence/builder-verification.json",
+        {
+            "builder_identity": "builder-1",
+            "verdict": "PASS",
+            "diff_sha256": snap["diff_sha256"],
+        },
+    )
+    ctx08 = RunContext(root=tmp_path, change_id=cid, stage_id="08-implementation", options={"changed_files": ["src/orders/svc.py"]})
+    assert run_single_gate("builder-verification", ctx08).status == GateStatus.PASS
+
+    # Modify source file after pinning -> Stage 08 detects drift
+    write_text(tmp_path / "src/orders/svc.py", "def ok(): return 2\n")
+    r_drift = run_single_gate("builder-verification", ctx08)
+    assert r_drift.status == GateStatus.FAIL
+    assert any(d.code == "BV_DIFF_HASH_DRIFT" for d in r_drift.diagnostics)
+
+    # Restore file and test Stage 09 cross-check against Stage 08
+    write_text(tmp_path / "src/orders/svc.py", "def ok(): return 1\n")
+    write_text(tmp_path / f"changes/{cid}/evidence/independent-verification.md", "# Verify\nPASS\n")
+    write_json(
+        tmp_path / f"changes/{cid}/evidence/independent-verification.json",
+        {
+            "reviewer_identity": "builder-1",  # spoofing self-review by omitting builder_identity
+            "verdict": "PASS",
+            "diff_sha256": "deadbeef",
+            "test_runs": [{"name": "pytest", "status": "FAIL"}],
+        },
+    )
+    ctx09 = RunContext(root=tmp_path, change_id=cid, stage_id="09-independent-verify")
+    r09 = run_single_gate("independent-verification", ctx09)
+    assert r09.status == GateStatus.FAIL
+    codes09 = {d.code for d in r09.diagnostics}
+    assert {"IV_SELF_REVIEW_CROSSCHECK", "IV_DIFF_HASH_MISMATCH", "IV_TEST_RUN_FAILED"} <= codes09
+
+    # Valid independent review passes
+    write_json(
+        tmp_path / f"changes/{cid}/evidence/independent-verification.json",
+        {
+            "builder_identity": "builder-1",
+            "reviewer_identity": "verifier-2",
+            "verdict": "PASS",
+            "diff_sha256": snap["diff_sha256"],
+            "test_runs": [{"name": "pytest", "status": "PASS"}],
+        },
+    )
+    assert run_single_gate("independent-verification", ctx09).status == GateStatus.PASS
+
+    # footprint-delta requires reviewer approval in Stage 09
+    write_json(
+        tmp_path / f"changes/{cid}/evidence/footprint-delta.json",
+        {"approved_paths": [{"path": "src/util.py", "reason": "shared helper"}]},
+    )
+    assert check_change_footprint(tmp_path, cid, changed_files=["src/util.py"], require_delta_approval=False) == []
+    fp09 = check_change_footprint(tmp_path, cid, changed_files=["src/util.py"], require_delta_approval=True)
+    assert any(d.code == "FOOTPRINT_DELTA_UNAPPROVED" for d in fp09)
+
+
+def test_stage09_visual_advisory_and_stage10_ui_and_writeback_checks(tmp_path: Path) -> None:
+    cid = "ui-wb"
+    ch = sample_change_ir(cid, ui_mode="design-first")
+    ch["baseline_impact"] = {"classification": "COMPATIBLE_EXTEND", "notes": "Adds memo column"}
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+    write_json(tmp_path / f"changes/{cid}/evidence/independent-verification.json", {"verdict": "PASS"})
+
+    # Stage 09 advisory visual drift emits WARN (never FAIL)
+    write_json(tmp_path / f"changes/{cid}/evidence/visual-check.json", {"mismatches": ["header padding 12 vs 16"]})
+    r_vis = run_single_gate("visual-advisory", RunContext(root=tmp_path, change_id=cid, stage_id="09-independent-verify"), advisory=True)
+    assert r_vis.status == GateStatus.WARN and r_vis.passed
+
+    # Stage 10 requires BOTH ## UI Acceptance and ## Baseline Write-Back
+    write_text(tmp_path / f"changes/{cid}/evidence/acceptance.md", "# Acceptance\nStage 09 PASS.\n")
+    ctx10 = RunContext(root=tmp_path, change_id=cid, stage_id="10-acceptance")
+    r10_bad = run_single_gate("acceptance-audit", ctx10)
+    assert {"ACCEPTANCE_NO_UI_SECTION", "ACCEPTANCE_NO_WRITEBACK"} <= {d.code for d in r10_bad.diagnostics}
+
+    write_text(
+        tmp_path / f"changes/{cid}/evidence/acceptance.md",
+        "# Acceptance\nStage 09 PASS.\n\n## UI Acceptance\nOK.\n\n## Baseline Write-Back\nUpdated domain.json DO-001.\n",
+    )
+    assert run_single_gate("acceptance-audit", ctx10).status == GateStatus.PASS
