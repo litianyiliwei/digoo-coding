@@ -1,6 +1,7 @@
 """Precision stage context bundler — zero full-spec bloat, on-demand IR ID slicing."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -95,6 +96,44 @@ def build_stage_context(
             "(design-first | design-prototype-reuse | requirements-direct | mixed | no-ui) "
             "and run `digoo workflow set-ui-mode --mode <mode>` before freezing the baseline."
         )
+    elif stage.code == "06" and ui_caps.has_visual_fidelity_checks:
+        ds: dict[str, Any] | None = None
+        if change_id and ir_store.change_ir_path(base, change_id).is_file():
+            try:
+                cidoc = json.loads(ir_store.change_ir_path(base, change_id).read_text(encoding="utf-8"))
+                raw_ds = cidoc.get("design_source")
+                if isinstance(raw_ds, dict):
+                    ds = raw_ds
+            except Exception:
+                ds = None
+        cid_hint = change_id or "<change-id>"
+        mode = str((ds or {}).get("mode") or "").strip().lower().replace("_", "-")
+        if mode not in ir_store.PROTOTYPE_SOURCES:
+            bundle["preflight_warning"] = (
+                "design-first Stage 06 requires confirming prototype source with the user before auditing: "
+                "(1) ask whether the prototype is user-provided (`user-provided`) or generated (`generated`); "
+                "(2) if generated, continue asking whether to use an MCP tool (`mcp`, and which MCP server) "
+                "or HTML generation (`html`). "
+                f"Record the answer via `digoo workflow set-design-source --change-id {cid_hint} "
+                "--mode <user-provided|generated> [--generator <mcp|html> [--mcp-server <name>]]`."
+            )
+        elif mode == "generated":
+            gen = str((ds or {}).get("generator") or "").strip().lower().replace("_", "-")
+            if gen not in ir_store.PROTOTYPE_GENERATORS:
+                bundle["preflight_warning"] = (
+                    "Prototype mode is `generated` but generator is UNCONFIRMED. "
+                    "Ask the user whether to generate the prototype using an MCP tool (`mcp`, and which MCP server) "
+                    "or HTML generation (`html`), then run "
+                    f"`digoo workflow set-design-source --change-id {cid_hint} --mode generated "
+                    "--generator <mcp|html> [--mcp-server <name>]`."
+                )
+            elif gen == "mcp" and not str((ds or {}).get("mcp_server") or "").strip():
+                bundle["preflight_warning"] = (
+                    "Prototype generator is `mcp` but `mcp_server` is UNCONFIRMED. "
+                    "Ask the user which MCP server/tool to use, then run "
+                    f"`digoo workflow set-design-source --change-id {cid_hint} --mode generated "
+                    "--generator mcp --mcp-server <name>`."
+                )
 
     if extract_ids:
         bundle["ir_slice"] = ir_store.query_ir_by_ids(base, extract_ids, change_id=change_id)

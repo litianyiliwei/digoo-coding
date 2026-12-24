@@ -335,6 +335,7 @@
       ],
       "guidance": [
         "Required only when resolved ui_mode includes visual design (design-first, design-prototype-reuse, or mixed visual platforms); auto-skipped otherwise.",
+        "For design-first visual scope (design-first or mixed with design-first platforms), explicitly ask the user whether the prototype is user-provided or generated; if generated, continue asking whether to use an MCP tool (and which MCP server) or HTML generation, then record via `digoo workflow set-design-source`.",
         "Record design source provenance and 6-dimension consistency verdict without storing screenshots as evidence."
       ]
     },

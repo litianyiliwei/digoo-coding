@@ -17,7 +17,7 @@ def _resolve_version() -> str:
     try:
         return _pkg_version("digoo-workflow-v4")
     except PackageNotFoundError:
-        return "4.0.0"
+        return "4.1.0"
 
 
 __version__: str = _resolve_version()

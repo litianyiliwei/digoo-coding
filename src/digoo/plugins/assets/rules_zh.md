@@ -15,6 +15,7 @@
 4. **自适应轨道与 5 种 UI 策略**：
    - 轨道：`full`（完整 10 阶段）、`standard`（5 阶段常规功能）、`micro`（3 阶段微改动/修复）。
    - 阶段 03 必须向用户显式确认 `ui_mode` 并通过 `digoo workflow set-ui-mode` 落盘后再冻结基线。
+   - 阶段 06 若为先设计后开发模式（`design-first` 或含 `design-first` 平台的 `mixed`），必须先问询是由用户提供原型（`user-provided`）还是生成原型（`generated`）；若选择生成原型，继续问询使用哪个 MCP（`mcp` + `mcp_server`）还是 HTML 生成（`html`），并通过 `digoo workflow set-design-source` 落盘。
    - 只要存在前端页面，行为门禁（`ui-actions`、`ui-wiring`）保持硬门禁；无视觉设计范围自动跳过阶段 06。
 5. **独立验证红线**：阶段 09（`09-independent-verify`）必须在独立只读会话中执行（`reviewer_identity != builder_identity`）。
 6. **Agent 边界**：不自动装依赖、不提交、不打标签、不发布，不代业务/设计/架构负责人拍板未决规则。

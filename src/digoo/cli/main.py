@@ -138,6 +138,18 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
         _emit({"ui_mode": proj["ui_mode"], "ui_platform_modes": proj["ui_platform_modes"]}, as_json=True)
         return 0
 
+    if sub == "set-design-source":
+        ds = dag.set_design_source(
+            root,
+            args.change_id,
+            mode=args.mode,
+            generator=args.generator,
+            mcp_server=args.mcp_server,
+            reference=args.reference,
+        )
+        _emit({"change_id": args.change_id, "design_source": ds}, as_json=True)
+        return 0
+
     if sub == "freeze-baseline":
         proj = dag.freeze_baseline(root)
         _emit(proj["baseline"], as_json=True)
@@ -473,6 +485,13 @@ def build_parser() -> argparse.ArgumentParser:
     w_ui = sp_wf.add_parser("set-ui-mode")
     w_ui.add_argument("--mode", required=True)
     w_ui.add_argument("--platform-modes", default="", help="Comma-separated platform=mode pairs for mixed mode")
+
+    w_ds = sp_wf.add_parser("set-design-source")
+    w_ds.add_argument("--change-id", required=True)
+    w_ds.add_argument("--mode", required=True, help="user-provided | generated")
+    w_ds.add_argument("--generator", default="", help="Required when --mode=generated: mcp | html")
+    w_ds.add_argument("--mcp-server", default="", help="Required when --generator=mcp: MCP server/tool name")
+    w_ds.add_argument("--reference", default="", help="Optional prototype path, URL, or provenance note")
 
     sp_wf.add_parser("freeze-baseline")
 

@@ -15,6 +15,7 @@
 4. **Adaptive tracks & UI modes**:
    - Tracks: `full` (10 stages), `standard` (5 change stages), `micro` (3 change stages).
    - Stage 03 must explicitly confirm `ui_mode` (`design-first` | `design-prototype-reuse` | `requirements-direct` | `mixed` | `no-ui`) via `digoo workflow set-ui-mode` before freezing baseline.
+   - In Stage 06, when resolved visual scope is design-first (`design-first` or `mixed` with design-first platforms), explicitly ask whether the user provides the prototype (`user-provided`) or wants it generated (`generated`); if generated, continue asking whether to use an MCP tool (`mcp` + `mcp_server`) or HTML generation (`html`), and record via `digoo workflow set-design-source`.
    - Behavioral UI gates (`ui-actions`, `ui-wiring`) are HARD for all frontend UI; Stage 06 auto-skips when `has_visual_design == false`.
 5. **Independent Stage 09**: Stage 09 (`09-independent-verify`) MUST run in an independent read-only session (`reviewer_identity != builder_identity`).
 6. **Agent red lines**: Never auto-install dependencies, commit, tag, push, release, or approve unresolved rules on behalf of owners.

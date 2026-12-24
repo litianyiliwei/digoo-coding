@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.1.0 — 2026-12-24
+
+### Added
+
+- **Stage 06 Two-Step Prototype Source Inquiry (`design-first` UI scope)** — For `design-first` and `mixed` Changes with `design-first` platforms (`ui_caps.has_visual_fidelity_checks`), Stage 06 now enforces confirming:
+  1. Prototype source (`mode`: `user-provided` | `generated`).
+  2. When `generated`, generator choice (`generator`: `mcp` with required `mcp_server`, or `html`).
+- **New CLI Command**: `digoo workflow set-design-source --change-id <cid> --mode <user-provided|generated> [--generator <mcp|html> [--mcp-server <name>]] [--reference <ref>]`, persisting `design_source` in `.digoo/ir/changes/<change-id>.json` and emitting a `design_source_set` event.
+- **Preflight Warning & Hard Gate**: `digoo context --stage 06` emits step-aware `preflight_warning` prompts until confirmed; `ui-design-audit` fails closed on missing/incomplete `design_source` (`DESIGN_SOURCE_MISSING`, `IR_DESIGN_SOURCE_MODE`, `IR_DESIGN_SOURCE_GENERATOR`, `IR_DESIGN_SOURCE_MCP`).
+- **IR Validation & Rendering**: `validate_change_ir` validates optional `design_source` blocks and `digoo ir render` displays `**Design Source**` in `design.md`.
+- **SSOT, Skill & Rules Sync**: Updated `workflow.spec.json` Stage 06 guidance, `architect-analyst` role skill, and bilingual rules (`rules_zh.md`, `rules_en.md`).
+
 ## 4.0.0 — 2026-12-24
 
 Initial clean-slate **Digoo v4** release published on branch `v4` (Route B: standalone pure-Digoo engine with zero OpenSpec CLI dependency).

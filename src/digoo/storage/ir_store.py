@@ -26,6 +26,8 @@ ALL_PLATFORMS = UI_PLATFORMS | NON_UI_PLATFORMS
 EVOLUTION_POLICIES = frozenset({"LOCAL_ONLY", "COMPATIBLE_EXTEND", "BREAKING_CHANGE"})
 BOUNDARY_MODES = frozenset({"TOLERANT_READER", "FAIL_FAST"})
 LAYOUT_STRATEGIES = frozenset({"footprint", "module-packages", "none"})
+PROTOTYPE_SOURCES = frozenset({"user-provided", "generated"})
+PROTOTYPE_GENERATORS = frozenset({"mcp", "html"})
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|PENDING|REPLACE_WITH_[A-Z0-9_]+)\b")
 
 
@@ -376,6 +378,105 @@ def validate_governance_ir(root: Path) -> list[Diagnostic]:
     return diags
 
 
+def validate_design_source(
+    design_source: Any,
+    *,
+    rel: str,
+    required: bool = False,
+) -> list[Diagnostic]:
+    """Validate Stage 06 prototype provenance decision for design-first UI scope.
+
+    Required two-step decision:
+      1. `mode`: `user-provided` or `generated`
+      2. When `mode == "generated"`: `generator` must be `mcp` (with non-empty `mcp_server`) or `html`
+    """
+    fix_all = (
+        "Ask the user whether the prototype is user-provided or generated; "
+        "if generated, ask whether to use an MCP tool (and which MCP server) or HTML generation, "
+        "then run `digoo workflow set-design-source --change-id <cid> --mode <mode> "
+        "[--generator <mcp|html> [--mcp-server <name>]]`."
+    )
+    if design_source is None:
+        if required:
+            return [
+                Diagnostic(
+                    "DESIGN_SOURCE_MISSING",
+                    Severity.ERROR,
+                    "design-first Stage 06 requires confirmed design_source in Change IR.",
+                    path=rel,
+                    fix_hint=fix_all,
+                )
+            ]
+        return []
+    if not isinstance(design_source, dict):
+        return [
+            Diagnostic(
+                "IR_DESIGN_SOURCE_FORMAT",
+                Severity.ERROR,
+                "design_source must be a JSON object.",
+                path=rel,
+                fix_hint=fix_all,
+            )
+        ]
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(design_source)
+    if hit:
+        diags.append(
+            Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in design_source", path=rel)
+        )
+    mode = str(design_source.get("mode") or "").strip().lower().replace("_", "-")
+    if mode not in PROTOTYPE_SOURCES:
+        diags.append(
+            Diagnostic(
+                "IR_DESIGN_SOURCE_MODE",
+                Severity.ERROR,
+                f"design_source.mode must be 'user-provided' or 'generated' (got {design_source.get('mode')!r}).",
+                path=rel,
+                fix_hint="Ask the user whether the prototype is user-provided or generated.",
+            )
+        )
+        return diags
+    if mode == "generated":
+        generator = str(design_source.get("generator") or "").strip().lower().replace("_", "-")
+        if generator not in PROTOTYPE_GENERATORS:
+            diags.append(
+                Diagnostic(
+                    "IR_DESIGN_SOURCE_GENERATOR",
+                    Severity.ERROR,
+                    f"design_source.generator must be 'mcp' or 'html' when mode='generated' (got {design_source.get('generator')!r}).",
+                    path=rel,
+                    fix_hint="Ask the user whether to generate the prototype with an MCP tool or HTML.",
+                )
+            )
+        elif generator == "mcp" and not str(design_source.get("mcp_server") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "IR_DESIGN_SOURCE_MCP",
+                    Severity.ERROR,
+                    "design_source.mcp_server is required when mode='generated' and generator='mcp'.",
+                    path=rel,
+                    fix_hint="Ask the user which MCP server/tool should generate the prototype.",
+                )
+            )
+    return diags
+
+
+def validate_change_design_source(root: Path, change_id: str, *, required: bool = False) -> list[Diagnostic]:
+    """Load Change IR and validate its `design_source` block."""
+    cid = validate_change_id(change_id)
+    path = change_ir_path(root, cid)
+    rel = f"{IR_CHANGES_DIR_REL}/{cid}.json"
+    if not path.is_file():
+        if required:
+            return [Diagnostic("IR_CHANGE_MISSING", Severity.ERROR, f"Missing Change IR: {rel}", path=rel)]
+        return []
+    try:
+        doc = _load_json_dict(path)
+    except IRValidationError as exc:
+        return [Diagnostic("IR_CHANGE_PARSE", Severity.ERROR, str(exc), path=rel)]
+    return validate_design_source(doc.get("design_source"), rel=rel, required=required)
+
+
 def validate_change_ir(
     root: Path,
     change_id: str,
@@ -468,6 +569,9 @@ def validate_change_ir(
         )
 
     impact_cls = impact.get("classification") if isinstance(impact, dict) else ""
+
+    if doc.get("design_source") is not None:
+        diags.extend(validate_design_source(doc.get("design_source"), rel=rel, required=False))
 
     if phase == "design":
         # Shared-contract evolution check (writers/readers + Tolerant Reader vs Fail-Fast boundary)
@@ -821,12 +925,23 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
             "",
             f"- **Owned Paths**: {', '.join(sl.get('owned') or []) or '-'}",
             f"- **Integration Paths**: {', '.join(sl.get('integration') or []) or '-'}",
+        ]
+        if isinstance(ch.get("design_source"), dict):
+            ds = ch["design_source"]
+            ds_desc = str(ds.get("mode") or "")
+            if ds_desc == "generated":
+                gen = str(ds.get("generator") or "")
+                ds_desc = f"{ds_desc} ({gen}: {ds.get('mcp_server', '')})" if gen == "mcp" else f"{ds_desc} ({gen})"
+            if ds.get("reference"):
+                ds_desc = f"{ds_desc} — {ds['reference']}"
+            des_lines.append(f"- **Design Source**: `{ds_desc}`")
+        des_lines.extend([
             "",
             "## UI Actions",
             "",
             "| ID | Page | Element | Type | Action | Handler | API Operation |",
             "|---|---|---|---|---|---|---|",
-        ]
+        ])
         for act in ch.get("ui_actions") or []:
             des_lines.append(
                 f"| `{act.get('id', '')}` | `{act.get('page_id', '')}` | `{act.get('element_id', '')}` | "

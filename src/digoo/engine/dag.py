@@ -74,6 +74,51 @@ def set_ui_mode(
     return proj
 
 
+def set_design_source(
+    root: Path,
+    change_id: str,
+    *,
+    mode: str,
+    generator: str = "",
+    mcp_server: str = "",
+    reference: str = "",
+) -> dict[str, Any]:
+    """Record Stage 06 prototype decision in Change IR for design-first UI scope."""
+    cid = paths.validate_change_id(change_id)
+    norm_mode = str(mode or "").strip().lower().replace("_", "-")
+    if norm_mode not in ir_store.PROTOTYPE_SOURCES:
+        raise TransitionError(
+            f"Invalid design source mode {mode!r}; expected 'user-provided' or 'generated'."
+        )
+    ds: dict[str, str] = {"mode": norm_mode}
+    if norm_mode == "generated":
+        norm_gen = str(generator or "").strip().lower().replace("_", "-")
+        if norm_gen not in ir_store.PROTOTYPE_GENERATORS:
+            raise TransitionError(
+                f"mode='generated' requires --generator 'mcp' or 'html' (got {generator!r})."
+            )
+        ds["generator"] = norm_gen
+        if norm_gen == "mcp":
+            srv = str(mcp_server or "").strip()
+            if not srv:
+                raise TransitionError(
+                    "mode='generated' with generator='mcp' requires non-empty --mcp-server."
+                )
+            ds["mcp_server"] = srv
+    ref = str(reference or "").strip()
+    if ref:
+        ds["reference"] = ref
+
+    ir_path = ir_store.change_ir_path(root, cid)
+    if not ir_path.is_file():
+        raise TransitionError(f"Missing Change IR: {ir_store.IR_CHANGES_DIR_REL}/{cid}.json")
+    ch = json.loads(ir_path.read_text(encoding="utf-8"))
+    ch["design_source"] = ds
+    state_store.atomic_write_json(ir_path, ch)
+    state_store.append_event(root, "design_source_set", change_id=cid, design_source=ds)
+    return ds
+
+
 def freeze_baseline(root: Path) -> dict[str, Any]:
     """Freeze the project architecture baseline after confirming ui_mode."""
     proj = state_store.load_project_state(root)

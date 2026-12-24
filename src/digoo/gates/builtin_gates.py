@@ -157,6 +157,14 @@ def gate_ui_design_audit(ctx: RunContext) -> list[Diagnostic]:
                 path=rel,
             )
         )
+    ui_caps = ctx.ui_caps or resolve_ui_capabilities(ctx.root, ctx.change_id)
+    diags.extend(
+        ir_store.validate_change_design_source(
+            ctx.root,
+            ctx.change_id,
+            required=ui_caps.has_visual_fidelity_checks,
+        )
+    )
     return diags
 
 

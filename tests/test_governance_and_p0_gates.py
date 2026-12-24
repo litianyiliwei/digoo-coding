@@ -200,3 +200,98 @@ def test_stage09_visual_advisory_and_stage10_ui_and_writeback_checks(tmp_path: P
         "# Acceptance\nStage 09 PASS.\n\n## UI Acceptance\nOK.\n\n## Baseline Write-Back\nUpdated domain.json DO-001.\n",
     )
     assert run_single_gate("acceptance-audit", ctx10).status == GateStatus.PASS
+
+
+def test_stage06_design_first_prototype_source_inquiry_and_gate(tmp_path: Path) -> None:
+    import pytest
+
+    from digoo.cli import main as cli_main
+    from digoo.domain import TransitionError
+    from digoo.engine import dag
+    from digoo.engine.ui_policy import resolve_ui_capabilities
+    from digoo.storage import state_store
+
+    init_project(tmp_path, project_name="ProtoDemo", track="full")
+    dag.set_ui_mode(tmp_path, "design-first")
+    cid = "proto-ui"
+    state_store.create_change_state(tmp_path, cid, track="full")
+    write_json(ir_store.change_ir_path(tmp_path, cid), sample_change_ir(cid, ui_mode="design-first"))
+    audit_path = tmp_path / f"changes/{cid}/design/ui-audit.md"
+    write_text(audit_path, "# UI Audit\n\n## PAGE Index\n- PAGE-001\n\n## Requirements-UI Consistency Check\nAll OK.\n")
+
+    ctx06 = RunContext(
+        root=tmp_path,
+        change_id=cid,
+        stage_id="06-ui-review",
+        ui_caps=resolve_ui_capabilities(tmp_path, cid),
+    )
+
+    # 1. Missing design_source -> preflight warning + hard gate FAIL
+    b06 = ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)
+    assert "user-provided" in b06["preflight_warning"]
+    assert "mcp" in b06["preflight_warning"] and "html" in b06["preflight_warning"]
+    r_missing = run_single_gate("ui-design-audit", ctx06)
+    assert r_missing.status == GateStatus.FAIL
+    assert {d.code for d in r_missing.diagnostics} == {"DESIGN_SOURCE_MISSING"}
+
+    # 2. mode=generated without generator -> TransitionError / preflight warning / gate FAIL
+    with pytest.raises(TransitionError, match="generator"):
+        dag.set_design_source(tmp_path, cid, mode="generated")
+    ch = sample_change_ir(cid, ui_mode="design-first")
+    ch["design_source"] = {"mode": "generated"}
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+    assert "generator is UNCONFIRMED" in ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)["preflight_warning"]
+    assert {d.code for d in run_single_gate("ui-design-audit", ctx06).diagnostics} == {"IR_DESIGN_SOURCE_GENERATOR"}
+
+    # 3. mode=generated + generator=mcp without mcp_server -> TransitionError / preflight warning / gate FAIL
+    with pytest.raises(TransitionError, match="mcp-server"):
+        dag.set_design_source(tmp_path, cid, mode="generated", generator="mcp")
+    ch["design_source"] = {"mode": "generated", "generator": "mcp"}
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+    assert "mcp_server" in ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)["preflight_warning"]
+    assert {d.code for d in run_single_gate("ui-design-audit", ctx06).diagnostics} == {"IR_DESIGN_SOURCE_MCP"}
+
+    # 4. All three valid decisions pass cleanly (and clear preflight_warning)
+    assert cli_main([
+        "workflow", "--root", str(tmp_path), "set-design-source",
+        "--change-id", cid, "--mode", "generated", "--generator", "mcp", "--mcp-server", "figma",
+    ]) == 0
+    assert "preflight_warning" not in ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)
+    assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
+
+    dag.set_design_source(tmp_path, cid, mode="generated", generator="html", reference="changes/proto-ui/design/mock.html")
+    assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
+    ir_store.render_markdown_views(tmp_path, change_id=cid)
+    assert "generated (html)" in (tmp_path / f"changes/{cid}/design.md").read_text(encoding="utf-8")
+
+    dag.set_design_source(tmp_path, cid, mode="user-provided", reference="figma://file/abc")
+    assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
+
+    # 5. design-prototype-reuse does NOT require Stage 06 prototype-source inquiry
+    reuse_cid = "reuse-ui"
+    write_json(ir_store.change_ir_path(tmp_path, reuse_cid), sample_change_ir(reuse_cid, ui_mode="design-prototype-reuse"))
+    write_text(tmp_path / f"changes/{reuse_cid}/design/ui-audit.md", "# UI Audit\nPAGE-001\n## Requirements-UI Consistency Check\nOK.\n")
+    assert "preflight_warning" not in ctx_engine.build_stage_context(tmp_path, "06", change_id=reuse_cid)
+    ctx_reuse = RunContext(
+        root=tmp_path,
+        change_id=reuse_cid,
+        stage_id="06-ui-review",
+        ui_caps=resolve_ui_capabilities(tmp_path, reuse_cid),
+    )
+    assert run_single_gate("ui-design-audit", ctx_reuse).status == GateStatus.PASS
+
+    # 6. mixed mode with design-first platform requires the inquiry
+    mixed_cid = "mixed-ui"
+    dag.set_ui_mode(tmp_path, "mixed", platform_modes={"app": "design-first", "web": "requirements-direct"})
+    mixed_ir = sample_change_ir(mixed_cid, ui_mode="")
+    mixed_ir["target_platforms"] = ["app", "web"]
+    write_json(ir_store.change_ir_path(tmp_path, mixed_cid), mixed_ir)
+    write_text(tmp_path / f"changes/{mixed_cid}/design/ui-audit.md", "# UI Audit\nPAGE-001\n## Requirements-UI Consistency Check\nOK.\n")
+    assert "preflight_warning" in ctx_engine.build_stage_context(tmp_path, "06", change_id=mixed_cid)
+    ctx_mixed = RunContext(
+        root=tmp_path,
+        change_id=mixed_cid,
+        stage_id="06-ui-review",
+        ui_caps=resolve_ui_capabilities(tmp_path, mixed_cid),
+    )
+    assert {d.code for d in run_single_gate("ui-design-audit", ctx_mixed).diagnostics} == {"DESIGN_SOURCE_MISSING"}
