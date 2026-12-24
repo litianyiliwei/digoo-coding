@@ -90,13 +90,7 @@ def build_stage_context(
         "guidance": list(stage.guidance),
     }
 
-    if stage.code == "03" and str(proj.get("ui_mode") or "UNCONFIRMED") == "UNCONFIRMED":
-        bundle["preflight_warning"] = (
-            "Project ui_mode is UNCONFIRMED. Explicitly ask the user to choose one of "
-            "(design-first | design-prototype-reuse | requirements-direct | mixed | no-ui) "
-            "and run `digoo workflow set-ui-mode --mode <mode>` before freezing the baseline."
-        )
-    elif stage.code == "06" and ui_caps.has_visual_fidelity_checks:
+    if stage.code == "06" and ui_caps.has_visual_fidelity_checks:
         ds: dict[str, Any] | None = None
         if change_id and ir_store.change_ir_path(base, change_id).is_file():
             try:

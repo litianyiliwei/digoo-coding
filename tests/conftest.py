@@ -53,7 +53,8 @@ def sample_roadmap_ir() -> dict[str, Any]:
                 "milestone": "M1",
                 "title": "Order CRUD",
                 "track": "full",
-                "ui_mode": "requirements-direct",
+                "has_frontend_ui": True,
+                "target_platforms": ["web", "backend"],
                 "dependencies": [],
             },
             {
@@ -61,27 +62,34 @@ def sample_roadmap_ir() -> dict[str, Any]:
                 "milestone": "M2",
                 "title": "Order Analytics",
                 "track": "full",
-                "ui_mode": "no-ui",
+                "has_frontend_ui": False,
+                "target_platforms": ["backend"],
                 "dependencies": ["order-crud"],
             },
         ]
     }
 
 
-def sample_change_ir(change_id: str = "order-crud", *, ui_mode: str = "requirements-direct") -> dict[str, Any]:
+def sample_change_ir(
+    change_id: str = "order-crud",
+    *,
+    ui_mode: str = "design-first",
+    has_frontend_ui: bool | None = None,
+) -> dict[str, Any]:
+    has_ui = (ui_mode != "no-ui") if has_frontend_ui is None else has_frontend_ui
     return {
         "change_id": change_id,
         "title": "Order CRUD",
         "track": "full",
-        "ui_mode": ui_mode,
-        "target_platforms": ["web", "backend"] if ui_mode != "no-ui" else ["backend"],
+        "has_frontend_ui": has_ui,
+        "target_platforms": ["web", "backend"] if has_ui else ["backend"],
         "baseline_impact": {"classification": "NO_IMPACT", "notes": "Uses existing DO-001"},
         "data_object_refs": ["DO-001"],
         "business_rule_refs": ["BR-001"],
         "acceptance_criteria": [
             {"id": "AC-001", "description": "Admin creates an order and sees it persisted after reload."}
         ],
-        "pages": [{"id": "PAGE-001", "platform": "web", "route": "/orders"}] if ui_mode != "no-ui" else [],
+        "pages": [{"id": "PAGE-001", "platform": "web", "route": "/orders"}] if has_ui else [],
         "ui_actions": (
             [
                 {
@@ -105,7 +113,7 @@ def sample_change_ir(change_id: str = "order-crud", *, ui_mode: str = "requireme
                     "request_fields": ["cropName", "memo"],
                 },
             ]
-            if ui_mode != "no-ui"
+            if has_ui
             else []
         ),
         "field_mappings": [

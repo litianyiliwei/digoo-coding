@@ -2,9 +2,6 @@
   "spec_version": "4.0",
   "ui_modes": [
     "design-first",
-    "design-prototype-reuse",
-    "requirements-direct",
-    "mixed",
     "no-ui"
   ],
   "tracks": {
@@ -172,7 +169,7 @@
     {
       "id": "03-architecture",
       "code": "03",
-      "title": "Architecture baseline & UI strategy freeze",
+      "title": "Architecture baseline freeze",
       "scope": "project",
       "role_skill": "architect-analyst",
       "dependencies": ["02-requirements"],
@@ -190,7 +187,7 @@
           "required": true,
           "volatile": true,
           "kind": "contract",
-          "description": "Frozen baseline manifest recording explicit ui_mode, stacks, and constraint hashes"
+          "description": "Frozen baseline manifest recording stacks, auto-derived project UI scope, and constraint hashes"
         },
         {
           "path": "docs/architecture/architecture.md",
@@ -226,8 +223,8 @@
         { "gate_id": "ir-governance", "when": "has_governance_ir" }
       ],
       "guidance": [
-        "Explicitly confirm project ui_mode (design-first | design-prototype-reuse | requirements-direct | mixed | no-ui) with the user via `digoo workflow set-ui-mode`.",
-        "Freeze shared DO/DF ownership and Tolerant Reader vs Fail-Fast boundaries before approving."
+        "Freeze architecture boundaries, stacks, and shared DO/DF ownership (Tolerant Reader vs Fail-Fast) before approving.",
+        "UI mode is derived automatically per Change from requirements (frontend pages -> design-first; backend/API only -> no-ui) — no manual UI strategy selection required."
       ]
     },
     {
@@ -250,7 +247,7 @@
           "required": true,
           "ir_backed": true,
           "kind": "ir",
-          "description": "Canonical Change roadmap DAG with dependencies, tracks, milestones, and optional ui_mode overrides"
+          "description": "Canonical Change roadmap DAG with dependencies, tracks, milestones, and optional has_frontend_ui / target_platforms hints"
         },
         {
           "path": "docs/product/roadmap.md",
@@ -303,8 +300,8 @@
         { "gate_id": "change-requirements" }
       ],
       "guidance": [
-        "Declare acceptance_criteria (within track AC budget), referenced DO/BR IDs, and baseline_impact in .digoo/ir/changes/<change-id>.json.",
-        "Never edit frozen project baseline files directly during a Change."
+        "Explicitly declare whether this Change involves frontend page development in .digoo/ir/changes/<change-id>.json (`has_frontend_ui: true|false` and `target_platforms`): frontend UI routes to `design-first`, otherwise `no-ui`.",
+        "Declare acceptance_criteria (within track AC budget), referenced DO/BR IDs, and baseline_impact; never edit frozen project baseline files directly during a Change."
       ]
     },
     {
@@ -334,8 +331,8 @@
         { "gate_id": "ui-design-audit", "when": "has_visual_design" }
       ],
       "guidance": [
-        "Required only when resolved ui_mode includes visual design (design-first, design-prototype-reuse, or mixed visual platforms); auto-skipped otherwise.",
-        "For design-first visual scope (design-first or mixed with design-first platforms), explicitly ask the user whether the prototype is user-provided or generated; if generated, continue asking whether to use an MCP tool (and which MCP server) or HTML generation, then record via `digoo workflow set-design-source`.",
+        "Runs automatically whenever the Change involves frontend page development (`design-first`); auto-skips at 05->07 when no frontend UI is involved (`no-ui`).",
+        "Explicitly ask the user whether the prototype is user-provided (`user-provided`) or generated (`generated`); if generated, continue asking whether to use an MCP tool (and which MCP server) or HTML generation, then record via `digoo workflow set-design-source`.",
         "Record design source provenance and 6-dimension consistency verdict without storing screenshots as evidence."
       ]
     },

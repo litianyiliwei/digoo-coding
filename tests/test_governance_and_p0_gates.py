@@ -212,10 +212,9 @@ def test_stage06_design_first_prototype_source_inquiry_and_gate(tmp_path: Path) 
     from digoo.storage import state_store
 
     init_project(tmp_path, project_name="ProtoDemo", track="full")
-    dag.set_ui_mode(tmp_path, "design-first")
     cid = "proto-ui"
     state_store.create_change_state(tmp_path, cid, track="full")
-    write_json(ir_store.change_ir_path(tmp_path, cid), sample_change_ir(cid, ui_mode="design-first"))
+    write_json(ir_store.change_ir_path(tmp_path, cid), sample_change_ir(cid, has_frontend_ui=True))
     audit_path = tmp_path / f"changes/{cid}/design/ui-audit.md"
     write_text(audit_path, "# UI Audit\n\n## PAGE Index\n- PAGE-001\n\n## Requirements-UI Consistency Check\nAll OK.\n")
 
@@ -225,6 +224,7 @@ def test_stage06_design_first_prototype_source_inquiry_and_gate(tmp_path: Path) 
         stage_id="06-ui-review",
         ui_caps=resolve_ui_capabilities(tmp_path, cid),
     )
+    assert ctx06.ui_caps.effective_ui_mode == "design-first"
 
     # 1. Missing design_source -> preflight warning + hard gate FAIL
     b06 = ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)
@@ -237,7 +237,7 @@ def test_stage06_design_first_prototype_source_inquiry_and_gate(tmp_path: Path) 
     # 2. mode=generated without generator -> TransitionError / preflight warning / gate FAIL
     with pytest.raises(TransitionError, match="generator"):
         dag.set_design_source(tmp_path, cid, mode="generated")
-    ch = sample_change_ir(cid, ui_mode="design-first")
+    ch = sample_change_ir(cid, has_frontend_ui=True)
     ch["design_source"] = {"mode": "generated"}
     write_json(ir_store.change_ir_path(tmp_path, cid), ch)
     assert "generator is UNCONFIRMED" in ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)["preflight_warning"]
@@ -267,31 +267,37 @@ def test_stage06_design_first_prototype_source_inquiry_and_gate(tmp_path: Path) 
     dag.set_design_source(tmp_path, cid, mode="user-provided", reference="figma://file/abc")
     assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
 
-    # 5. design-prototype-reuse does NOT require Stage 06 prototype-source inquiry
-    reuse_cid = "reuse-ui"
-    write_json(ir_store.change_ir_path(tmp_path, reuse_cid), sample_change_ir(reuse_cid, ui_mode="design-prototype-reuse"))
-    write_text(tmp_path / f"changes/{reuse_cid}/design/ui-audit.md", "# UI Audit\nPAGE-001\n## Requirements-UI Consistency Check\nOK.\n")
-    assert "preflight_warning" not in ctx_engine.build_stage_context(tmp_path, "06", change_id=reuse_cid)
-    ctx_reuse = RunContext(
-        root=tmp_path,
-        change_id=reuse_cid,
-        stage_id="06-ui-review",
-        ui_caps=resolve_ui_capabilities(tmp_path, reuse_cid),
-    )
-    assert run_single_gate("ui-design-audit", ctx_reuse).status == GateStatus.PASS
+    # 5. Stage 05 requirements MUST explicitly declare frontend UI involvement (fail closed if omitted or contradictory)
+    undeclared_cid = "undeclared-ui"
+    undeclared_ir = sample_change_ir(undeclared_cid, has_frontend_ui=False)
+    del undeclared_ir["has_frontend_ui"]
+    undeclared_ir["target_platforms"] = []
+    write_json(ir_store.change_ir_path(tmp_path, undeclared_cid), undeclared_ir)
+    assert "IR_CHANGE_UI_UNDECLARED" in {
+        d.code for d in ir_store.validate_change_ir(tmp_path, undeclared_cid, phase="requirements")
+    }
 
-    # 6. mixed mode with design-first platform requires the inquiry
-    mixed_cid = "mixed-ui"
-    dag.set_ui_mode(tmp_path, "mixed", platform_modes={"app": "design-first", "web": "requirements-direct"})
-    mixed_ir = sample_change_ir(mixed_cid, ui_mode="")
-    mixed_ir["target_platforms"] = ["app", "web"]
-    write_json(ir_store.change_ir_path(tmp_path, mixed_cid), mixed_ir)
-    write_text(tmp_path / f"changes/{mixed_cid}/design/ui-audit.md", "# UI Audit\nPAGE-001\n## Requirements-UI Consistency Check\nOK.\n")
-    assert "preflight_warning" in ctx_engine.build_stage_context(tmp_path, "06", change_id=mixed_cid)
-    ctx_mixed = RunContext(
-        root=tmp_path,
-        change_id=mixed_cid,
-        stage_id="06-ui-review",
-        ui_caps=resolve_ui_capabilities(tmp_path, mixed_cid),
-    )
-    assert {d.code for d in run_single_gate("ui-design-audit", ctx_mixed).diagnostics} == {"DESIGN_SOURCE_MISSING"}
+    mismatch_cid = "mismatch-ui"
+    mismatch_ir = sample_change_ir(mismatch_cid, has_frontend_ui=False)
+    mismatch_ir["has_frontend_ui"] = True
+    mismatch_ir["target_platforms"] = ["backend"]
+    write_json(ir_store.change_ir_path(tmp_path, mismatch_cid), mismatch_ir)
+    assert "IR_CHANGE_UI_MISMATCH" in {
+        d.code for d in ir_store.validate_change_ir(tmp_path, mismatch_cid, phase="requirements")
+    }
+
+    # 6. Legacy ui_mode values (requirements-direct / mixed / design-prototype-reuse) are rejected
+    legacy_cid = "legacy-mode"
+    legacy_ir = sample_change_ir(legacy_cid, has_frontend_ui=True)
+    legacy_ir["ui_mode"] = "requirements-direct"
+    write_json(ir_store.change_ir_path(tmp_path, legacy_cid), legacy_ir)
+    assert "IR_CHANGE_UI_MODE_UNSUPPORTED" in {
+        d.code for d in ir_store.validate_change_ir(tmp_path, legacy_cid, phase="requirements")
+    }
+
+    # 7. Backend-only Change automatically resolves to no-ui with no user selection
+    be_cid = "backend-only"
+    write_json(ir_store.change_ir_path(tmp_path, be_cid), sample_change_ir(be_cid, has_frontend_ui=False))
+    caps_be = resolve_ui_capabilities(tmp_path, be_cid)
+    assert caps_be.effective_ui_mode == "no-ui"
+    assert not caps_be.has_frontend_ui and not caps_be.has_visual_design

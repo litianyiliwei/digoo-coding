@@ -10,7 +10,7 @@ from typing import Any
 
 from digoo.domain import GateReport, RunContext, StateError, TransitionError
 from digoo.engine import handoff
-from digoo.engine.ui_policy import normalize_ui_mode, resolve_ui_capabilities
+from digoo.engine.ui_policy import resolve_ui_capabilities
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
 
@@ -31,47 +31,6 @@ def _active_condition_flags(root: Path, change_id: str | None) -> dict[str, bool
         "has_quality_gates": has_qg,
         "has_governance_ir": has_gov,
     }
-
-
-def set_ui_mode(
-    root: Path,
-    mode: str,
-    *,
-    platform_modes: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """Explicitly record the project's confirmed UI strategy."""
-    norm = normalize_ui_mode(mode)
-    if not norm:
-        raise TransitionError(
-            f"Invalid ui_mode {mode!r}; expected one of design-first, design-prototype-reuse, "
-            "requirements-direct, mixed, no-ui."
-        )
-    proj = state_store.load_project_state(root)
-    proj["ui_mode"] = norm
-    if platform_modes is not None:
-        cleaned: dict[str, str] = {}
-        for k, v in platform_modes.items():
-            nv = normalize_ui_mode(v)
-            if not nv:
-                raise TransitionError(f"Invalid platform ui_mode {v!r} for platform {k!r}")
-            cleaned[k.lower()] = nv
-        proj["ui_platform_modes"] = cleaned
-    state_store.save_project_state(root, proj)
-    state_store.append_event(root, "ui_mode_set", ui_mode=norm, platform_modes=proj["ui_platform_modes"])
-
-    # Sync into baseline-manifest.json if present
-    mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
-    if mpath.is_file():
-        try:
-            mdoc = json.loads(mpath.read_text(encoding="utf-8"))
-            if isinstance(mdoc, dict):
-                mdoc["ui_mode"] = norm
-                if platform_modes is not None:
-                    mdoc["ui_platform_modes"] = proj["ui_platform_modes"]
-                state_store.atomic_write_json(mpath, mdoc)
-        except Exception:
-            pass
-    return proj
 
 
 def set_design_source(
@@ -120,17 +79,13 @@ def set_design_source(
 
 
 def freeze_baseline(root: Path) -> dict[str, Any]:
-    """Freeze the project architecture baseline after confirming ui_mode."""
+    """Freeze the project architecture baseline (ui_mode is auto-derived from requirements IR)."""
     proj = state_store.load_project_state(root)
-    if not normalize_ui_mode(str(proj.get("ui_mode") or "")):
-        raise TransitionError(
-            "Cannot freeze baseline while ui_mode is UNCONFIRMED; run `digoo workflow set-ui-mode --mode <mode>` first."
-        )
     mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
     if not mpath.is_file():
         raise TransitionError("Cannot freeze baseline: missing docs/architecture/baseline-manifest.json")
     mdoc = json.loads(mpath.read_text(encoding="utf-8"))
-    mdoc["ui_mode"] = proj["ui_mode"]
+    mdoc["ui_mode"] = resolve_ui_capabilities(root).effective_ui_mode
     mdoc["status"] = "FROZEN"
     mdoc["frozen_at"] = state_store.now_iso()
     state_store.atomic_write_json(mpath, mdoc)
@@ -174,7 +129,7 @@ def next_step(root: Path) -> dict[str, Any]:
             "next_step": st.id,
             "title": st.title,
             "role_skill": st.role_skill,
-            "ui_mode": str(proj.get("ui_mode") or "UNCONFIRMED"),
+            "ui_mode": resolve_ui_capabilities(root).effective_ui_mode,
             "commands": {
                 "context": f"digoo context --stage {st.code}",
                 "check": f"digoo check stage --step {st.id}",
@@ -255,7 +210,6 @@ def start_change(
     change_id: str,
     *,
     track: str | None = None,
-    ui_mode_override: str = "",
 ) -> dict[str, Any]:
     """Start a new isolated Change lane, enforcing project-lane completion and roadmap dependencies."""
     cid = paths.validate_change_id(change_id)
@@ -280,12 +234,6 @@ def start_change(
     effective_track = track or proj_track.id
     spec.track(effective_track)
 
-    override = ""
-    if ui_mode_override:
-        override = normalize_ui_mode(ui_mode_override)
-        if not override:
-            raise TransitionError(f"Invalid --ui-mode override: {ui_mode_override!r}")
-
     # Enforce roadmap dependencies when `.digoo/ir/roadmap.json` exists
     deps: list[str] = []
     rm_path = ir_store.roadmap_ir_path(root)
@@ -296,8 +244,6 @@ def start_change(
             raise TransitionError(f"Change {cid!r} is not declared in .digoo/ir/roadmap.json.")
         if matched:
             deps = [str(d) for d in (matched.get("dependencies") or [])]
-            if not override and matched.get("ui_mode"):
-                override = normalize_ui_mode(str(matched["ui_mode"]))
             if not track and matched.get("track"):
                 effective_track = str(matched["track"])
 
@@ -314,7 +260,6 @@ def start_change(
         root,
         cid,
         track=effective_track,
-        ui_mode_override=override,
         dependencies=deps,
     )
     ir_store.scaffold_sample_change_ir(root, cid, track=effective_track)

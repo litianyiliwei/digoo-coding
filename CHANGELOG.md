@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.2.0 — 2026-12-24
+
+### Changed
+
+- **Auto-Derived Binary UI Routing (`design-first` | `no-ui`, zero manual UI-mode selection)** — Removed `requirements-direct`, `mixed`, `design-prototype-reuse`, `ui_platform_modes`, `digoo workflow set-ui-mode`, `start-change --ui-mode`, and Stage 03 `ui_mode == UNCONFIRMED` manual prompts/blockers.
+- **Requirement-Driven Routing & Hard Validation** — Stage 05 (`validate_change_ir(phase="requirements")`) now enforces explicit frontend-page declaration via `has_frontend_ui` (boolean) and/or `target_platforms` (fail-closed on `IR_CHANGE_UI_UNDECLARED`, `IR_CHANGE_UI_MISMATCH`, `IR_CHANGE_UI_MODE_UNSUPPORTED`):
+  - Changes involving frontend page development automatically route to `design-first` (entering Stage 06 with two-step `set-design-source` inquiry, hard behavioral UI gates, and Stage 09 advisory visual checks).
+  - Backend/API/CLI/worker/SDK-only Changes automatically route to `no-ui` (auto-skipping Stage 06 at `05→07` and all UI gates).
+- **IR, State, Migrator, Rules & Rendering Sync** — Updated `ui_policy.py`, `ir_store.py` (starter Change IR leaves `has_frontend_ui: null, target_platforms: []`; `roadmap.md` and `proposal.md` render auto-derived UI mode), `state_store.py`, `doctor.py`, `migrate.py`, `workflow.spec.json`, `architect-analyst` skill, bilingual rules (`rules_en.md`, `rules_zh.md`), `README.md`, and regression tests (`25 passed`).
+
 ## 4.1.0 — 2026-12-24
 
 ### Added

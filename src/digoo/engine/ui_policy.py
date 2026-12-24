@@ -1,22 +1,20 @@
-"""Unified 5-strategy UI policy resolver -> UICapabilities flags."""
+"""Automatic binary UI policy resolver (`design-first` | `no-ui`) -> UICapabilities flags.
+
+No manual user UI-mode selection:
+  - If a Change (or project domain IR) involves frontend page development
+    (`has_frontend_ui: true` or any UI platform in `target_platforms`) -> `design-first`
+  - Otherwise -> `no-ui`
+"""
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from digoo.domain import UICapabilities
-from digoo.storage import ir_store, state_store
+from digoo.storage import ir_store
 
-UI_MODES = (
-    "design-first",
-    "design-prototype-reuse",
-    "requirements-direct",
-    "mixed",
-    "no-ui",
-)
-
-DEFAULT_MIXED_VISUAL_PLATFORMS = frozenset({"app", "android", "ios", "harmonyos", "mini-program", "h5"})
-DEFAULT_MIXED_DIRECT_PLATFORMS = frozenset({"web", "desktop", "pda"})
+UI_MODES = ("design-first", "no-ui")
 
 
 def normalize_ui_mode(value: str) -> str:
@@ -25,163 +23,120 @@ def normalize_ui_mode(value: str) -> str:
         return raw
     aliases = {
         "ui-first": "design-first",
-        "prototype-reuse": "design-prototype-reuse",
-        "direct": "requirements-direct",
-        "hybrid": "mixed",
         "none": "no-ui",
     }
     return aliases.get(raw, "")
 
 
+def _ui_platforms_from(raw_platforms: Any) -> tuple[str, ...]:
+    if not isinstance(raw_platforms, list):
+        return ()
+    return tuple(str(p).strip().lower() for p in raw_platforms if str(p).strip().lower() in ir_store.UI_PLATFORMS)
+
+
+def _caps_for(has_ui: bool, *, visual_platforms: tuple[str, ...] = (), source: str) -> UICapabilities:
+    if has_ui:
+        return UICapabilities(
+            effective_ui_mode="design-first",
+            has_frontend_ui=True,
+            has_visual_design=True,
+            has_visual_fidelity_checks=True,
+            visual_platforms=visual_platforms,
+            direct_platforms=(),
+            source=source,
+        )
+    return UICapabilities(
+        effective_ui_mode="no-ui",
+        has_frontend_ui=False,
+        has_visual_design=False,
+        has_visual_fidelity_checks=False,
+        visual_platforms=(),
+        direct_platforms=(),
+        source=source,
+    )
+
+
 def resolve_ui_capabilities(root: Path, change_id: str | None = None) -> UICapabilities:
-    """Resolve effective UI capabilities for the project or a specific Change."""
+    """Automatically derive `design-first` vs `no-ui` from requirements IR.
+
+    Resolution order:
+      1. Change IR (`.digoo/ir/changes/<change-id>.json`):
+         - explicit boolean `has_frontend_ui`
+         - else non-empty `target_platforms` (any UI platform -> `design-first`, else `no-ui`)
+         - else presence of `pages` or `ui_actions`
+      2. Roadmap IR (`.digoo/ir/roadmap.json`) matching `change_id` (`has_frontend_ui` / `target_platforms`)
+      3. Project Domain IR (`.digoo/ir/domain.json`) `target_platforms`
+      4. Default: `no-ui`
+    """
     base = Path(root)
-    mode = ""
-    platform_modes: dict[str, str] = {}
-    source = "default"
 
-    # 1. Project state ui_mode
-    if state_store.has_state(base):
-        try:
-            proj = state_store.load_project_state(base)
-            m = normalize_ui_mode(str(proj.get("ui_mode") or ""))
-            if m:
-                mode = m
-                source = "project-state"
-            if isinstance(proj.get("ui_platform_modes"), dict):
-                platform_modes = {
-                    str(k).lower(): normalize_ui_mode(str(v))
-                    for k, v in proj["ui_platform_modes"].items()
-                    if normalize_ui_mode(str(v))
-                }
-        except Exception:
-            pass
-
-    # 2. Baseline manifest fallback
-    manifest = base / "docs" / "architecture" / "baseline-manifest.json"
-    if not mode and manifest.is_file():
-        try:
-            mdoc = json.loads(manifest.read_text(encoding="utf-8"))
-            m = normalize_ui_mode(str((mdoc or {}).get("ui_mode") or ""))
-            if m:
-                mode = m
-                source = "baseline-manifest"
-        except Exception:
-            pass
-
-    # 3. Per-Change override (change state or Change IR)
-    change_platforms: list[str] = []
     if change_id:
-        cpath = state_store.change_state_path(base, change_id)
-        if cpath.is_file():
-            try:
-                cdoc = state_store.load_change_state(base, change_id)
-                m = normalize_ui_mode(str(cdoc.get("ui_mode_override") or ""))
-                if m:
-                    mode = m
-                    source = "change-state"
-            except Exception:
-                pass
         ir_path = ir_store.change_ir_path(base, change_id)
         if ir_path.is_file():
             try:
                 cidoc = json.loads(ir_path.read_text(encoding="utf-8"))
-                m = normalize_ui_mode(str((cidoc or {}).get("ui_mode") or ""))
-                if m:
-                    mode = m
-                    source = "change-ir"
-                change_platforms = [str(p).lower() for p in (cidoc.get("target_platforms") or [])]
+                if isinstance(cidoc, dict):
+                    ui_plats = _ui_platforms_from(cidoc.get("target_platforms"))
+                    explicit = cidoc.get("has_frontend_ui")
+                    if isinstance(explicit, bool):
+                        return _caps_for(
+                            explicit,
+                            visual_platforms=ui_plats if explicit else (),
+                            source="change-ir:has_frontend_ui",
+                        )
+                    raw_plats = cidoc.get("target_platforms")
+                    if isinstance(raw_plats, list) and any(str(p).strip() for p in raw_plats):
+                        return _caps_for(
+                            bool(ui_plats),
+                            visual_platforms=ui_plats,
+                            source="change-ir:target_platforms",
+                        )
+                    if cidoc.get("pages") or cidoc.get("ui_actions"):
+                        return _caps_for(True, visual_platforms=ui_plats, source="change-ir:pages")
             except Exception:
                 pass
 
-    if not mode:
-        mode = "design-first"
+        rm_path = ir_store.roadmap_ir_path(base)
+        if rm_path.is_file():
+            try:
+                rmdoc = json.loads(rm_path.read_text(encoding="utf-8"))
+                matched = next(
+                    (c for c in (rmdoc.get("changes") or []) if isinstance(c, dict) and c.get("id") == change_id),
+                    None,
+                )
+                if matched:
+                    ui_plats = _ui_platforms_from(matched.get("target_platforms"))
+                    explicit = matched.get("has_frontend_ui")
+                    if isinstance(explicit, bool):
+                        return _caps_for(
+                            explicit,
+                            visual_platforms=ui_plats if explicit else (),
+                            source="roadmap-ir:has_frontend_ui",
+                        )
+                    raw_plats = matched.get("target_platforms")
+                    if isinstance(raw_plats, list) and any(str(p).strip() for p in raw_plats):
+                        return _caps_for(
+                            bool(ui_plats),
+                            visual_platforms=ui_plats,
+                            source="roadmap-ir:target_platforms",
+                        )
+            except Exception:
+                pass
 
-    if mode == "no-ui":
-        return UICapabilities(
-            effective_ui_mode="no-ui",
-            has_frontend_ui=False,
-            has_visual_design=False,
-            has_visual_fidelity_checks=False,
-            source=source,
-        )
+    dom_path = ir_store.domain_ir_path(base)
+    if dom_path.is_file():
+        try:
+            dom = json.loads(dom_path.read_text(encoding="utf-8"))
+            if isinstance(dom, dict):
+                raw_plats = dom.get("target_platforms")
+                if isinstance(raw_plats, list) and any(str(p).strip() for p in raw_plats):
+                    ui_plats = _ui_platforms_from(raw_plats)
+                    return _caps_for(
+                        bool(ui_plats),
+                        visual_platforms=ui_plats,
+                        source="domain-ir:target_platforms",
+                    )
+        except Exception:
+            pass
 
-    if mode == "requirements-direct":
-        return UICapabilities(
-            effective_ui_mode="requirements-direct",
-            has_frontend_ui=True,
-            has_visual_design=False,
-            has_visual_fidelity_checks=False,
-            direct_platforms=tuple(p for p in change_platforms if p in ir_store.UI_PLATFORMS),
-            source=source,
-        )
-
-    if mode == "design-prototype-reuse":
-        return UICapabilities(
-            effective_ui_mode="design-prototype-reuse",
-            has_frontend_ui=True,
-            has_visual_design=True,
-            has_visual_fidelity_checks=False,
-            visual_platforms=tuple(p for p in change_platforms if p in ir_store.UI_PLATFORMS),
-            source=source,
-        )
-
-    if mode == "mixed":
-        ui_plats = [p for p in change_platforms if p in ir_store.UI_PLATFORMS]
-        if not ui_plats and not change_platforms:
-            # Project-level default when no change platforms yet
-            return UICapabilities(
-                effective_ui_mode="mixed",
-                has_frontend_ui=True,
-                has_visual_design=True,
-                has_visual_fidelity_checks=True,
-                visual_platforms=tuple(sorted(DEFAULT_MIXED_VISUAL_PLATFORMS)),
-                direct_platforms=tuple(sorted(DEFAULT_MIXED_DIRECT_PLATFORMS)),
-                source=source,
-            )
-        if not ui_plats:
-            return UICapabilities(
-                effective_ui_mode="no-ui",
-                has_frontend_ui=False,
-                has_visual_design=False,
-                has_visual_fidelity_checks=False,
-                source=f"{source}:non-ui-platforms",
-            )
-        visual: list[str] = []
-        direct: list[str] = []
-        fidelity = False
-        for p in ui_plats:
-            pm = platform_modes.get(p) or ("design-first" if p in DEFAULT_MIXED_VISUAL_PLATFORMS else "requirements-direct")
-            if pm in ("design-first", "design-prototype-reuse"):
-                visual.append(p)
-                if pm == "design-first":
-                    fidelity = True
-            else:
-                direct.append(p)
-        return UICapabilities(
-            effective_ui_mode="mixed",
-            has_frontend_ui=True,
-            has_visual_design=bool(visual),
-            has_visual_fidelity_checks=fidelity,
-            visual_platforms=tuple(visual),
-            direct_platforms=tuple(direct),
-            source=source,
-        )
-
-    # Default: design-first
-    if change_platforms and not any(p in ir_store.UI_PLATFORMS for p in change_platforms):
-        return UICapabilities(
-            effective_ui_mode="no-ui",
-            has_frontend_ui=False,
-            has_visual_design=False,
-            has_visual_fidelity_checks=False,
-            source=f"{source}:non-ui-platforms",
-        )
-    return UICapabilities(
-        effective_ui_mode="design-first",
-        has_frontend_ui=True,
-        has_visual_design=True,
-        has_visual_fidelity_checks=True,
-        visual_platforms=tuple(p for p in change_platforms if p in ir_store.UI_PLATFORMS),
-        source=source,
-    )
+    return _caps_for(False, source="default")

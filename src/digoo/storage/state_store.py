@@ -94,8 +94,6 @@ def init_project_state(
     *,
     project_name: str = "PENDING",
     track: str = "full",
-    ui_mode: str = "UNCONFIRMED",
-    ui_platform_modes: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Initialize a fresh Schema 4.0 split-state project file."""
     spec = load_workflow_spec()
@@ -108,8 +106,6 @@ def init_project_state(
         "project_name": project_name,
         "track": track_spec.id,
         "approval_policy": "standard",
-        "ui_mode": ui_mode,
-        "ui_platform_modes": dict(ui_platform_modes or {}),
         "baseline": {
             "status": "DRAFT",
             "frozen_at": "",
@@ -127,7 +123,7 @@ def init_project_state(
         "reopen_history": [],
     }
     atomic_write_json(project_state_path(root), doc)
-    append_event(root, "project_initialized", track=track_spec.id, ui_mode=ui_mode)
+    append_event(root, "project_initialized", track=track_spec.id)
     return doc
 
 
@@ -170,7 +166,6 @@ def create_change_state(
     change_id: str,
     *,
     track: str,
-    ui_mode_override: str = "",
     dependencies: list[str] | None = None,
 ) -> dict[str, Any]:
     cid = validate_change_id(change_id)
@@ -187,7 +182,6 @@ def create_change_state(
         "change_id": cid,
         "status": "ACTIVE",
         "track": track_spec.id,
-        "ui_mode_override": ui_mode_override,
         "started_at": now_iso(),
         "completed_at": "",
         "dependencies": {

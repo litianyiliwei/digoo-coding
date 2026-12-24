@@ -126,18 +126,6 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
         _emit({"project": proj, "changes": changes}, as_json=True)
         return 0
 
-    if sub == "set-ui-mode":
-        pmodes: dict[str, str] | None = None
-        if args.platform_modes:
-            pmodes = {}
-            for pair in args.platform_modes.split(","):
-                if "=" in pair:
-                    k, v = pair.split("=", 1)
-                    pmodes[k.strip()] = v.strip()
-        proj = dag.set_ui_mode(root, args.mode, platform_modes=pmodes)
-        _emit({"ui_mode": proj["ui_mode"], "ui_platform_modes": proj["ui_platform_modes"]}, as_json=True)
-        return 0
-
     if sub == "set-design-source":
         ds = dag.set_design_source(
             root,
@@ -160,7 +148,6 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
             root,
             args.change_id,
             track=args.track or None,
-            ui_mode_override=args.ui_mode or "",
         )
         _emit(cdoc, as_json=True)
         return 0
@@ -482,10 +469,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp_wf.add_parser("status")
 
-    w_ui = sp_wf.add_parser("set-ui-mode")
-    w_ui.add_argument("--mode", required=True)
-    w_ui.add_argument("--platform-modes", default="", help="Comma-separated platform=mode pairs for mixed mode")
-
     w_ds = sp_wf.add_parser("set-design-source")
     w_ds.add_argument("--change-id", required=True)
     w_ds.add_argument("--mode", required=True, help="user-provided | generated")
@@ -498,7 +481,6 @@ def build_parser() -> argparse.ArgumentParser:
     w_sc = sp_wf.add_parser("start-change")
     w_sc.add_argument("--change-id", required=True)
     w_sc.add_argument("--track", choices=("full", "standard", "micro"), default="")
-    w_sc.add_argument("--ui-mode", default="")
 
     w_ce = sp_wf.add_parser("check-entry")
     w_ce.add_argument("--step", required=True)

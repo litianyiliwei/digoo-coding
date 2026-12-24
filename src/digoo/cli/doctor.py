@@ -8,6 +8,7 @@ from typing import Any
 
 from digoo import __version__
 from digoo.analyzers.base import detect_ast_backend
+from digoo.engine.ui_policy import resolve_ui_capabilities
 from digoo.plugins import status_plugins
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
@@ -48,7 +49,7 @@ def run_doctor(root: Path, *, home_dir: Path | None = None) -> dict[str, Any]:
                     "id": "project-state",
                     "status": "OK",
                     "detail": (
-                        f"track={proj.get('track')} ui_mode={proj.get('ui_mode')} "
+                        f"track={proj.get('track')} ui_mode={resolve_ui_capabilities(base).effective_ui_mode} "
                         f"baseline={(proj.get('baseline') or {}).get('status')} "
                         f"changes={len(changes)}"
                     ),

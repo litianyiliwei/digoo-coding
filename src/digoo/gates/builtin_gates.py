@@ -9,7 +9,7 @@ from digoo.analyzers.footprint import check_change_footprint, check_slice_overla
 from digoo.analyzers.openapi import find_openapi_file, validate_openapi_contract
 from digoo.analyzers.wiring import BackendWiringAnalyzer, FieldConsistencyAnalyzer, UIWiringAnalyzer
 from digoo.domain import Diagnostic, RunContext, Severity
-from digoo.engine.ui_policy import normalize_ui_mode, resolve_ui_capabilities
+from digoo.engine.ui_policy import resolve_ui_capabilities
 from digoo.gates.registry import register_gate
 from digoo.gates.verify import run_quality_gates_config, validate_quality_gates_file
 from digoo.spec import load_workflow_spec
@@ -74,7 +74,7 @@ def gate_ir_domain(ctx: RunContext) -> list[Diagnostic]:
     return ir_store.validate_domain_ir(ctx.root)
 
 
-@register_gate("architecture-baseline", description="Verify architecture docs and explicit ui_mode confirmation")
+@register_gate("architecture-baseline", description="Verify architecture docs and baseline-manifest.json")
 def gate_architecture_baseline(ctx: RunContext) -> list[Diagnostic]:
     diags = _check_no_placeholders(ctx.root / "docs/architecture/architecture.md", "docs/architecture/architecture.md")
     mpath = ctx.root / "docs/architecture/baseline-manifest.json"
@@ -93,15 +93,13 @@ def gate_architecture_baseline(ctx: RunContext) -> list[Diagnostic]:
     except Exception as exc:
         diags.append(Diagnostic("BASELINE_MANIFEST_PARSE", Severity.ERROR, str(exc)))
         return diags
-    ui_mode = normalize_ui_mode(str((mdoc or {}).get("ui_mode") or ""))
-    if not ui_mode:
+    if not isinstance(mdoc, dict):
         diags.append(
             Diagnostic(
-                "UI_MODE_UNCONFIRMED",
+                "BASELINE_MANIFEST_FORMAT",
                 Severity.ERROR,
-                "ui_mode in baseline-manifest.json is UNCONFIRMED/invalid.",
+                "baseline-manifest.json must be a JSON object.",
                 path="docs/architecture/baseline-manifest.json",
-                fix_hint="Ask user to pick ui_mode and run `digoo workflow set-ui-mode --mode <mode>`.",
             )
         )
     return diags

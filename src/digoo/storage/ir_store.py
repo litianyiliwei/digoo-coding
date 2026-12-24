@@ -502,6 +502,73 @@ def validate_change_ir(
     if hit:
         diags.append(Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in {rel}", path=rel))
 
+    # Requirements MUST explicitly declare whether this Change involves frontend page development
+    # via `has_frontend_ui` (bool) and/or `target_platforms` (non-empty list of valid platforms).
+    raw_has_ui = doc.get("has_frontend_ui")
+    raw_platforms = doc.get("target_platforms")
+    norm_platforms: list[str] = []
+    if raw_platforms is not None:
+        if not isinstance(raw_platforms, list):
+            diags.append(
+                Diagnostic("IR_CHANGE_PLATFORMS_FORMAT", Severity.ERROR, "target_platforms must be a list", path=rel)
+            )
+        else:
+            for p in raw_platforms:
+                tok = str(p or "").strip().lower()
+                if not tok:
+                    continue
+                if tok not in ALL_PLATFORMS:
+                    diags.append(
+                        Diagnostic(
+                            "IR_CHANGE_PLATFORM_UNKNOWN",
+                            Severity.ERROR,
+                            f"Unknown target platform {p!r} in {rel}",
+                            path=rel,
+                        )
+                    )
+                else:
+                    norm_platforms.append(tok)
+
+    if raw_has_ui is not None and not isinstance(raw_has_ui, bool):
+        diags.append(
+            Diagnostic("IR_CHANGE_UI_TYPE", Severity.ERROR, "has_frontend_ui must be a boolean (true/false)", path=rel)
+        )
+    elif raw_has_ui is None and not norm_platforms:
+        diags.append(
+            Diagnostic(
+                "IR_CHANGE_UI_UNDECLARED",
+                Severity.ERROR,
+                "Requirements must explicitly declare `has_frontend_ui` (true/false) or non-empty `target_platforms` "
+                "so Digoo automatically routes `design-first` vs `no-ui`.",
+                path=rel,
+                fix_hint="Set `has_frontend_ui: true|false` and `target_platforms` (e.g. ['web', 'backend'] or ['backend']).",
+            )
+        )
+    elif isinstance(raw_has_ui, bool) and norm_platforms:
+        plats_have_ui = any(p in UI_PLATFORMS for p in norm_platforms)
+        if raw_has_ui != plats_have_ui:
+            diags.append(
+                Diagnostic(
+                    "IR_CHANGE_UI_MISMATCH",
+                    Severity.ERROR,
+                    f"has_frontend_ui={raw_has_ui} contradicts target_platforms={norm_platforms}.",
+                    path=rel,
+                    fix_hint="Align has_frontend_ui with target_platforms (UI platforms -> true; backend/API-only -> false).",
+                )
+            )
+
+    raw_ui_mode = str(doc.get("ui_mode") or "").strip().lower().replace("_", "-")
+    if raw_ui_mode and raw_ui_mode not in ("design-first", "no-ui"):
+        diags.append(
+            Diagnostic(
+                "IR_CHANGE_UI_MODE_UNSUPPORTED",
+                Severity.ERROR,
+                f"Unsupported ui_mode {doc.get('ui_mode')!r}; Digoo v4 automatically derives 'design-first' or 'no-ui' from requirements.",
+                path=rel,
+                fix_hint="Remove legacy ui_mode and declare `has_frontend_ui` / `target_platforms` instead.",
+            )
+        )
+
     acs = doc.get("acceptance_criteria") or []
     if not isinstance(acs, list) or not acs:
         diags.append(Diagnostic("IR_AC_EMPTY", Severity.ERROR, "acceptance_criteria must declare at least one AC-xxx", path=rel))
@@ -840,9 +907,19 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
         ]
         for ch in rm.get("changes") or []:
             deps = ", ".join(ch.get("dependencies") or []) or "-"
+            if isinstance(ch.get("has_frontend_ui"), bool):
+                rm_ui = "design-first" if ch["has_frontend_ui"] else "no-ui"
+            elif ch.get("target_platforms"):
+                rm_ui = (
+                    "design-first"
+                    if any(str(p).strip().lower() in UI_PLATFORMS for p in ch["target_platforms"])
+                    else "no-ui"
+                )
+            else:
+                rm_ui = "auto"
             lines.append(
                 f"| `{ch.get('id')}` | {ch.get('milestone', '-')} | `{ch.get('track', 'full')}` | "
-                f"`{ch.get('ui_mode', 'inherit')}` | {deps} | {ch.get('title', '')} |"
+                f"`{rm_ui}` | {deps} | {ch.get('title', '')} |"
             )
         out_rm = Path(root) / "docs" / "product" / "roadmap.md"
         out_rm.parent.mkdir(parents=True, exist_ok=True)
@@ -894,6 +971,14 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
             continue
         ch = _load_json_dict(change_ir_path(root, cid))
         # Render proposal.md
+        if isinstance(ch.get("has_frontend_ui"), bool):
+            prop_ui = "design-first" if ch["has_frontend_ui"] else "no-ui"
+        else:
+            prop_ui = (
+                "design-first"
+                if any(str(p).strip().lower() in UI_PLATFORMS for p in (ch.get("target_platforms") or []))
+                else "no-ui"
+            )
         prop_lines = [
             f"# Change Proposal: `{cid}`",
             "",
@@ -901,6 +986,7 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
             "",
             f"- **Title**: {ch.get('title', cid)}",
             f"- **Track**: `{ch.get('track', 'full')}`",
+            f"- **UI Mode (auto)**: `{prop_ui}`",
             f"- **Target Platforms**: {', '.join(ch.get('target_platforms') or [])}",
             f"- **Baseline Impact**: `{(ch.get('baseline_impact') or {}).get('classification', 'UNKNOWN')}`",
             "",
@@ -1033,8 +1119,8 @@ def scaffold_sample_change_ir(root: Path, change_id: str, *, track: str = "full"
                 "change_id": cid,
                 "title": f"PENDING title for {cid}",
                 "track": track,
-                "ui_mode": "",
-                "target_platforms": ["web"],
+                "has_frontend_ui": None,
+                "target_platforms": [],
                 "baseline_impact": {
                     "classification": "NO_IMPACT",
                     "notes": "",
