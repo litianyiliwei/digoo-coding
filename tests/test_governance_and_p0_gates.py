@@ -66,7 +66,7 @@ def test_change_ir_shared_contract_external_iface_and_constraint_binding(tmp_pat
     write_json(ir_store.domain_ir_path(tmp_path), sample_domain_ir())
     write_json(ir_store.governance_ir_path(tmp_path), _sample_governance_ir())
 
-    ch = sample_change_ir("order-crud", ui_mode="no-ui")
+    ch = sample_change_ir("order-crud", has_frontend_ui=False)
     ch["do_operations"] = [{"do_id": "DO-999", "create": "Y"}]
     ch["shared_contract_impacts"] = [
         {
@@ -114,7 +114,7 @@ def test_change_ir_shared_contract_external_iface_and_constraint_binding(tmp_pat
 def test_stage08_09_diff_pinning_cross_check_and_delta_approval(tmp_path: Path) -> None:
     init_project(tmp_path, project_name="PinDemo", track="micro")
     cid = "fix-pin"
-    ir = sample_change_ir(cid, ui_mode="no-ui")
+    ir = sample_change_ir(cid, has_frontend_ui=False)
     write_json(ir_store.change_ir_path(tmp_path, cid), ir)
     write_text(tmp_path / "src/orders/svc.py", "def ok(): return 1\n")
 
@@ -179,7 +179,7 @@ def test_stage08_09_diff_pinning_cross_check_and_delta_approval(tmp_path: Path) 
 
 def test_stage09_visual_advisory_and_stage10_ui_and_writeback_checks(tmp_path: Path) -> None:
     cid = "ui-wb"
-    ch = sample_change_ir(cid, ui_mode="design-first")
+    ch = sample_change_ir(cid, has_frontend_ui=True)
     ch["baseline_impact"] = {"classification": "COMPATIBLE_EXTEND", "notes": "Adds memo column"}
     write_json(ir_store.change_ir_path(tmp_path, cid), ch)
     write_json(tmp_path / f"changes/{cid}/evidence/independent-verification.json", {"verdict": "PASS"})
@@ -202,13 +202,12 @@ def test_stage09_visual_advisory_and_stage10_ui_and_writeback_checks(tmp_path: P
     assert run_single_gate("acceptance-audit", ctx10).status == GateStatus.PASS
 
 
-def test_stage06_design_first_prototype_source_inquiry_and_gate(tmp_path: Path) -> None:
+def test_stage06_frontend_ui_prototype_source_inquiry_and_gate(tmp_path: Path) -> None:
     import pytest
 
     from digoo.cli import main as cli_main
     from digoo.domain import TransitionError
     from digoo.engine import dag
-    from digoo.engine.ui_policy import resolve_ui_capabilities
     from digoo.storage import state_store
 
     init_project(tmp_path, project_name="ProtoDemo", track="full")
@@ -218,16 +217,18 @@ def test_stage06_design_first_prototype_source_inquiry_and_gate(tmp_path: Path) 
     audit_path = tmp_path / f"changes/{cid}/design/ui-audit.md"
     write_text(audit_path, "# UI Audit\n\n## PAGE Index\n- PAGE-001\n\n## Requirements-UI Consistency Check\nAll OK.\n")
 
+    assert ir_store.change_has_frontend_ui(tmp_path, cid) is True
     ctx06 = RunContext(
         root=tmp_path,
         change_id=cid,
         stage_id="06-ui-review",
-        ui_caps=resolve_ui_capabilities(tmp_path, cid),
+        has_frontend_ui=True,
     )
-    assert ctx06.ui_caps.effective_ui_mode == "design-first"
 
     # 1. Missing design_source -> preflight warning + hard gate FAIL
     b06 = ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)
+    assert "ui_capabilities" not in b06
+    assert b06["has_frontend_ui"] is True
     assert "user-provided" in b06["preflight_warning"]
     assert "mcp" in b06["preflight_warning"] and "html" in b06["preflight_warning"]
     r_missing = run_single_gate("ui-design-audit", ctx06)
@@ -286,18 +287,20 @@ def test_stage06_design_first_prototype_source_inquiry_and_gate(tmp_path: Path) 
         d.code for d in ir_store.validate_change_ir(tmp_path, mismatch_cid, phase="requirements")
     }
 
-    # 6. Legacy ui_mode values (requirements-direct / mixed / design-prototype-reuse) are rejected
-    legacy_cid = "legacy-mode"
-    legacy_ir = sample_change_ir(legacy_cid, has_frontend_ui=True)
-    legacy_ir["ui_mode"] = "requirements-direct"
-    write_json(ir_store.change_ir_path(tmp_path, legacy_cid), legacy_ir)
-    assert "IR_CHANGE_UI_MODE_UNSUPPORTED" in {
-        d.code for d in ir_store.validate_change_ir(tmp_path, legacy_cid, phase="requirements")
-    }
+    # 6. Any ui_mode field (including former design-first / no-ui / requirements-direct) is rejected
+    for forbidden_mode in ("design-first", "no-ui", "requirements-direct"):
+        legacy_cid = "legacy-mode"
+        legacy_ir = sample_change_ir(legacy_cid, has_frontend_ui=True)
+        legacy_ir["ui_mode"] = forbidden_mode
+        write_json(ir_store.change_ir_path(tmp_path, legacy_cid), legacy_ir)
+        assert "IR_CHANGE_UI_MODE_UNSUPPORTED" in {
+            d.code for d in ir_store.validate_change_ir(tmp_path, legacy_cid, phase="requirements")
+        }
 
-    # 7. Backend-only Change automatically resolves to no-ui with no user selection
+    # 7. Backend-only Change does not involve frontend UI and skips Stage 06 checks cleanly
     be_cid = "backend-only"
     write_json(ir_store.change_ir_path(tmp_path, be_cid), sample_change_ir(be_cid, has_frontend_ui=False))
-    caps_be = resolve_ui_capabilities(tmp_path, be_cid)
-    assert caps_be.effective_ui_mode == "no-ui"
-    assert not caps_be.has_frontend_ui and not caps_be.has_visual_design
+    assert ir_store.change_has_frontend_ui(tmp_path, be_cid) is False
+    b06_be = ctx_engine.build_stage_context(tmp_path, "06", change_id=be_cid)
+    assert b06_be["has_frontend_ui"] is False
+    assert "preflight_warning" not in b06_be

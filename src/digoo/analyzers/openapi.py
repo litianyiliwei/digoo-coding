@@ -20,44 +20,143 @@ def find_openapi_file(root: Path, change_id: str) -> Path | None:
     return None
 
 
+def _strip_yaml_comment(line: str) -> str:
+    """Strip inline `# ...` comments outside single/double quotes."""
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(line):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or line[idx - 1].isspace():
+                return line[:idx].rstrip()
+    return line.rstrip()
+
+
+def _parse_yaml_scalar(val: str) -> Any:
+    v = val.strip()
+    if v in ("{}", "[]"):
+        return {} if v == "{}" else []
+    if v.lower() == "true":
+        return True
+    if v.lower() == "false":
+        return False
+    if v.lower() in ("null", "~"):
+        return None
+    if v.startswith("[") and v.endswith("]"):
+        return [_parse_yaml_scalar(x) for x in v[1:-1].split(",") if x.strip()]
+    if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
+        return v[1:-1]
+    if v.lstrip("-").isdigit() and v not in ("", "-"):
+        return int(v)
+    return v
+
+
+def _split_yaml_kv(text: str) -> tuple[str, str] | None:
+    """Split `key: value` on the first colon outside quotes."""
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(text):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == ":" and not in_single and not in_double:
+            if idx + 1 == len(text) or text[idx + 1].isspace():
+                return text[:idx].strip().strip("'\""), text[idx + 1 :].strip()
+    return None
+
+
 def _parse_minimal_yaml(text: str) -> Any:
-    """Zero-dep fallback parser for basic block-indented OpenAPI YAML (or JSON)."""
+    """Zero-dep YAML subset parser supporting nested mappings, block lists, and inline values."""
     stripped = text.strip()
     if not stripped:
         return {}
     if stripped.startswith("{"):
         return json.loads(stripped)
 
-    # Minimal indentation-based YAML subset parser (key: value, nested maps, inline {} / [])
-    root: dict[str, Any] = {}
-    stack: list[tuple[int, dict[str, Any]]] = [(-1, root)]
+    lines: list[tuple[int, str]] = []
     for raw_line in text.splitlines():
-        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+        cleaned = _strip_yaml_comment(raw_line)
+        if not cleaned.strip():
             continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        line = raw_line.strip()
-        if ":" not in line:
-            continue
-        key, _, val = line.partition(":")
-        key = key.strip().strip("'\"")
-        val = val.strip()
-        while len(stack) > 1 and indent <= stack[-1][0]:
-            stack.pop()
-        parent = stack[-1][1]
-        if not val:
-            child: dict[str, Any] = {}
-            parent[key] = child
-            stack.append((indent, child))
-        elif val in ("{}", "[]"):
-            parent[key] = {} if val == "{}" else []
-        elif val.lower() in ("true", "false"):
-            parent[key] = val.lower() == "true"
-        elif val.startswith("[") and val.endswith("]"):
-            inner = [x.strip().strip("'\"") for x in val[1:-1].split(",") if x.strip()]
-            parent[key] = inner
-        else:
-            parent[key] = val.strip("'\"")
-    return root
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        lines.append((indent, cleaned.strip()))
+
+    def parse_block(idx: int, min_indent: int) -> tuple[Any, int]:
+        if idx >= len(lines):
+            return {}, idx
+        cur_indent, cur_text = lines[idx]
+        if cur_text == "-" or cur_text.startswith("- "):
+            items: list[Any] = []
+            while idx < len(lines):
+                ind, txt = lines[idx]
+                if ind < min_indent or not (txt == "-" or txt.startswith("- ")):
+                    break
+                rest = txt[1:].strip()
+                idx += 1
+                if not rest:
+                    if idx < len(lines) and lines[idx][0] > ind:
+                        child, idx = parse_block(idx, lines[idx][0])
+                        items.append(child)
+                    else:
+                        items.append(None)
+                else:
+                    kv = _split_yaml_kv(rest)
+                    if kv is not None:
+                        k, v = kv
+                        item_map: dict[str, Any] = {}
+                        if not v:
+                            if idx < len(lines) and lines[idx][0] > ind:
+                                child, idx = parse_block(idx, lines[idx][0])
+                                item_map[k] = child
+                            else:
+                                item_map[k] = {}
+                        else:
+                            item_map[k] = _parse_yaml_scalar(v)
+                        # Consume sibling keys belonging to this list-item mapping
+                        if idx < len(lines) and lines[idx][0] > ind and not (
+                            lines[idx][1] == "-" or lines[idx][1].startswith("- ")
+                        ):
+                            sibling_indent = lines[idx][0]
+                            more, idx = parse_block(idx, sibling_indent)
+                            if isinstance(more, dict):
+                                item_map.update(more)
+                        items.append(item_map)
+                    else:
+                        items.append(_parse_yaml_scalar(rest))
+            return items, idx
+
+        mapping: dict[str, Any] = {}
+        while idx < len(lines):
+            ind, txt = lines[idx]
+            if ind < min_indent or txt == "-" or txt.startswith("- "):
+                break
+            kv = _split_yaml_kv(txt)
+            if kv is None:
+                idx += 1
+                continue
+            k, v = kv
+            idx += 1
+            if not v:
+                if idx < len(lines) and lines[idx][0] > ind:
+                    child, idx = parse_block(idx, lines[idx][0])
+                    mapping[k] = child
+                elif idx < len(lines) and lines[idx][0] == ind and (
+                    lines[idx][1] == "-" or lines[idx][1].startswith("- ")
+                ):
+                    child, idx = parse_block(idx, ind)
+                    mapping[k] = child
+                else:
+                    mapping[k] = {}
+            else:
+                mapping[k] = _parse_yaml_scalar(v)
+        return mapping, idx
+
+    result, _ = parse_block(0, lines[0][0]) if lines else ({}, 0)
+    return result
 
 
 def load_openapi_doc(path: Path) -> dict[str, Any]:

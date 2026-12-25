@@ -21,7 +21,6 @@ from .models import (
     Severity,
     StageSpec,
     TrackSpec,
-    UICapabilities,
 )
 
 __all__ = [
@@ -43,6 +42,5 @@ __all__ = [
     "StateError",
     "TrackSpec",
     "TransitionError",
-    "UICapabilities",
     "VersionMismatchError",
 ]

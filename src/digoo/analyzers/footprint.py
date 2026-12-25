@@ -4,6 +4,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -44,8 +45,44 @@ def _patterns_overlap(a: str, b: str) -> bool:
     return fnmatch.fnmatch(base_a, pb) or fnmatch.fnmatch(base_b, pa)
 
 
-def git_changed_files(root: Path) -> list[str] | None:
-    """Return workspace modified/untracked files relative to `root`, or None outside Git."""
+def git_head_commit(root: Path) -> str:
+    """Return current Git HEAD commit SHA, or empty string outside Git/unborn repo."""
+    base = Path(root).resolve()
+    if not (base / ".git").exists():
+        return ""
+    proc = subprocess.run(
+        ["git", "-C", str(base), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def _effective_base_ref(root: Path, change_id: str | None, base_ref: str | None) -> str | None:
+    if base_ref and str(base_ref).strip():
+        return str(base_ref).strip()
+    env_ref = os.environ.get("DIGOO_DIFF_BASE", "").strip()
+    if env_ref:
+        return env_ref
+    if change_id and state_store.change_state_path(root, change_id).is_file():
+        try:
+            cdoc = state_store.load_change_state(root, change_id)
+            bc = str(cdoc.get("base_commit") or "").strip()
+            if bc:
+                return bc
+        except Exception:
+            pass
+    return None
+
+
+def git_changed_files(root: Path, *, base_ref: str | None = None) -> list[str] | None:
+    """Return modified/untracked files relative to `root` (and committed diffs since `base_ref`).
+
+    Returns None outside Git.
+    """
     base = Path(root).resolve()
     if not (base / ".git").exists():
         return None
@@ -59,7 +96,7 @@ def git_changed_files(root: Path) -> list[str] | None:
     )
     if proc.returncode != 0:
         return None
-    files: list[str] = []
+    files: set[str] = set()
     for line in proc.stdout.splitlines():
         if len(line) < 4:
             continue
@@ -67,27 +104,39 @@ def git_changed_files(root: Path) -> list[str] | None:
         if " -> " in entry:
             entry = entry.split(" -> ", 1)[1].strip()
         if entry:
-            files.append(entry.replace("\\", "/"))
-    return sorted(set(files))
+            files.add(entry.replace("\\", "/"))
 
-
-def compute_diff_snapshot(root: Path, *, changed_files: list[str] | None = None) -> dict[str, Any]:
-    """Compute a deterministic snapshot of the working tree diff for Stage 08 -> 09 pinning."""
-    base = Path(root).resolve()
-    base_commit = ""
-    if (base / ".git").exists():
-        proc = subprocess.run(
-            ["git", "-C", str(base), "rev-parse", "HEAD"],
+    if base_ref:
+        diff_proc = subprocess.run(
+            ["git", "-C", str(base), "diff", "--name-only", f"{base_ref}...HEAD"],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             check=False,
         )
-        if proc.returncode == 0:
-            base_commit = proc.stdout.strip()
+        if diff_proc.returncode == 0:
+            for line in diff_proc.stdout.splitlines():
+                entry = line.strip()
+                if entry:
+                    files.add(entry.replace("\\", "/"))
 
-    files = changed_files if changed_files is not None else (git_changed_files(base) or [])
+    return sorted(files)
+
+
+def compute_diff_snapshot(
+    root: Path,
+    *,
+    changed_files: list[str] | None = None,
+    base_ref: str | None = None,
+    change_id: str | None = None,
+) -> dict[str, Any]:
+    """Compute a deterministic snapshot of changed code files for Stage 08 -> 09 pinning."""
+    base = Path(root).resolve()
+    eff_base = _effective_base_ref(base, change_id, base_ref)
+    head_commit = git_head_commit(base)
+
+    files = changed_files if changed_files is not None else (git_changed_files(base, base_ref=eff_base) or [])
     code_files = [
         rel
         for rel in sorted(set(files))
@@ -104,7 +153,8 @@ def compute_diff_snapshot(root: Path, *, changed_files: list[str] | None = None)
             h.update(b"<DELETED>")
         h.update(b"\n")
     return {
-        "base_commit": base_commit,
+        "base_commit": eff_base or head_commit,
+        "head_commit": head_commit,
         "changed_files": code_files,
         "diff_sha256": h.hexdigest(),
     }
@@ -115,6 +165,7 @@ def check_change_footprint(
     change_id: str,
     *,
     changed_files: list[str] | None = None,
+    base_ref: str | None = None,
     require_delta_approval: bool = False,
 ) -> list[Diagnostic]:
     """Ensure code modifications stay within declared Change IR `slice.owned` / `slice.integration`."""
@@ -168,7 +219,8 @@ def check_change_footprint(
         diags.append(Diagnostic("FOOTPRINT_SLICE_EMPTY", Severity.ERROR, "Change IR declares no slice.owned paths"))
         return diags
 
-    files = changed_files if changed_files is not None else git_changed_files(root)
+    eff_base = _effective_base_ref(root, change_id, base_ref)
+    files = changed_files if changed_files is not None else git_changed_files(root, base_ref=eff_base)
     if files is None:
         return diags
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## 4.3.0 — 2026-12-25
+
+### Changed
+
+- **Removed UI Mode Concept (`ui_policy.py`)** — Dropped `src/digoo/engine/ui_policy.py` and `UICapabilities`; Stage 06 and UI gates now resolve directly from Stage 05 `has_frontend_ui` / `target_platforms` declarations in Change IR.
+- **Stage 05/07 Contract Freezing & Mutability Fix** — Marked Stage 05 `proposal.md` as `mutable_by_design: true` to survive Stage 07 re-renders, and froze Stage 07 Change IR, `design.md`, and `traceability.md` (removed `mutable_by_design: true`) so Builder cannot alter contracts during Stages 08–09. Stage 07 `api/openapi.json` is now `required: true` when `has_api` is true.
+- **Stage 07/09 Gate Alignment** — Split `validate_ui_actions()` to verify `page_id` and OpenAPI `operationId` cross-references without duplicating `change-contract` errors; bound `field-consistency-code` (`when: has_api`) to Stage 09; removed `--skip-tests` from `finish-stage` and made `check stage --skip-tests` emit `WARN` (`QUALITY_TESTS_SKIPPED`) instead of `PASS`.
+- **IR Views & Static Analyzers** — Rendered `## Flows` in `docs/product/requirements.md` and per-AC links in `traceability.md`; wired `static_waivers[]` and slice-scoped narrowing into `wiring.py`; upgraded `_parse_minimal_yaml()` in `openapi.py` to support block lists (`- item` and `- key: value`), quoted colons, and inline comments.
+- **Rules, Skills & CI** — Clarified Stage 06 applies to the `full` track in bilingual rules/skills; strengthened `digoo ci-check` to validate `governance.json`, Change IR, self-review cross-checks, `diff_sha256`, and optional `--base-ref` footprint checks.
+
+### Added
+
+- **Explicit `has_api` Contract** — Added `change_has_api()` and fail-closed validation (`IR_CHANGE_API_UNDECLARED`, `IR_OPENAPI_MISSING`, `IR_CHANGE_API_MISMATCH`, `OPENAPI_MISSING`) preventing silent skips of backend/OpenAPI gates.
+- **Tamper-Proof Stage 08 → 09 Diff Pinning** — Added `digoo workflow diff-snapshot` and MCP `digoo_diff_snapshot`, recorded `base_commit` on Change lanes to catch committed branch/worktree diffs via `base_ref`, required `diff_sha256` on code changes (`BV_DIFF_HASH_MISSING`), verified live `diff_sha256` in Stage 09 (`IV_DIFF_HASH_DRIFT`), and required `test_runs` on `full`/`standard` tracks (`IV_TEST_RUNS_MISSING`).
+- **Baseline Freeze & `UNDER_AMENDMENT` Write-Back Lifecycle** — Stage 03 approval auto-freezes the baseline (`freeze_baseline()` is idempotent); added `digoo workflow amend-baseline --action start|finish` with full IR/architecture re-validation before re-freezing.
+- **Controlled Roadmap Append & Deferred Transition** — Added `digoo workflow append-roadmap` (cycle/duplicate-checked atomic append without reopening Stage 04) and `digoo workflow transition` for stages approved with `--no-transition` (`next-step` reports `AWAITING_TRANSITION`).
+- **Opt-In Low-Risk Policy** — Default `approval_policy` remains `"standard"` (human approval on every stage); optional `"auto-low-risk"` auto-approves only `risk_level: "low"`, non-independent stages.
+- **Tests** — Added `tests/test_stage_hardening.py` covering all contract, freezing, pinning, baseline, YAML, waiver, and CI fixes (`34 passed`).
+
 ## 4.2.0 — 2026-12-24
 
 ### Changed

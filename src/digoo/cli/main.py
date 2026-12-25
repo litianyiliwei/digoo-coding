@@ -8,13 +8,12 @@ from pathlib import Path
 from typing import Any
 
 from digoo import __version__
-from digoo.analyzers.footprint import check_slice_overlap
+from digoo.analyzers.footprint import check_change_footprint, check_slice_overlap, compute_diff_snapshot
 from digoo.cli import doctor as doctor_mod
 from digoo.cli import init_cmd, migrate, worktree
 from digoo.domain import DigooError, RunContext, Severity
 from digoo.engine import context as ctx_engine
 from digoo.engine import dag, guard
-from digoo.engine.ui_policy import resolve_ui_capabilities
 from digoo.gates import list_registered_gates, run_single_gate, run_stage_gates
 from digoo.mcp import serve_stdio
 from digoo.plugins import TARGETS, build_target, install_plugins, status_plugins, uninstall_plugins
@@ -143,6 +142,54 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
         _emit(proj["baseline"], as_json=True)
         return 0
 
+    if sub == "amend-baseline":
+        if args.action == "start":
+            res = dag.amend_baseline_start(root, reason=args.reason, change_id=args.change_id or None)
+        else:
+            res = dag.amend_baseline_finish(
+                root,
+                approver=args.approver,
+                summary=args.summary,
+                change_id=args.change_id or None,
+            )
+        _emit(res, as_json=True)
+        return 0
+
+    if sub == "append-roadmap":
+        if args.file:
+            entry = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        else:
+            deps = [x.strip() for x in (args.deps or "").split(",") if x.strip()]
+            plats = [x.strip() for x in (args.platforms or "").split(",") if x.strip()]
+            entry = {
+                "id": args.id,
+                "title": args.title or args.id,
+                "milestone": args.milestone or "-",
+                "track": args.track or "full",
+                "dependencies": deps,
+            }
+            if plats:
+                entry["target_platforms"] = plats
+            if args.has_frontend_ui is not None:
+                entry["has_frontend_ui"] = args.has_frontend_ui == "true"
+        res = dag.append_roadmap_change(root, entry, approver=args.approver)
+        _emit(res, as_json=True)
+        return 0
+
+    if sub == "diff-snapshot":
+        snap = compute_diff_snapshot(
+            root,
+            base_ref=args.base_ref or None,
+            change_id=args.change_id or None,
+        )
+        _emit(snap, as_json=True)
+        return 0
+
+    if sub == "transition":
+        res = dag.transition_stage(root, args.step, change_id=args.change_id or None)
+        _emit(res, as_json=True)
+        return 0
+
     if sub == "start-change":
         cdoc = dag.start_change(
             root,
@@ -161,12 +208,15 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
         return 0
 
     if sub == "finish-stage":
+        opts: dict[str, Any] = {}
+        if getattr(args, "base_ref", ""):
+            opts["base_ref"] = args.base_ref
         res = dag.finish_stage(
             root,
             args.step,
             summary=args.summary,
             change_id=args.change_id or None,
-            options={"skip_tests": bool(args.skip_tests)},
+            options=opts,
         )
         _emit(res, as_json=True)
         return 0
@@ -214,13 +264,12 @@ def _cmd_ir(args: argparse.Namespace) -> int:
         if ir_store.governance_ir_path(root).is_file():
             diags.extend(ir_store.validate_governance_ir(root))
         if args.change_id:
-            ui_caps = resolve_ui_capabilities(root, args.change_id)
             diags.extend(
                 ir_store.validate_change_ir(
                     root,
                     args.change_id,
                     phase=args.phase,
-                    has_frontend_ui=ui_caps.has_frontend_ui,
+                    has_frontend_ui=ir_store.change_has_frontend_ui(root, args.change_id),
                 )
             )
         has_err = any(d.severity == Severity.ERROR for d in diags)
@@ -260,7 +309,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
             root=root,
             change_id=cid,
             track=str(proj.get("track") or "full"),
-            ui_caps=resolve_ui_capabilities(root, cid),
+            has_frontend_ui=ir_store.change_has_frontend_ui(root, cid),
         )
         rep = run_single_gate(args.gate_id, ctx)
         _emit(rep.to_dict(), as_json=True)
@@ -273,13 +322,16 @@ def _cmd_check(args: argparse.Namespace) -> int:
         track = str(proj.get("track") or "full")
         if cid and state_store.change_state_path(root, cid).is_file():
             track = str(state_store.load_change_state(root, cid).get("track") or track)
+        opts = {"skip_tests": bool(args.skip_tests)}
+        if getattr(args, "base_ref", ""):
+            opts["base_ref"] = args.base_ref
         ctx = RunContext(
             root=root,
             change_id=cid,
             stage_id=stage.id,
             track=track,
-            ui_caps=resolve_ui_capabilities(root, cid),
-            options={"skip_tests": bool(args.skip_tests)},
+            has_frontend_ui=ir_store.change_has_frontend_ui(root, cid),
+            options=opts,
         )
         reports = run_stage_gates(ctx, dry_run=bool(args.dry_run))
         failed = [r for r in reports if not r.passed]
@@ -287,7 +339,6 @@ def _cmd_check(args: argparse.Namespace) -> int:
             "stage_id": stage.id,
             "change_id": cid,
             "track": track,
-            "ui_mode": ctx.ui_caps.effective_ui_mode if ctx.ui_caps else "",
             "status": "PLANNED" if args.dry_run else ("FAIL" if failed else "PASS"),
             "checks": [r.to_dict() for r in reports],
         }
@@ -312,6 +363,7 @@ def _cmd_ci_check(args: argparse.Namespace) -> int:
     root = _resolve_root(args.root)
     paths.check_toolkit_version(root)
     errors: list[str] = []
+    base_ref = getattr(args, "base_ref", "") or None
 
     if not state_store.has_state(root):
         errors.append("Missing .digoo/state/project.json")
@@ -320,6 +372,8 @@ def _cmd_ci_check(args: argparse.Namespace) -> int:
             errors.extend(d.message for d in ir_store.validate_domain_ir(root) if d.severity == Severity.ERROR)
         if ir_store.roadmap_ir_path(root).is_file():
             errors.extend(d.message for d in ir_store.validate_roadmap_ir(root) if d.severity == Severity.ERROR)
+        if ir_store.governance_ir_path(root).is_file():
+            errors.extend(d.message for d in ir_store.validate_governance_ir(root) if d.severity == Severity.ERROR)
 
         if args.change_id:
             cid = paths.validate_change_id(args.change_id)
@@ -327,14 +381,57 @@ def _cmd_ci_check(args: argparse.Namespace) -> int:
             if str(cdoc.get("status") or "").upper() == "ABANDONED":
                 errors.append(f"Change {cid} is ABANDONED")
             lane = cdoc["lane"]
+            if ir_store.change_ir_path(root, cid).is_file():
+                completed = set(lane.get("completed_steps") or [])
+                phase = "design" if "07-detailed-design" in completed or lane.get("current_step") != "05-feature-spec" else "requirements"
+                spec = load_workflow_spec()
+                budget = spec.track(str(cdoc.get("track") or "full")).ac_budget
+                errors.extend(
+                    d.message
+                    for d in ir_store.validate_change_ir(
+                        root,
+                        cid,
+                        phase=phase,
+                        ac_budget=budget,
+                        has_frontend_ui=ir_store.change_has_frontend_ui(root, cid),
+                    )
+                    if d.severity == Severity.ERROR
+                )
+            if base_ref:
+                errors.extend(
+                    d.message
+                    for d in check_change_footprint(root, cid, base_ref=base_ref, require_delta_approval=True)
+                    if d.severity == Severity.ERROR
+                )
             if "09-independent-verify" in (lane.get("completed_steps") or []) or cdoc.get("status") == "ACCEPTED":
                 iv_path = root / "changes" / cid / "evidence" / "independent-verification.json"
+                bv_path = root / "changes" / cid / "evidence" / "builder-verification.json"
                 if not iv_path.is_file():
                     errors.append(f"Missing Stage 09 evidence: {iv_path.name}")
                 else:
                     iv = json.loads(iv_path.read_text(encoding="utf-8"))
                     if str(iv.get("verdict") or "").upper() != "PASS":
                         errors.append(f"Stage 09 verdict is {iv.get('verdict')!r}, expected PASS")
+                    reviewer = str(iv.get("reviewer_identity") or "").strip()
+                    builder = str(iv.get("builder_identity") or "").strip()
+                    if not reviewer:
+                        errors.append("Stage 09 evidence missing reviewer_identity")
+                    elif builder and reviewer.lower() == builder.lower():
+                        errors.append(f"Stage 09 self-review detected ({reviewer!r} == {builder!r})")
+                    if bv_path.is_file():
+                        bv = json.loads(bv_path.read_text(encoding="utf-8"))
+                        bv_builder = str(bv.get("builder_identity") or "").strip()
+                        if bv_builder and reviewer and reviewer.lower() == bv_builder.lower():
+                            errors.append(f"Stage 09 reviewer ({reviewer!r}) matches Stage 08 builder ({bv_builder!r})")
+                        bv_hash = str(bv.get("diff_sha256") or "").strip()
+                        iv_hash = str(iv.get("diff_sha256") or "").strip()
+                        if bv_hash and iv_hash != bv_hash:
+                            errors.append("Stage 09 diff_sha256 does not match Stage 08 diff_sha256")
+                    if base_ref:
+                        live = compute_diff_snapshot(root, base_ref=base_ref, change_id=cid)
+                        iv_hash = str(iv.get("diff_sha256") or "").strip()
+                        if live["changed_files"] and iv_hash and iv_hash != live["diff_sha256"]:
+                            errors.append("Stage 09 diff_sha256 does not match live diff snapshot")
 
             overlaps = check_slice_overlap(root, focus_change_id=cid)
             if overlaps and args.strict_overlap:
@@ -478,6 +575,32 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp_wf.add_parser("freeze-baseline")
 
+    w_am = sp_wf.add_parser("amend-baseline", help="Enter or finish controlled UNDER_AMENDMENT baseline write-back")
+    w_am.add_argument("--action", choices=("start", "finish"), required=True)
+    w_am.add_argument("--reason", default="")
+    w_am.add_argument("--approver", default="")
+    w_am.add_argument("--summary", default="")
+    w_am.add_argument("--change-id", default="")
+
+    w_rm = sp_wf.add_parser("append-roadmap", help="Append a new Change node to roadmap.json without reopening Stage 04")
+    w_rm.add_argument("--approver", required=True)
+    w_rm.add_argument("--file", default="")
+    w_rm.add_argument("--id", default="")
+    w_rm.add_argument("--title", default="")
+    w_rm.add_argument("--milestone", default="")
+    w_rm.add_argument("--track", choices=("full", "standard", "micro"), default="full")
+    w_rm.add_argument("--deps", default="")
+    w_rm.add_argument("--platforms", default="")
+    w_rm.add_argument("--has-frontend-ui", choices=("true", "false"), default=None)
+
+    w_dsnap = sp_wf.add_parser("diff-snapshot", help="Compute deterministic diff_sha256 for Stage 08 -> 09 pinning")
+    w_dsnap.add_argument("--change-id", default="")
+    w_dsnap.add_argument("--base-ref", default="")
+
+    w_tx = sp_wf.add_parser("transition", help="Advance a stage previously approved with --no-transition")
+    w_tx.add_argument("--step", required=True)
+    w_tx.add_argument("--change-id", default="")
+
     w_sc = sp_wf.add_parser("start-change")
     w_sc.add_argument("--change-id", required=True)
     w_sc.add_argument("--track", choices=("full", "standard", "micro"), default="")
@@ -490,7 +613,7 @@ def build_parser() -> argparse.ArgumentParser:
     w_fs.add_argument("--step", required=True)
     w_fs.add_argument("--change-id", default="")
     w_fs.add_argument("--summary", required=True)
-    w_fs.add_argument("--skip-tests", action="store_true")
+    w_fs.add_argument("--base-ref", default="")
 
     w_ap = sp_wf.add_parser("approve")
     w_ap.add_argument("--step", required=True)
@@ -534,6 +657,7 @@ def build_parser() -> argparse.ArgumentParser:
     ck_st.add_argument("--change-id", default="")
     ck_st.add_argument("--dry-run", action="store_true")
     ck_st.add_argument("--skip-tests", action="store_true")
+    ck_st.add_argument("--base-ref", default="")
     ck_st.add_argument("--json", action="store_true")
     ck_gt = sp_chk.add_parser("gate")
     ck_gt.add_argument("gate_id")
@@ -542,6 +666,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ci = sub.add_parser("ci-check", help="Fail-closed CI verification for repo and optional Change PR")
     p_ci.add_argument("--root", default=None)
     p_ci.add_argument("--change-id", default="")
+    p_ci.add_argument("--base-ref", default="")
     p_ci.add_argument("--strict-overlap", action="store_true")
 
     p_gd = sub.add_parser("guard", help="Multi-agent PreToolUse stage-boundary write guard")

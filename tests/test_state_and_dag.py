@@ -25,7 +25,7 @@ def _complete_full_project_stages(root: Path) -> None:
     dag.finish_stage(root, "02", summary="Requirements IR complete")
     dag.approve(root, "02", approver="alice", transition=True)
 
-    # Stage 03 — no manual ui_mode selection needed; freeze derives from domain IR
+    # Stage 03 — architecture baseline freeze (no UI mode concept)
     write_text(root / "docs/architecture/architecture.md", "# Architecture\nClean modular monolith.\n")
     write_json(root / "docs/architecture/baseline-manifest.json", {"status": "DRAFT"})
     dag.finish_stage(root, "03", summary="Architecture baseline complete")
@@ -51,7 +51,7 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
     # Native split-state: starting a Change never touches project.json!
     assert state_store.project_state_path(tmp_path).read_text(encoding="utf-8") == proj_snapshot_before
 
-    # Stage 05: frontend Change (has_frontend_ui=True) -> automatically routes to design-first (Stage 06)
+    # Stage 05: Change involves frontend pages (has_frontend_ui=True) -> executes Stage 06
     write_json(ir_store.change_ir_path(tmp_path, "order-crud"), sample_change_ir("order-crud", has_frontend_ui=True))
     ir_store.render_markdown_views(tmp_path, change_id="order-crud")
     dag.finish_stage(tmp_path, "05", change_id="order-crud", summary="Feature spec ready")
@@ -59,7 +59,7 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
     assert res05["auto_skipped"] == []
     assert res05["current_step"] == "06-ui-review"
 
-    # Stage 06: design-first requires prototype source + ui-audit.md
+    # Stage 06: frontend UI Change requires prototype source + ui-audit.md
     dag.set_design_source(tmp_path, "order-crud", mode="user-provided", reference="figma://orders")
     write_text(
         tmp_path / "changes/order-crud/design/ui-audit.md",
@@ -96,10 +96,15 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
     with pytest.raises(TransitionError, match="independent-verification"):
         dag.finish_stage(tmp_path, "09", change_id="order-crud", summary="Self review attempt")
 
-    # Independent reviewer != builder passes
+    # Independent reviewer != builder passes (with required test_runs on full track)
     write_json(
         tmp_path / "changes/order-crud/evidence/independent-verification.json",
-        {"builder_identity": "builder-bot", "reviewer_identity": "verifier-agent", "verdict": "PASS"},
+        {
+            "builder_identity": "builder-bot",
+            "reviewer_identity": "verifier-agent",
+            "verdict": "PASS",
+            "test_runs": [{"name": "pytest", "status": "PASS"}],
+        },
     )
     dag.finish_stage(tmp_path, "09", change_id="order-crud", summary="Independent verify PASS")
     dag.approve(tmp_path, "09", change_id="order-crud", approver="alice", transition=True)
@@ -114,7 +119,7 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
     assert res10["current_step"] == "CHANGE_COMPLETE"
     assert state_store.load_change_state(tmp_path, "order-crud")["status"] == "ACCEPTED"
 
-    # Now dependent backend-only Change can start and auto-skip Stage 06 (no-ui)!
+    # Now dependent backend-only Change can start and directly complete/skip Stage 06!
     dag.start_change(tmp_path, "order-analytics")
     assert state_store.project_state_path(tmp_path).read_text(encoding="utf-8") == proj_snapshot_before
     write_json(ir_store.change_ir_path(tmp_path, "order-analytics"), sample_change_ir("order-analytics", has_frontend_ui=False))

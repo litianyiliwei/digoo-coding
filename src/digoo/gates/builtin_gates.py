@@ -9,7 +9,6 @@ from digoo.analyzers.footprint import check_change_footprint, check_slice_overla
 from digoo.analyzers.openapi import find_openapi_file, validate_openapi_contract
 from digoo.analyzers.wiring import BackendWiringAnalyzer, FieldConsistencyAnalyzer, UIWiringAnalyzer
 from digoo.domain import Diagnostic, RunContext, Severity
-from digoo.engine.ui_policy import resolve_ui_capabilities
 from digoo.gates.registry import register_gate
 from digoo.gates.verify import run_quality_gates_config, validate_quality_gates_file
 from digoo.spec import load_workflow_spec
@@ -88,6 +87,7 @@ def gate_architecture_baseline(ctx: RunContext) -> list[Diagnostic]:
             )
         )
         return diags
+    diags.extend(_check_no_placeholders(mpath, "docs/architecture/baseline-manifest.json"))
     try:
         mdoc = json.loads(mpath.read_text(encoding="utf-8"))
     except Exception as exc:
@@ -155,12 +155,16 @@ def gate_ui_design_audit(ctx: RunContext) -> list[Diagnostic]:
                 path=rel,
             )
         )
-    ui_caps = ctx.ui_caps or resolve_ui_capabilities(ctx.root, ctx.change_id)
+    has_ui = (
+        ctx.has_frontend_ui
+        if ctx.has_frontend_ui is not None
+        else ir_store.change_has_frontend_ui(ctx.root, ctx.change_id)
+    )
     diags.extend(
         ir_store.validate_change_design_source(
             ctx.root,
             ctx.change_id,
-            required=ui_caps.has_visual_fidelity_checks,
+            required=has_ui,
         )
     )
     return diags
@@ -171,13 +175,18 @@ def gate_change_contract(ctx: RunContext) -> list[Diagnostic]:
     assert ctx.change_id
     spec = load_workflow_spec()
     budget = spec.track(ctx.track).ac_budget
-    ui_caps = ctx.ui_caps or resolve_ui_capabilities(ctx.root, ctx.change_id)
+    has_ui = (
+        ctx.has_frontend_ui
+        if ctx.has_frontend_ui is not None
+        else ir_store.change_has_frontend_ui(ctx.root, ctx.change_id)
+    )
     diags = ir_store.validate_change_ir(
         ctx.root,
         ctx.change_id,
         phase="design",
         ac_budget=budget,
-        has_frontend_ui=ui_caps.has_frontend_ui,
+        has_frontend_ui=has_ui,
+        check_ui=False,
     )
     diags.extend(
         _check_no_placeholders(
@@ -193,15 +202,24 @@ def gate_openapi_schema(ctx: RunContext) -> list[Diagnostic]:
     assert ctx.change_id
     oa = find_openapi_file(ctx.root, ctx.change_id)
     if oa is None:
+        if ir_store.change_has_api(ctx.root, ctx.change_id):
+            return [
+                Diagnostic(
+                    "OPENAPI_MISSING",
+                    Severity.ERROR,
+                    f"has_api=true requires changes/{ctx.change_id}/api/openapi.json (or .yaml/.yml).",
+                    path=f"changes/{ctx.change_id}/api/openapi.json",
+                )
+            ]
         return []
     diags, _ = validate_openapi_contract(oa)
     return diags
 
 
-@register_gate("ui-actions", description="Verify UI actions cover every page + mandatory lifecycle init")
+@register_gate("ui-actions", description="Verify UI actions cover every page + mandatory lifecycle init + refs")
 def gate_ui_actions(ctx: RunContext) -> list[Diagnostic]:
     assert ctx.change_id
-    return ir_store.validate_change_ir(ctx.root, ctx.change_id, phase="design", has_frontend_ui=True)
+    return ir_store.validate_ui_actions(ctx.root, ctx.change_id)
 
 
 @register_gate("field-consistency-design", description="Verify OpenAPI fields are mapped in Stage 07 IR")
@@ -231,6 +249,7 @@ def gate_change_footprint(ctx: RunContext) -> list[Diagnostic]:
         ctx.root,
         ctx.change_id,
         changed_files=ctx.options.get("changed_files"),
+        base_ref=ctx.options.get("base_ref"),
         require_delta_approval=(ctx.stage_id == "09-independent-verify"),
     )
 
@@ -243,7 +262,13 @@ def gate_slice_overlap(ctx: RunContext) -> list[Diagnostic]:
 @register_gate("quality-tests", parallel_safe=False, description="Run native project stack tests/typecheck/lint")
 def gate_quality_tests(ctx: RunContext) -> list[Diagnostic]:
     if ctx.options.get("skip_tests"):
-        return []
+        return [
+            Diagnostic(
+                "QUALITY_TESTS_SKIPPED",
+                Severity.WARN,
+                "Quality tests skipped via --skip-tests (check-only mode; never accepted as PASS).",
+            )
+        ]
     return run_quality_gates_config(ctx.root)
 
 
@@ -276,18 +301,33 @@ def gate_builder_verification(ctx: RunContext) -> list[Diagnostic]:
         )
     if not str(doc.get("builder_identity") or "").strip():
         diags.append(Diagnostic("BV_NO_BUILDER", Severity.ERROR, "builder-verification.json must record builder_identity", path=rel))
-    if "diff_sha256" in doc and str(doc.get("diff_sha256") or "").strip():
-        live = compute_diff_snapshot(ctx.root, changed_files=ctx.options.get("changed_files"))
-        if live["changed_files"] and doc["diff_sha256"] != live["diff_sha256"]:
-            diags.append(
-                Diagnostic(
-                    "BV_DIFF_HASH_DRIFT",
-                    Severity.ERROR,
-                    f"Working tree diff_sha256 ({live['diff_sha256'][:12]}) does not match builder-verification.json ({str(doc['diff_sha256'])[:12]}).",
-                    path=rel,
-                    fix_hint="Re-run Stage 08 verification after code edits and update diff_sha256.",
-                )
+    live = compute_diff_snapshot(
+        ctx.root,
+        changed_files=ctx.options.get("changed_files"),
+        base_ref=ctx.options.get("base_ref"),
+        change_id=ctx.change_id,
+    )
+    bv_hash = str(doc.get("diff_sha256") or "").strip()
+    if live["changed_files"] and not bv_hash:
+        diags.append(
+            Diagnostic(
+                "BV_DIFF_HASH_MISSING",
+                Severity.ERROR,
+                "builder-verification.json must record diff_sha256 when code files have changed.",
+                path=rel,
+                fix_hint=f"Run `digoo workflow diff-snapshot --change-id {ctx.change_id}` and record its diff_sha256.",
             )
+        )
+    elif bv_hash and live["changed_files"] and bv_hash != live["diff_sha256"]:
+        diags.append(
+            Diagnostic(
+                "BV_DIFF_HASH_DRIFT",
+                Severity.ERROR,
+                f"Working tree diff_sha256 ({live['diff_sha256'][:12]}) does not match builder-verification.json ({bv_hash[:12]}).",
+                path=rel,
+                fix_hint="Re-run Stage 08 verification after code edits and update diff_sha256.",
+            )
+        )
     if _has_smoke_cmd(ctx.root) and str(doc.get("smoke_status") or "").upper() != "PASS":
         diags.append(
             Diagnostic("BV_SMOKE_NOT_PASS", Severity.ERROR, "quality-gates.json declares smoke_cmd; builder-verification.json requires smoke_status='PASS'.", path=rel)
@@ -332,7 +372,14 @@ def gate_independent_verification(ctx: RunContext) -> list[Diagnostic]:
             )
         )
 
-    # Cross-verify against Stage 08 builder-verification.json when present
+    # Cross-verify against Stage 08 builder-verification.json and live disk diff_sha256
+    live = compute_diff_snapshot(
+        ctx.root,
+        changed_files=ctx.options.get("changed_files"),
+        base_ref=ctx.options.get("base_ref"),
+        change_id=ctx.change_id,
+    )
+    iv_hash = str(doc.get("diff_sha256") or "").strip()
     if bv_path.is_file():
         try:
             bv = json.loads(bv_path.read_text(encoding="utf-8"))
@@ -347,7 +394,6 @@ def gate_independent_verification(ctx: RunContext) -> list[Diagnostic]:
                     )
                 )
             bv_hash = str(bv.get("diff_sha256") or "").strip()
-            iv_hash = str(doc.get("diff_sha256") or "").strip()
             if bv_hash:
                 if not iv_hash:
                     diags.append(
@@ -365,18 +411,50 @@ def gate_independent_verification(ctx: RunContext) -> list[Diagnostic]:
         except Exception:
             pass
 
+    if live["changed_files"]:
+        if not iv_hash:
+            diags.append(
+                Diagnostic(
+                    "IV_DIFF_HASH_MISSING",
+                    Severity.ERROR,
+                    "independent-verification.json must record diff_sha256 when code files have changed.",
+                    path=ev_rel,
+                    fix_hint=f"Run `digoo workflow diff-snapshot --change-id {ctx.change_id}` and record its diff_sha256.",
+                )
+            )
+        elif iv_hash != live["diff_sha256"]:
+            diags.append(
+                Diagnostic(
+                    "IV_DIFF_HASH_DRIFT",
+                    Severity.ERROR,
+                    f"Live code diff_sha256 ({live['diff_sha256'][:12]}) does not match independent-verification.json ({iv_hash[:12]}).",
+                    path=ev_rel,
+                    fix_hint="Re-verify the modified code in Stage 09 and update diff_sha256.",
+                )
+            )
+
     # Independent test execution record (required when key is present or on full/standard tracks)
     test_runs = doc.get("test_runs")
-    if test_runs is not None:
-        if not isinstance(test_runs, list) or not test_runs:
-            diags.append(Diagnostic("IV_TEST_RUNS_EMPTY", Severity.ERROR, "test_runs must be a non-empty list of independent test runs", path=ev_rel))
-        else:
-            for tr in test_runs:
-                st = str(tr.get("status") or "").upper() if isinstance(tr, dict) else ""
-                if st != "PASS":
-                    diags.append(
-                        Diagnostic("IV_TEST_RUN_FAILED", Severity.ERROR, f"Independent test_run {tr!r} did not PASS", path=ev_rel)
-                    )
+    if test_runs is None:
+        if ctx.track in ("full", "standard"):
+            diags.append(
+                Diagnostic(
+                    "IV_TEST_RUNS_MISSING",
+                    Severity.ERROR,
+                    f"test_runs is required on track={ctx.track!r} for Stage 09 independent verification.",
+                    path=ev_rel,
+                    fix_hint="Add non-empty test_runs: [{'name': '<suite>', 'status': 'PASS'}].",
+                )
+            )
+    elif not isinstance(test_runs, list) or not test_runs:
+        diags.append(Diagnostic("IV_TEST_RUNS_EMPTY", Severity.ERROR, "test_runs must be a non-empty list of independent test runs", path=ev_rel))
+    else:
+        for tr in test_runs:
+            st = str(tr.get("status") or "").upper() if isinstance(tr, dict) else ""
+            if st != "PASS":
+                diags.append(
+                    Diagnostic("IV_TEST_RUN_FAILED", Severity.ERROR, f"Independent test_run {tr!r} did not PASS", path=ev_rel)
+                )
     return diags
 
 
@@ -434,8 +512,12 @@ def gate_acceptance_audit(ctx: RunContext) -> list[Diagnostic]:
             diags.append(Diagnostic("ACCEPTANCE_IV_PARSE", Severity.ERROR, str(exc)))
 
     # Mandatory ## UI Acceptance section for frontend UI Changes
-    ui_caps = ctx.ui_caps or resolve_ui_capabilities(ctx.root, ctx.change_id)
-    if ui_caps.has_frontend_ui and not re.search(r"^##\s+(?:UI\s+Acceptance|UI\s*验收)\b", text, re.M | re.I):
+    has_ui = (
+        ctx.has_frontend_ui
+        if ctx.has_frontend_ui is not None
+        else ir_store.change_has_frontend_ui(ctx.root, ctx.change_id)
+    )
+    if has_ui and not re.search(r"^##\s+(?:UI\s+Acceptance|UI\s*验收)\b", text, re.M | re.I):
         diags.append(
             Diagnostic(
                 "ACCEPTANCE_NO_UI_SECTION",

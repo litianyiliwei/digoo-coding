@@ -12,10 +12,10 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from digoo import __version__
+from digoo.analyzers.footprint import compute_diff_snapshot
 from digoo.domain import RunContext
 from digoo.engine import context as ctx_engine
 from digoo.engine import dag, guard
-from digoo.engine.ui_policy import resolve_ui_capabilities
 from digoo.gates import run_stage_gates
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
@@ -112,6 +112,18 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "digoo_diff_snapshot",
+        "description": "Compute deterministic diff_sha256 and changed code files for Stage 08 -> 09 pinning.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "change_id": {"type": "string"},
+                "base_ref": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "digoo_spec_overview",
         "description": "Return the auto-derived workflow tracks, stage contracts, and declarative gate overview.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -167,7 +179,7 @@ class DigooMCPServer:
                     change_id=cid,
                     stage_id=stage.id,
                     track=track,
-                    ui_caps=resolve_ui_capabilities(self.root, cid),
+                    has_frontend_ui=ir_store.change_has_frontend_ui(self.root, cid),
                 )
                 reports = run_stage_gates(ctx, dry_run=bool(args.get("dry_run", False)))
                 passed = all(r.passed for r in reports)
@@ -214,6 +226,16 @@ class DigooMCPServer:
             if name == "digoo_ir_render":
                 written = ir_store.render_markdown_views(self.root, change_id=args.get("change_id") or None)
                 return {"rendered": written}, False
+
+            if name == "digoo_diff_snapshot":
+                return (
+                    compute_diff_snapshot(
+                        self.root,
+                        change_id=args.get("change_id") or None,
+                        base_ref=args.get("base_ref") or None,
+                    ),
+                    False,
+                )
 
             if name == "digoo_spec_overview":
                 return {"markdown": load_workflow_spec().render_overview_markdown()}, False

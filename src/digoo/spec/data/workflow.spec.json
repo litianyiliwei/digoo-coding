@@ -1,9 +1,5 @@
 {
   "spec_version": "4.0",
-  "ui_modes": [
-    "design-first",
-    "no-ui"
-  ],
   "tracks": {
     "full": {
       "title": "Full Enterprise Lifecycle (10 stages)",
@@ -187,7 +183,7 @@
           "required": true,
           "volatile": true,
           "kind": "contract",
-          "description": "Frozen baseline manifest recording stacks, auto-derived project UI scope, and constraint hashes"
+          "description": "Frozen baseline manifest recording stacks and constraint hashes"
         },
         {
           "path": "docs/architecture/architecture.md",
@@ -223,8 +219,7 @@
         { "gate_id": "ir-governance", "when": "has_governance_ir" }
       ],
       "guidance": [
-        "Freeze architecture boundaries, stacks, and shared DO/DF ownership (Tolerant Reader vs Fail-Fast) before approving.",
-        "UI mode is derived automatically per Change from requirements (frontend pages -> design-first; backend/API only -> no-ui) — no manual UI strategy selection required."
+        "Freeze architecture boundaries, stacks, and shared DO/DF ownership (Tolerant Reader vs Fail-Fast) before approving."
       ]
     },
     {
@@ -292,6 +287,7 @@
         {
           "path": "changes/<change-id>/proposal.md",
           "required": true,
+          "mutable_by_design": true,
           "kind": "view",
           "description": "Human-readable proposal summary and baseline impact classification"
         }
@@ -300,7 +296,7 @@
         { "gate_id": "change-requirements" }
       ],
       "guidance": [
-        "Explicitly declare whether this Change involves frontend page development in .digoo/ir/changes/<change-id>.json (`has_frontend_ui: true|false` and `target_platforms`): frontend UI routes to `design-first`, otherwise `no-ui`.",
+        "Explicitly declare whether this Change involves frontend page development (`has_frontend_ui: true|false`, `target_platforms`) and backend/API surface (`has_api: true|false`) in .digoo/ir/changes/<change-id>.json.",
         "Declare acceptance_criteria (within track AC budget), referenced DO/BR IDs, and baseline_impact; never edit frozen project baseline files directly during a Change."
       ]
     },
@@ -322,16 +318,16 @@
         {
           "path": "changes/<change-id>/design/ui-audit.md",
           "required": true,
-          "when": "has_visual_design",
+          "when": "has_frontend_ui",
           "kind": "contract",
           "description": "PAGE index, bidirectional requirements coverage, and 6-dimension Requirements-UI Consistency Check"
         }
       ],
       "gates": [
-        { "gate_id": "ui-design-audit", "when": "has_visual_design" }
+        { "gate_id": "ui-design-audit", "when": "has_frontend_ui" }
       ],
       "guidance": [
-        "Runs automatically whenever the Change involves frontend page development (`design-first`); auto-skips at 05->07 when no frontend UI is involved (`no-ui`).",
+        "Check whether this Change involves frontend page development (clarified in Stage 05 requirements): if yes, execute Stage 06; otherwise Stage 06 completes/skips directly to Stage 07.",
         "Explicitly ask the user whether the prototype is user-provided (`user-provided`) or generated (`generated`); if generated, continue asking whether to use an MCP tool (and which MCP server) or HTML generation, then record via `digoo workflow set-design-source`.",
         "Record design source provenance and 6-dimension consistency verdict without storing screenshots as evidence."
       ]
@@ -358,7 +354,7 @@
         {
           "path": "changes/<change-id>/design/ui-audit.md",
           "required": false,
-          "when": "has_visual_design",
+          "when": "has_frontend_ui",
           "tracks": ["full"]
         },
         {
@@ -373,27 +369,24 @@
           "path": ".digoo/ir/changes/<change-id>.json",
           "required": true,
           "ir_backed": true,
-          "mutable_by_design": true,
           "kind": "ir",
-          "description": "Updated Change IR with ui_actions, field_mappings, implementation slice, and test_cases"
+          "description": "Frozen Change IR with ui_actions, field_mappings, implementation slice, and test_cases"
         },
         {
           "path": "changes/<change-id>/design.md",
           "required": true,
-          "mutable_by_design": true,
           "kind": "view",
-          "description": "Rendered & annotated detailed design document"
+          "description": "Rendered & annotated detailed design document (frozen at Stage 07 approval)"
         },
         {
           "path": "changes/<change-id>/traceability.md",
           "required": false,
-          "mutable_by_design": true,
           "kind": "view",
           "description": "Auto-derived AC -> DO -> UI Action -> API Operation -> Test Case traceability matrix rendered from Change IR"
         },
         {
           "path": "changes/<change-id>/api/openapi.json",
-          "required": false,
+          "required": true,
           "when": "has_api",
           "kind": "contract",
           "alt_paths": [
@@ -524,7 +517,7 @@
         {
           "path": "changes/<change-id>/evidence/visual-check.json",
           "required": false,
-          "when": "has_visual_fidelity_checks",
+          "when": "has_frontend_ui",
           "kind": "evidence",
           "description": "Optional non-blocking advisory visual token/layout diff record"
         }
@@ -533,8 +526,9 @@
         { "gate_id": "independent-verification" },
         { "gate_id": "ui-wiring", "when": "has_frontend_ui" },
         { "gate_id": "backend-wiring", "when": "has_api" },
+        { "gate_id": "field-consistency-code", "when": "has_api" },
         { "gate_id": "change-footprint" },
-        { "gate_id": "visual-advisory", "when": "has_visual_fidelity_checks", "advisory": true }
+        { "gate_id": "visual-advisory", "when": "has_frontend_ui", "advisory": true }
       ],
       "guidance": [
         "MUST execute in an independent read-only Reviewer/Verifier session (reviewer identity != builder identity).",
@@ -557,13 +551,13 @@
         {
           "path": "changes/<change-id>/design/ui-audit.md",
           "required": false,
-          "when": "has_visual_design",
+          "when": "has_frontend_ui",
           "tracks": ["full"]
         },
         {
           "path": "changes/<change-id>/evidence/visual-check.json",
           "required": false,
-          "when": "has_visual_fidelity_checks"
+          "when": "has_frontend_ui"
         },
         {
           "path": ".digoo/ir/governance.json",

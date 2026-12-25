@@ -73,15 +73,16 @@ def sample_roadmap_ir() -> dict[str, Any]:
 def sample_change_ir(
     change_id: str = "order-crud",
     *,
-    ui_mode: str = "design-first",
-    has_frontend_ui: bool | None = None,
+    has_frontend_ui: bool = True,
+    has_api: bool = False,
 ) -> dict[str, Any]:
-    has_ui = (ui_mode != "no-ui") if has_frontend_ui is None else has_frontend_ui
+    has_ui = has_frontend_ui
     return {
         "change_id": change_id,
         "title": "Order CRUD",
         "track": "full",
         "has_frontend_ui": has_ui,
+        "has_api": has_api,
         "target_platforms": ["web", "backend"] if has_ui else ["backend"],
         "baseline_impact": {"classification": "NO_IMPACT", "notes": "Uses existing DO-001"},
         "data_object_refs": ["DO-001"],

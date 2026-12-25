@@ -12,10 +12,11 @@
    - Prefer MCP `digoo_write_artifact` (or respect `digoo guard` hooks) so stage boundaries are enforced uniformly across every agent.
    - End a stage atomically with `digoo workflow finish-stage --step <id> [--change-id <cid>] --summary "<summary>"`, fill `## Reviewer Focus`, and **end the turn**.
    - Advance ONLY after explicit user approval via `digoo workflow approve --step <id> --approver "<user>" --transition`.
-4. **Adaptive tracks & automatic UI routing (`design-first` / `no-ui`)**:
+4. **Adaptive tracks & Stage 06 frontend UI check**:
    - Tracks: `full` (10 stages), `standard` (5 change stages), `micro` (3 change stages).
-   - No manual UI-mode selection is required. Requirements MUST explicitly declare whether a Change involves frontend page development (`has_frontend_ui: true|false` and `target_platforms` in `.digoo/ir/changes/<id>.json`): frontend page Changes automatically route to `design-first`, otherwise `no-ui`.
-   - In Stage 06 (`design-first` Changes), explicitly ask whether the user provides the prototype (`user-provided`) or wants it generated (`generated`); if generated, continue asking whether to use an MCP tool (`mcp` + `mcp_server`) or HTML generation (`html`), and record via `digoo workflow set-design-source`.
-   - Behavioral UI gates (`ui-actions`, `ui-wiring`) are HARD for `design-first` Changes; Stage 06 and all UI gates auto-skip for `no-ui` Changes.
-5. **Independent Stage 09**: Stage 09 (`09-independent-verify`) MUST run in an independent read-only session (`reviewer_identity != builder_identity`).
+   - There is no UI mode concept. Stage 05 requirements MUST explicitly declare frontend page development (`has_frontend_ui: true|false`, `target_platforms`) and API surface (`has_api: true|false`) in `.digoo/ir/changes/<id>.json`.
+   - Stage 06 (`06-ui-review`, `full` track) checks that declaration: if the Change involves frontend page development, execute Stage 06 (ask whether the prototype is `user-provided` or `generated`; if `generated`, continue asking `mcp` + `mcp_server` or `html`, record via `digoo workflow set-design-source`, and complete `ui-audit.md`); otherwise Stage 06 completes/skips directly to Stage 07.
+   - Behavioral gates follow declarations: `ui-actions`/`ui-wiring` on `has_frontend_ui`; `openapi-schema`/`backend-wiring`/`field-consistency-*` on `has_api`.
+   - Baseline & roadmap: Stage 03 approval auto-freezes the baseline (`digoo workflow freeze-baseline` is idempotent); Stage 10 baseline write-back uses `digoo workflow amend-baseline --action start|finish`; new roadmap entries use `digoo workflow append-roadmap`.
+5. **Independent Stage 09**: Record `diff_sha256` in Stage 08 via `digoo workflow diff-snapshot --change-id <cid>`. Stage 09 (`09-independent-verify`) MUST run in an independent read-only session (`reviewer_identity != builder_identity`), verify live `diff_sha256`, and record `test_runs` on `full`/`standard` tracks.
 6. **Agent red lines**: Never auto-install dependencies, commit, tag, push, release, or approve unresolved rules on behalf of owners.

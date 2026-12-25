@@ -22,6 +22,7 @@ IR_CHANGES_DIR_REL = ".digoo/ir/changes"
 
 UI_PLATFORMS = frozenset({"web", "h5", "mini-program", "app", "android", "ios", "harmonyos", "desktop", "pda"})
 NON_UI_PLATFORMS = frozenset({"api", "backend", "cli", "service", "worker", "sdk"})
+API_PLATFORMS = frozenset({"api", "backend", "service"})
 ALL_PLATFORMS = UI_PLATFORMS | NON_UI_PLATFORMS
 EVOLUTION_POLICIES = frozenset({"LOCAL_ONLY", "COMPATIBLE_EXTEND", "BREAKING_CHANGE"})
 BOUNDARY_MODES = frozenset({"TOLERANT_READER", "FAIL_FAST"})
@@ -45,6 +46,114 @@ def governance_ir_path(root: Path) -> Path:
 
 def change_ir_path(root: Path, change_id: str) -> Path:
     return Path(root) / IR_CHANGES_DIR_REL / f"{validate_change_id(change_id)}.json"
+
+
+def _platforms_have_ui(raw_platforms: Any) -> bool:
+    if not isinstance(raw_platforms, list):
+        return False
+    return any(str(p or "").strip().lower() in UI_PLATFORMS for p in raw_platforms)
+
+
+def change_has_frontend_ui(root: Path, change_id: str | None) -> bool:
+    """Return whether a Change involves frontend page development based on requirements IR.
+
+    Resolution order:
+      1. Change IR (`.digoo/ir/changes/<change-id>.json`):
+         - explicit boolean `has_frontend_ui`
+         - else non-empty `target_platforms` (any UI platform -> True, else False)
+         - else presence of `pages` or `ui_actions`
+      2. Roadmap IR (`.digoo/ir/roadmap.json`) matching `change_id` (`has_frontend_ui` / `target_platforms`)
+      3. Default: False
+    """
+    if not change_id:
+        return False
+    base = Path(root)
+    ir_path = change_ir_path(base, change_id)
+    if ir_path.is_file():
+        try:
+            cidoc = json.loads(ir_path.read_text(encoding="utf-8"))
+            if isinstance(cidoc, dict):
+                explicit = cidoc.get("has_frontend_ui")
+                if isinstance(explicit, bool):
+                    return explicit
+                raw_plats = cidoc.get("target_platforms")
+                if isinstance(raw_plats, list) and any(str(p or "").strip() for p in raw_plats):
+                    return _platforms_have_ui(raw_plats)
+                if cidoc.get("pages") or cidoc.get("ui_actions"):
+                    return True
+        except Exception:
+            pass
+
+    rm_path = roadmap_ir_path(base)
+    if rm_path.is_file():
+        try:
+            rmdoc = json.loads(rm_path.read_text(encoding="utf-8"))
+            matched = next(
+                (c for c in (rmdoc.get("changes") or []) if isinstance(c, dict) and c.get("id") == change_id),
+                None,
+            )
+            if matched:
+                explicit = matched.get("has_frontend_ui")
+                if isinstance(explicit, bool):
+                    return explicit
+                raw_plats = matched.get("target_platforms")
+                if isinstance(raw_plats, list) and any(str(p or "").strip() for p in raw_plats):
+                    return _platforms_have_ui(raw_plats)
+        except Exception:
+            pass
+
+    return False
+
+
+def _has_openapi_file(root: Path, change_id: str | None) -> Path | None:
+    if not change_id:
+        return None
+    api_dir = Path(root) / "changes" / change_id / "api"
+    for name in ("openapi.json", "openapi.yaml", "openapi.yml"):
+        p = api_dir / name
+        if p.is_file():
+            return p
+    return None
+
+
+def _openapi_declares_none(path: Path | None) -> bool:
+    if path is None or not path.is_file():
+        return False
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        if path.suffix.lower() == ".json":
+            doc = json.loads(raw)
+            return isinstance(doc, dict) and str(doc.get("x-api-scope") or "").lower() == "none"
+        return bool(re.search(r"^\s*x-api-scope\s*:\s*['\"]?none['\"]?\s*$", raw, re.M | re.I))
+    except Exception:
+        return False
+
+
+def change_has_api(root: Path, change_id: str | None) -> bool:
+    """Return whether a Change exposes an API/OpenAPI surface.
+
+    Resolution order:
+      1. Explicit boolean `has_api` in Change IR (`.digoo/ir/changes/<change-id>.json`)
+      2. Presence of `changes/<change-id>/api/openapi.{json,yaml,yml}` (unless `x-api-scope: none`)
+      3. Default: False
+    """
+    if not change_id:
+        return False
+    base = Path(root)
+    ir_path = change_ir_path(base, change_id)
+    if ir_path.is_file():
+        try:
+            cidoc = json.loads(ir_path.read_text(encoding="utf-8"))
+            if isinstance(cidoc, dict):
+                explicit = cidoc.get("has_api")
+                if isinstance(explicit, bool):
+                    return explicit
+        except Exception:
+            pass
+    oa = _has_openapi_file(base, change_id)
+    if oa is not None and not _openapi_declares_none(oa):
+        return True
+    return False
 
 
 def load_governance_ir(root: Path) -> dict[str, Any] | None:
@@ -384,7 +493,7 @@ def validate_design_source(
     rel: str,
     required: bool = False,
 ) -> list[Diagnostic]:
-    """Validate Stage 06 prototype provenance decision for design-first UI scope.
+    """Validate Stage 06 prototype provenance decision when a Change involves frontend page development.
 
     Required two-step decision:
       1. `mode`: `user-provided` or `generated`
@@ -402,7 +511,7 @@ def validate_design_source(
                 Diagnostic(
                     "DESIGN_SOURCE_MISSING",
                     Severity.ERROR,
-                    "design-first Stage 06 requires confirmed design_source in Change IR.",
+                    "Stage 06 requires confirmed design_source in Change IR when the Change involves frontend page development.",
                     path=rel,
                     fix_hint=fix_all,
                 )
@@ -477,6 +586,90 @@ def validate_change_design_source(root: Path, change_id: str, *, required: bool 
     return validate_design_source(doc.get("design_source"), rel=rel, required=required)
 
 
+def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
+    """Validate Stage 07 frontend UI pages, ui_actions, lifecycle init, and cross-references."""
+    cid = validate_change_id(change_id)
+    path = change_ir_path(root, cid)
+    rel = f"{IR_CHANGES_DIR_REL}/{cid}.json"
+    if not path.is_file():
+        return [Diagnostic("IR_CHANGE_MISSING", Severity.ERROR, f"Missing Change IR: {rel}", path=rel)]
+    try:
+        doc = _load_json_dict(path)
+    except IRValidationError as exc:
+        return [Diagnostic("IR_CHANGE_PARSE", Severity.ERROR, str(exc), path=rel)]
+
+    diags: list[Diagnostic] = []
+    pages = [p for p in (doc.get("pages") or []) if isinstance(p, dict) and p.get("id")]
+    page_ids: set[str] = set()
+    for p in pages:
+        pid = str(p["id"]).strip()
+        if pid in page_ids:
+            diags.append(Diagnostic("IR_PAGE_DUP", Severity.ERROR, f"Duplicate page id: {pid!r}", path=rel))
+        page_ids.add(pid)
+    actions = [a for a in (doc.get("ui_actions") or []) if isinstance(a, dict)]
+    if not pages:
+        diags.append(Diagnostic("IR_PAGES_EMPTY", Severity.ERROR, "Frontend UI Change must declare pages[]", path=rel))
+    if not actions:
+        diags.append(Diagnostic("IR_UI_ACTIONS_EMPTY", Severity.ERROR, "Frontend UI Change must declare ui_actions[]", path=rel))
+        return diags
+
+    # Load OpenAPI operationIds when available for cross-reference verification
+    known_ops: set[str] | None = None
+    oa_path = _has_openapi_file(root, cid)
+    if oa_path is not None and not _openapi_declares_none(oa_path):
+        try:
+            from digoo.analyzers.openapi import validate_openapi_contract
+
+            _, ops = validate_openapi_contract(oa_path)
+            known_ops = set(ops)
+        except Exception:
+            known_ops = None
+
+    seen_actions: set[str] = set()
+    lifecycle_pages: set[str] = set()
+    for a in actions:
+        aid = str(a.get("id") or "").strip()
+        if aid:
+            if aid in seen_actions:
+                diags.append(Diagnostic("IR_UI_ACTION_DUP", Severity.ERROR, f"Duplicate ui_action id: {aid!r}", path=rel))
+            seen_actions.add(aid)
+        pid = str(a.get("page_id") or "").strip()
+        if page_ids and pid and pid not in page_ids:
+            diags.append(
+                Diagnostic(
+                    "IR_UI_ACTION_PAGE_REF",
+                    Severity.ERROR,
+                    f"ui_action {aid or '?'} references unknown page_id {pid!r}",
+                    path=rel,
+                )
+            )
+        if str(a.get("element_type") or "").lower() == "lifecycle" and pid:
+            lifecycle_pages.add(pid)
+        op_id = str(a.get("operation_id") or "").strip()
+        if op_id and known_ops is not None and op_id not in known_ops:
+            diags.append(
+                Diagnostic(
+                    "IR_UI_ACTION_OP_REF",
+                    Severity.ERROR,
+                    f"ui_action {aid or '?'} references unknown OpenAPI operationId {op_id!r}",
+                    path=rel,
+                    fix_hint=f"Declare operationId `{op_id}` in OpenAPI or fix ui_actions[].operation_id.",
+                )
+            )
+
+    for pid in sorted(page_ids - lifecycle_pages):
+        diags.append(
+            Diagnostic(
+                "IR_PAGE_INIT_MISSING",
+                Severity.ERROR,
+                f"Page {pid} is missing a mandatory element_type='lifecycle' data-init action in ui_actions[]",
+                path=rel,
+                fix_hint=f"Add an init action (element_type='lifecycle', page_id='{pid}') to ui_actions[]",
+            )
+        )
+    return diags
+
+
 def validate_change_ir(
     root: Path,
     change_id: str,
@@ -484,6 +677,7 @@ def validate_change_ir(
     phase: str = "requirements",
     ac_budget: int = 30,
     has_frontend_ui: bool = False,
+    check_ui: bool = True,
 ) -> list[Diagnostic]:
     """Validate `.digoo/ir/changes/<change-id>.json` for Stage 05 (`requirements`) or Stage 07 (`design`)."""
     cid = validate_change_id(change_id)
@@ -539,7 +733,7 @@ def validate_change_ir(
                 "IR_CHANGE_UI_UNDECLARED",
                 Severity.ERROR,
                 "Requirements must explicitly declare `has_frontend_ui` (true/false) or non-empty `target_platforms` "
-                "so Digoo automatically routes `design-first` vs `no-ui`.",
+                "to clarify whether this Change involves frontend page development.",
                 path=rel,
                 fix_hint="Set `has_frontend_ui: true|false` and `target_platforms` (e.g. ['web', 'backend'] or ['backend']).",
             )
@@ -557,15 +751,53 @@ def validate_change_ir(
                 )
             )
 
-    raw_ui_mode = str(doc.get("ui_mode") or "").strip().lower().replace("_", "-")
-    if raw_ui_mode and raw_ui_mode not in ("design-first", "no-ui"):
+    if doc.get("ui_mode") is not None and str(doc.get("ui_mode") or "").strip():
         diags.append(
             Diagnostic(
                 "IR_CHANGE_UI_MODE_UNSUPPORTED",
                 Severity.ERROR,
-                f"Unsupported ui_mode {doc.get('ui_mode')!r}; Digoo v4 automatically derives 'design-first' or 'no-ui' from requirements.",
+                f"Field `ui_mode` ({doc.get('ui_mode')!r}) is not supported; Digoo v4 does not use UI modes.",
                 path=rel,
-                fix_hint="Remove legacy ui_mode and declare `has_frontend_ui` / `target_platforms` instead.",
+                fix_hint="Remove `ui_mode` and explicitly declare `has_frontend_ui` (true/false) and/or `target_platforms`.",
+            )
+        )
+
+    # Explicit API surface declaration check (prevents silent SKIP of backend/OpenAPI gates)
+    raw_has_api = doc.get("has_api")
+    oa_file = _has_openapi_file(root, cid)
+    oa_active = oa_file is not None and not _openapi_declares_none(oa_file)
+    if raw_has_api is not None and not isinstance(raw_has_api, bool):
+        diags.append(
+            Diagnostic("IR_CHANGE_API_TYPE", Severity.ERROR, "has_api must be a boolean (true/false)", path=rel)
+        )
+    elif raw_has_api is False and oa_active:
+        diags.append(
+            Diagnostic(
+                "IR_CHANGE_API_MISMATCH",
+                Severity.ERROR,
+                f"has_api=false contradicts existing OpenAPI contract {oa_file.name if oa_file else ''}.",
+                path=rel,
+                fix_hint="Set has_api=true or mark OpenAPI with `x-api-scope: none`.",
+            )
+        )
+    elif raw_has_api is None and any(p in API_PLATFORMS for p in norm_platforms) and not oa_active:
+        diags.append(
+            Diagnostic(
+                "IR_CHANGE_API_UNDECLARED",
+                Severity.ERROR,
+                "Backend/API target_platforms declared without explicit `has_api` (true/false) or OpenAPI contract.",
+                path=rel,
+                fix_hint="Explicitly set `has_api: true` (and author OpenAPI in Stage 07) or `has_api: false` (no HTTP API).",
+            )
+        )
+    if phase == "design" and raw_has_api is True and not oa_active:
+        diags.append(
+            Diagnostic(
+                "IR_OPENAPI_MISSING",
+                Severity.ERROR,
+                f"has_api=true requires changes/{cid}/api/openapi.json (or .yaml/.yml) in Stage 07.",
+                path=rel,
+                fix_hint=f"Author typed OpenAPI contract at changes/{cid}/api/openapi.json (or set has_api=false if non-API).",
             )
         )
 
@@ -776,30 +1008,8 @@ def validate_change_ir(
                     )
                 )
 
-        if has_frontend_ui:
-            pages = [p for p in (doc.get("pages") or []) if isinstance(p, dict) and p.get("id")]
-            page_ids = {str(p["id"]) for p in pages}
-            actions = [a for a in (doc.get("ui_actions") or []) if isinstance(a, dict)]
-            if not pages:
-                diags.append(Diagnostic("IR_PAGES_EMPTY", Severity.ERROR, "Frontend UI Change must declare pages[]", path=rel))
-            if not actions:
-                diags.append(Diagnostic("IR_UI_ACTIONS_EMPTY", Severity.ERROR, "Frontend UI Change must declare ui_actions[]", path=rel))
-            else:
-                lifecycle_pages = {
-                    str(a.get("page_id"))
-                    for a in actions
-                    if str(a.get("element_type") or "").lower() == "lifecycle"
-                }
-                for pid in sorted(page_ids - lifecycle_pages):
-                    diags.append(
-                        Diagnostic(
-                            "IR_PAGE_INIT_MISSING",
-                            Severity.ERROR,
-                            f"Page {pid} is missing a mandatory element_type='lifecycle' data-init action in ui_actions[]",
-                            path=rel,
-                            fix_hint=f"Add an init action (element_type='lifecycle', page_id='{pid}') to ui_actions[]",
-                        )
-                    )
+        if has_frontend_ui and check_ui:
+            diags.extend(validate_ui_actions(root, cid))
 
     return diags
 
@@ -866,6 +1076,20 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
         ]
         for r in dom.get("roles") or []:
             lines.append(f"| `{r.get('id')}` | {r.get('name', '')} | {', '.join(r.get('permissions') or [])} |")
+        if dom.get("flows"):
+            lines.extend(["", "## Flows", ""])
+            for fl in dom["flows"]:
+                lines.append(f"### `{fl.get('id', '')}` — {fl.get('name', '')}")
+                lines.append("")
+                lines.extend(["| Node ID | Role | Action | Next |", "|---|---|---|---|"])
+                for node in fl.get("nodes") or []:
+                    nxt = node.get("next") or "-"
+                    if isinstance(nxt, list):
+                        nxt = ", ".join(str(x) for x in nxt) or "-"
+                    lines.append(
+                        f"| `{node.get('id', '')}` | `{node.get('role', '-')}` | {node.get('action', '')} | {nxt} |"
+                    )
+                lines.append("")
         lines.extend(["", "## Data Objects", "", "| ID | Name | Owner | Evolution Policy | Key Fields |", "|---|---|---|---|---|"])
         for do in dom.get("data_objects") or []:
             lines.append(
@@ -902,21 +1126,17 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
             "",
             f"> Rendered deterministically from `{IR_ROADMAP_REL}`.",
             "",
-            "| Change ID | Milestone | Track | UI Mode | Dependencies | Title |",
+            "| Change ID | Milestone | Track | Frontend UI | Dependencies | Title |",
             "|---|---|---|---|---|---|",
         ]
         for ch in rm.get("changes") or []:
             deps = ", ".join(ch.get("dependencies") or []) or "-"
             if isinstance(ch.get("has_frontend_ui"), bool):
-                rm_ui = "design-first" if ch["has_frontend_ui"] else "no-ui"
+                rm_ui = "yes" if ch["has_frontend_ui"] else "no"
             elif ch.get("target_platforms"):
-                rm_ui = (
-                    "design-first"
-                    if any(str(p).strip().lower() in UI_PLATFORMS for p in ch["target_platforms"])
-                    else "no-ui"
-                )
+                rm_ui = "yes" if _platforms_have_ui(ch["target_platforms"]) else "no"
             else:
-                rm_ui = "auto"
+                rm_ui = "-"
             lines.append(
                 f"| `{ch.get('id')}` | {ch.get('milestone', '-')} | `{ch.get('track', 'full')}` | "
                 f"`{rm_ui}` | {deps} | {ch.get('title', '')} |"
@@ -972,13 +1192,11 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
         ch = _load_json_dict(change_ir_path(root, cid))
         # Render proposal.md
         if isinstance(ch.get("has_frontend_ui"), bool):
-            prop_ui = "design-first" if ch["has_frontend_ui"] else "no-ui"
+            prop_ui = "yes" if ch["has_frontend_ui"] else "no"
+        elif ch.get("target_platforms"):
+            prop_ui = "yes" if _platforms_have_ui(ch["target_platforms"]) else "no"
         else:
-            prop_ui = (
-                "design-first"
-                if any(str(p).strip().lower() in UI_PLATFORMS for p in (ch.get("target_platforms") or []))
-                else "no-ui"
-            )
+            prop_ui = "undeclared"
         prop_lines = [
             f"# Change Proposal: `{cid}`",
             "",
@@ -986,7 +1204,7 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
             "",
             f"- **Title**: {ch.get('title', cid)}",
             f"- **Track**: `{ch.get('track', 'full')}`",
-            f"- **UI Mode (auto)**: `{prop_ui}`",
+            f"- **Frontend UI**: `{prop_ui}`",
             f"- **Target Platforms**: {', '.join(ch.get('target_platforms') or [])}",
             f"- **Baseline Impact**: `{(ch.get('baseline_impact') or {}).get('classification', 'UNKNOWN')}`",
             "",
@@ -1081,9 +1299,10 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
         # Auto-derive traceability.md matrix (AC -> DO -> UI Actions -> API Ops -> Test Cases)
         acs = [a for a in (ch.get("acceptance_criteria") or []) if isinstance(a, dict) and a.get("id")]
         if acs or ch.get("test_cases") or ch.get("ui_actions"):
-            do_refs = ", ".join(ch.get("data_object_refs") or []) or "-"
-            ui_ops = sorted({str(a.get("operation_id")) for a in (ch.get("ui_actions") or []) if isinstance(a, dict) and a.get("operation_id")})
-            ui_ids = sorted({str(a.get("id")) for a in (ch.get("ui_actions") or []) if isinstance(a, dict) and a.get("id")})
+            fallback_dos = ", ".join(ch.get("data_object_refs") or []) or "-"
+            all_actions = [a for a in (ch.get("ui_actions") or []) if isinstance(a, dict)]
+            fallback_ui_ops = sorted({str(a.get("operation_id")) for a in all_actions if a.get("operation_id")})
+            fallback_ui_ids = sorted({str(a.get("id")) for a in all_actions if a.get("id")})
             tr_lines = [
                 f"# Traceability Matrix: `{cid}`",
                 "",
@@ -1095,9 +1314,22 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
             tcs = [t for t in (ch.get("test_cases") or []) if isinstance(t, dict)]
             for ac in acs:
                 aid = str(ac["id"])
+                # Prefer explicit per-AC links; fall back to action-level ac_ids, then change-level refs
+                ac_dos = ", ".join(ac.get("data_object_refs") or []) or fallback_dos
+                linked_actions = [a for a in all_actions if aid in (a.get("ac_ids") or [])]
+                explicit_ui_ids = [str(x) for x in (ac.get("ui_action_ids") or []) if x]
+                explicit_ops = [str(x) for x in (ac.get("operation_ids") or []) if x]
+                if explicit_ui_ids or linked_actions:
+                    ui_ids = sorted(set(explicit_ui_ids) | {str(a.get("id")) for a in linked_actions if a.get("id")})
+                else:
+                    ui_ids = fallback_ui_ids
+                if explicit_ops or linked_actions:
+                    ui_ops = sorted(set(explicit_ops) | {str(a.get("operation_id")) for a in linked_actions if a.get("operation_id")})
+                else:
+                    ui_ops = fallback_ui_ops
                 matched_tcs = [str(t.get("id")) for t in tcs if aid in (t.get("ac_ids") or []) and t.get("id")]
                 tr_lines.append(
-                    f"| `{aid}` | {do_refs} | {', '.join(ui_ids) or '-'} | "
+                    f"| `{aid}` | {ac_dos} | {', '.join(ui_ids) or '-'} | "
                     f"{', '.join(ui_ops) or '-'} | {', '.join(matched_tcs) or '-'} |"
                 )
             tr_path = Path(root) / "changes" / cid / "traceability.md"
@@ -1120,6 +1352,7 @@ def scaffold_sample_change_ir(root: Path, change_id: str, *, track: str = "full"
                 "title": f"PENDING title for {cid}",
                 "track": track,
                 "has_frontend_ui": None,
+                "has_api": None,
                 "target_platforms": [],
                 "baseline_impact": {
                     "classification": "NO_IMPACT",

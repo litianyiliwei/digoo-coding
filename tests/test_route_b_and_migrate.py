@@ -107,7 +107,7 @@ def test_migrate_from_v3_single_and_split_is_non_destructive(tmp_path: Path) -> 
     assert (repo1 / "workflow-state.json").is_file()
 
     proj = state_store.load_project_state(repo1)
-    assert res["ui_mode"] == "design-first"
+    assert "ui_mode" not in res
     assert "ui_mode" not in proj
     assert proj["baseline"]["status"] == "FROZEN"
     assert proj["lane"]["completed_steps"][1] == "02-requirements"

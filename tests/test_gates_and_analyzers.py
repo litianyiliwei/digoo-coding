@@ -181,9 +181,9 @@ def test_footprint_and_cross_change_slice_overlap(tmp_path: Path) -> None:
     state_store.create_change_state(tmp_path, "chg-a", track="micro")
     state_store.create_change_state(tmp_path, "chg-b", track="micro")
 
-    ir_a = sample_change_ir("chg-a", ui_mode="no-ui")
+    ir_a = sample_change_ir("chg-a", has_frontend_ui=False)
     ir_a["slice"] = {"owned": ["src/orders/**"], "integration": ["src/shared/router.ts"]}
-    ir_b = sample_change_ir("chg-b", ui_mode="no-ui")
+    ir_b = sample_change_ir("chg-b", has_frontend_ui=False)
     ir_b["slice"] = {"owned": ["src/orders/billing/**"], "integration": []}
     write_json(ir_store.change_ir_path(tmp_path, "chg-a"), ir_a)
     write_json(ir_store.change_ir_path(tmp_path, "chg-b"), ir_b)

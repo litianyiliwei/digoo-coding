@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-from digoo.engine.ui_policy import resolve_ui_capabilities
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, state_store
 
@@ -21,7 +20,7 @@ def build_stage_context(
     base = Path(root).resolve()
     spec = load_workflow_spec()
     stage = spec.resolve_stage(stage_token)
-    ui_caps = resolve_ui_capabilities(base, change_id)
+    has_frontend_ui = ir_store.change_has_frontend_ui(base, change_id) if change_id else False
 
     proj = state_store.load_project_state(base) if state_store.has_state(base) else {}
     track_id = str(proj.get("track") or "full")
@@ -82,15 +81,19 @@ def build_stage_context(
         "role_skill": stage.role_skill,
         "track": track_id,
         "change_id": change_id,
-        "ui_capabilities": ui_caps.to_dict(),
         "independent_session_required": stage.independent_session_required,
+        "human_approval_required": stage.human_approval_required,
+        "risk_level": stage.risk_level,
         "inputs": inputs,
         "outputs": outputs,
         "gates": gates,
         "guidance": list(stage.guidance),
     }
+    if stage.scope == "change" and change_id:
+        bundle["has_frontend_ui"] = has_frontend_ui
+        bundle["has_api"] = ir_store.change_has_api(base, change_id)
 
-    if stage.code == "06" and ui_caps.has_visual_fidelity_checks:
+    if stage.code == "06" and has_frontend_ui:
         ds: dict[str, Any] | None = None
         if change_id and ir_store.change_ir_path(base, change_id).is_file():
             try:
@@ -104,7 +107,7 @@ def build_stage_context(
         mode = str((ds or {}).get("mode") or "").strip().lower().replace("_", "-")
         if mode not in ir_store.PROTOTYPE_SOURCES:
             bundle["preflight_warning"] = (
-                "design-first Stage 06 requires confirming prototype source with the user before auditing: "
+                "Stage 06 requires confirming prototype source with the user before auditing: "
                 "(1) ask whether the prototype is user-provided (`user-provided`) or generated (`generated`); "
                 "(2) if generated, continue asking whether to use an MCP tool (`mcp`, and which MCP server) "
                 "or HTML generation (`html`). "
@@ -168,10 +171,10 @@ def format_stage_context_text(bundle: dict[str, Any]) -> str:
         f"STAGE={bundle['stage_id']} ({bundle['title']})",
         f"SCOPE={bundle['scope']} TRACK={bundle['track']} SKILL={bundle['role_skill']}"
         + (f" CHANGE={bundle['change_id']}" if bundle.get("change_id") else ""),
-        f"UI_MODE={bundle['ui_capabilities']['effective_ui_mode']} "
-        f"(frontend={bundle['ui_capabilities']['has_frontend_ui']}, "
-        f"visual={bundle['ui_capabilities']['has_visual_design']})",
     ]
+    if "has_frontend_ui" in bundle:
+        api_part = f" API={str(bundle['has_api']).lower()}" if "has_api" in bundle else ""
+        lines.append(f"FRONTEND_UI={str(bundle['has_frontend_ui']).lower()}{api_part}")
     if bundle.get("preflight_warning"):
         lines.append(f"PREFLIGHT_WARNING={bundle['preflight_warning']}")
     lines.append("INPUTS:")

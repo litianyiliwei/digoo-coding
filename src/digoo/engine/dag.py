@@ -8,25 +8,20 @@ import json
 from pathlib import Path
 from typing import Any
 
-from digoo.domain import GateReport, RunContext, StateError, TransitionError
+from digoo.analyzers.footprint import git_head_commit
+from digoo.domain import GateReport, RunContext, Severity, StateError, TransitionError
 from digoo.engine import handoff
-from digoo.engine.ui_policy import resolve_ui_capabilities
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
 
 
 def _active_condition_flags(root: Path, change_id: str | None) -> dict[str, bool]:
-    ui_caps = resolve_ui_capabilities(root, change_id)
-    has_api = False
-    if change_id:
-        cdir = Path(root) / "changes" / change_id / "api"
-        has_api = any((cdir / name).is_file() for name in ("openapi.json", "openapi.yaml", "openapi.yml"))
+    has_ui = ir_store.change_has_frontend_ui(root, change_id)
+    has_api = ir_store.change_has_api(root, change_id)
     has_qg = (Path(root) / "docs" / "architecture" / "quality-gates.json").is_file()
     has_gov = ir_store.governance_ir_path(root).is_file()
     return {
-        "has_frontend_ui": ui_caps.has_frontend_ui,
-        "has_visual_design": ui_caps.has_visual_design,
-        "has_visual_fidelity_checks": ui_caps.has_visual_fidelity_checks,
+        "has_frontend_ui": has_ui,
         "has_api": has_api,
         "has_quality_gates": has_qg,
         "has_governance_ir": has_gov,
@@ -42,7 +37,7 @@ def set_design_source(
     mcp_server: str = "",
     reference: str = "",
 ) -> dict[str, Any]:
-    """Record Stage 06 prototype decision in Change IR for design-first UI scope."""
+    """Record Stage 06 prototype decision in Change IR when the Change involves frontend page development."""
     cid = paths.validate_change_id(change_id)
     norm_mode = str(mode or "").strip().lower().replace("_", "-")
     if norm_mode not in ir_store.PROTOTYPE_SOURCES:
@@ -79,25 +74,171 @@ def set_design_source(
 
 
 def freeze_baseline(root: Path) -> dict[str, Any]:
-    """Freeze the project architecture baseline (ui_mode is auto-derived from requirements IR)."""
+    """Freeze the project architecture baseline (idempotent if already frozen)."""
     proj = state_store.load_project_state(root)
     mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
     if not mpath.is_file():
         raise TransitionError("Cannot freeze baseline: missing docs/architecture/baseline-manifest.json")
     mdoc = json.loads(mpath.read_text(encoding="utf-8"))
-    mdoc["ui_mode"] = resolve_ui_capabilities(root).effective_ui_mode
+    if not isinstance(mdoc, dict):
+        raise TransitionError("Cannot freeze baseline: baseline-manifest.json must be a JSON object")
+    mdoc.pop("ui_mode", None)
+    cur_sha = paths.sha256_file(mpath)
+    if (
+        str((proj.get("baseline") or {}).get("status") or "").upper() == "FROZEN"
+        and str(mdoc.get("status") or "").upper() == "FROZEN"
+        and str((proj.get("baseline") or {}).get("manifest_sha256") or "") == cur_sha
+    ):
+        return proj
+
     mdoc["status"] = "FROZEN"
     mdoc["frozen_at"] = state_store.now_iso()
     state_store.atomic_write_json(mpath, mdoc)
 
+    new_sha = paths.sha256_file(mpath)
+    existing_history = list((proj.get("baseline") or {}).get("amendments_history") or [])
     proj["baseline"] = {
         "status": "FROZEN",
         "frozen_at": mdoc["frozen_at"],
-        "manifest_sha256": paths.sha256_file(mpath),
+        "manifest_sha256": new_sha,
+    }
+    if existing_history:
+        proj["baseline"]["amendments_history"] = existing_history
+    state_store.save_project_state(root, proj)
+    state_store.append_event(root, "baseline_frozen", manifest_sha256=new_sha)
+    return proj
+
+
+def amend_baseline_start(root: Path, *, reason: str, change_id: str | None = None) -> dict[str, Any]:
+    """Enter controlled UNDER_AMENDMENT mode to write back approved baseline updates (Stage 10)."""
+    if not str(reason or "").strip():
+        raise TransitionError("amend-baseline start requires a non-empty --reason")
+    proj = state_store.load_project_state(root)
+    bl = dict(proj.get("baseline") or {})
+    if str(bl.get("status") or "").upper() != "FROZEN":
+        raise TransitionError(
+            f"Cannot start baseline amendment when baseline status is {bl.get('status')!r} (expected 'FROZEN')."
+        )
+    cid = paths.validate_change_id(change_id) if change_id else None
+    bl["status"] = "UNDER_AMENDMENT"
+    bl["amendment"] = {
+        "started_at": state_store.now_iso(),
+        "reason": reason.strip(),
+        "change_id": cid or "",
+        "prev_manifest_sha256": str(bl.get("manifest_sha256") or ""),
+    }
+    proj["baseline"] = bl
+    state_store.save_project_state(root, proj)
+    state_store.append_event(root, "baseline_amendment_started", change_id=cid, reason=reason.strip())
+    return proj["baseline"]
+
+
+def amend_baseline_finish(
+    root: Path,
+    *,
+    approver: str,
+    summary: str,
+    change_id: str | None = None,
+) -> dict[str, Any]:
+    """Validate updated baseline artifacts and re-freeze baseline after Stage 10 write-back."""
+    if not str(approver or "").strip():
+        raise TransitionError("amend-baseline finish requires a non-empty --approver")
+    if not str(summary or "").strip():
+        raise TransitionError("amend-baseline finish requires a non-empty --summary")
+    proj = state_store.load_project_state(root)
+    bl = dict(proj.get("baseline") or {})
+    if str(bl.get("status") or "").upper() != "UNDER_AMENDMENT":
+        raise TransitionError(
+            f"Cannot finish baseline amendment when baseline status is {bl.get('status')!r} (expected 'UNDER_AMENDMENT')."
+        )
+    # Fail closed if edited baseline IR or architecture docs are invalid
+    errors: list[str] = []
+    if ir_store.domain_ir_path(root).is_file():
+        errors.extend(d.message for d in ir_store.validate_domain_ir(root) if d.severity == Severity.ERROR)
+    if ir_store.governance_ir_path(root).is_file():
+        errors.extend(d.message for d in ir_store.validate_governance_ir(root) if d.severity == Severity.ERROR)
+    from digoo.gates import run_single_gate
+
+    arch_rep = run_single_gate("architecture-baseline", RunContext(root=Path(root).resolve(), stage_id="03-architecture"))
+    if not arch_rep.passed:
+        errors.extend(d.message for d in arch_rep.diagnostics if d.severity == Severity.ERROR)
+    if errors:
+        raise TransitionError("Baseline amendment validation failed:\n - " + "\n - ".join(errors))
+
+    mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
+    mdoc = json.loads(mpath.read_text(encoding="utf-8"))
+    mdoc.pop("ui_mode", None)
+    mdoc["status"] = "FROZEN"
+    mdoc["frozen_at"] = state_store.now_iso()
+    state_store.atomic_write_json(mpath, mdoc)
+    new_sha = paths.sha256_file(mpath)
+
+    active = bl.pop("amendment", None) or {}
+    cid = paths.validate_change_id(change_id) if change_id else (active.get("change_id") or None)
+    history = list(bl.get("amendments_history") or [])
+    history.append(
+        {
+            "started_at": active.get("started_at", ""),
+            "finished_at": mdoc["frozen_at"],
+            "reason": active.get("reason", ""),
+            "summary": summary.strip(),
+            "approver": approver.strip(),
+            "change_id": cid or "",
+            "prev_manifest_sha256": active.get("prev_manifest_sha256", ""),
+            "manifest_sha256": new_sha,
+        }
+    )
+    proj["baseline"] = {
+        "status": "FROZEN",
+        "frozen_at": mdoc["frozen_at"],
+        "manifest_sha256": new_sha,
+        "amendments_history": history,
     }
     state_store.save_project_state(root, proj)
-    state_store.append_event(root, "baseline_frozen", manifest_sha256=proj["baseline"]["manifest_sha256"])
-    return proj
+    state_store.append_event(
+        root,
+        "baseline_amendment_finished",
+        change_id=cid,
+        approver=approver.strip(),
+        summary=summary.strip(),
+        manifest_sha256=new_sha,
+    )
+    return proj["baseline"]
+
+
+def append_roadmap_change(root: Path, entry: dict[str, Any], *, approver: str) -> dict[str, Any]:
+    """Append a new Change node to `.digoo/ir/roadmap.json` without reopening Stage 04."""
+    if not str(approver or "").strip():
+        raise TransitionError("append-roadmap requires a non-empty --approver")
+    if not isinstance(entry, dict):
+        raise TransitionError("Roadmap entry must be a JSON object")
+    cid = paths.validate_change_id(str(entry.get("id") or ""))
+    rm_path = ir_store.roadmap_ir_path(root)
+    if not rm_path.is_file():
+        raise TransitionError("Missing .digoo/ir/roadmap.json; finish Stage 04 first.")
+    original = json.loads(rm_path.read_text(encoding="utf-8"))
+    changes = list(original.get("changes") or [])
+    if any(isinstance(c, dict) and c.get("id") == cid for c in changes):
+        raise TransitionError(f"Change {cid!r} already exists in roadmap.json; append-roadmap only adds new Changes.")
+
+    candidate = dict(original)
+    new_entry = dict(entry)
+    new_entry["id"] = cid
+    changes.append(new_entry)
+    candidate["changes"] = changes
+
+    # Validate atomically via temporary rollback if invalid
+    state_store.atomic_write_json(rm_path, candidate)
+    diags = [d for d in ir_store.validate_roadmap_ir(root) if d.severity == Severity.ERROR]
+    if diags:
+        state_store.atomic_write_json(rm_path, original)
+        raise TransitionError(
+            "Invalid roadmap append:\n - " + "\n - ".join(d.message for d in diags)
+        )
+
+    ir_store.render_markdown_views(root)
+    state_store.append_event(root, "roadmap_change_appended", change_id=cid, approver=approver.strip())
+    return new_entry
 
 
 def next_step(root: Path) -> dict[str, Any]:
@@ -122,6 +263,19 @@ def next_step(root: Path) -> dict[str, Any]:
     cur_proj = str(proj_lane.get("current_step") or "")
     if cur_proj in proj_track.project_stages:
         st = spec.stages_by_id[cur_proj]
+        awaiting_tx = proj_lane.get("approved_awaiting_transition")
+        if awaiting_tx == st.id:
+            return {
+                "status": "AWAITING_TRANSITION",
+                "scope": "project",
+                "track": proj_track.id,
+                "next_step": st.id,
+                "title": st.title,
+                "role_skill": st.role_skill,
+                "commands": {
+                    "transition": f"digoo workflow transition --step {st.id}",
+                },
+            }
         return {
             "status": "READY",
             "scope": "project",
@@ -129,7 +283,9 @@ def next_step(root: Path) -> dict[str, Any]:
             "next_step": st.id,
             "title": st.title,
             "role_skill": st.role_skill,
-            "ui_mode": resolve_ui_capabilities(root).effective_ui_mode,
+            "human_approval_required": st.human_approval_required,
+            "risk_level": st.risk_level,
+            "baseline_status": str((proj.get("baseline") or {}).get("status") or ""),
             "commands": {
                 "context": f"digoo context --stage {st.code}",
                 "check": f"digoo check stage --step {st.id}",
@@ -165,22 +321,38 @@ def next_step(root: Path) -> dict[str, Any]:
         cur = str(clane.get("current_step") or "")
         if cur in spec.stages_by_id:
             st = spec.stages_by_id[cur]
-            ui_caps = resolve_ui_capabilities(root, cid)
-            runnable.append(
-                {
-                    "change_id": cid,
-                    "track": str(cdoc.get("track") or proj_track.id),
-                    "next_step": st.id,
-                    "title": st.title,
-                    "role_skill": st.role_skill,
-                    "ui_mode": ui_caps.effective_ui_mode,
-                    "commands": {
-                        "context": f"digoo context --stage {st.code} --change-id {cid}",
-                        "check": f"digoo check stage --step {st.id} --change-id {cid}",
-                        "finish": f'digoo workflow finish-stage --step {st.id} --change-id {cid} --summary "<summary>"',
-                    },
-                }
-            )
+            awaiting_tx = clane.get("approved_awaiting_transition")
+            if awaiting_tx == st.id:
+                runnable.append(
+                    {
+                        "change_id": cid,
+                        "track": str(cdoc.get("track") or proj_track.id),
+                        "status": "AWAITING_TRANSITION",
+                        "next_step": st.id,
+                        "title": st.title,
+                        "role_skill": st.role_skill,
+                        "commands": {
+                            "transition": f"digoo workflow transition --step {st.id} --change-id {cid}",
+                        },
+                    }
+                )
+            else:
+                runnable.append(
+                    {
+                        "change_id": cid,
+                        "track": str(cdoc.get("track") or proj_track.id),
+                        "next_step": st.id,
+                        "title": st.title,
+                        "role_skill": st.role_skill,
+                        "human_approval_required": st.human_approval_required,
+                        "risk_level": st.risk_level,
+                        "commands": {
+                            "context": f"digoo context --stage {st.code} --change-id {cid}",
+                            "check": f"digoo check stage --step {st.id} --change-id {cid}",
+                            "finish": f'digoo workflow finish-stage --step {st.id} --change-id {cid} --summary "<summary>"',
+                        },
+                    }
+                )
 
     if runnable:
         return {
@@ -261,6 +433,7 @@ def start_change(
         cid,
         track=effective_track,
         dependencies=deps,
+        base_commit=git_head_commit(root),
     )
     ir_store.scaffold_sample_change_ir(root, cid, track=effective_track)
     return cdoc
@@ -341,13 +514,12 @@ def finish_stage(
     # 1. Run all declarative gates in-process
     from digoo.gates import run_stage_gates
 
-    ui_caps = resolve_ui_capabilities(root, cid)
     ctx = RunContext(
         root=Path(root).resolve(),
         change_id=cid,
         stage_id=stage.id,
         track=track_id,
-        ui_caps=ui_caps,
+        has_frontend_ui=ir_store.change_has_frontend_ui(root, cid),
         options=dict(options or {}),
     )
     reports: list[GateReport] = run_stage_gates(ctx)
@@ -385,6 +557,26 @@ def finish_stage(
 
     state_store.append_event(root, "review_requested", change_id=cid, step_id=stage.id, summary=summary.strip())
 
+    # Optional policy: auto-approve low-risk, non-independent stages ONLY when explicitly opted in
+    policy = str(proj.get("approval_policy") or "standard").strip().lower()
+    if (
+        policy == "auto-low-risk"
+        and stage.risk_level == "low"
+        and not stage.independent_session_required
+    ):
+        auto_res = approve(root, stage.id, approver="policy:auto-low-risk", change_id=cid, transition=True)
+        return {
+            "stage_id": stage.id,
+            "change_id": cid,
+            "status": "AUTO_APPROVED",
+            "current_step": auto_res["current_step"],
+            "evidence": ev_path.relative_to(Path(root).resolve()).as_posix(),
+            "review_packet": pkt_path.relative_to(Path(root).resolve()).as_posix(),
+            "handoff_report": md_path.relative_to(Path(root).resolve()).as_posix(),
+            "gates": [r.to_dict() for r in reports],
+            "artifacts": artifacts,
+        }
+
     return {
         "stage_id": stage.id,
         "change_id": cid,
@@ -395,6 +587,71 @@ def finish_stage(
         "gates": [r.to_dict() for r in reports],
         "artifacts": artifacts,
     }
+
+
+def _advance_lane(
+    root: Path,
+    spec: Any,
+    doc: dict[str, Any],
+    stage: Any,
+    track_id: str,
+    cid: str | None,
+    approver: str,
+    artifacts: list[dict[str, Any]],
+) -> list[str]:
+    lane = doc["lane"]
+    auto_skipped: list[str] = []
+    if stage.id not in lane["completed_steps"]:
+        lane["completed_steps"].append(stage.id)
+    lane.pop("approved_awaiting_transition", None)
+    next_id = spec.next_stage_in_track(track_id, stage.id)
+    if next_id is not None:
+        handoff.write_handoff_manifest(
+            root, stage.id, next_id, artifacts, approver=approver, change_id=cid
+        )
+        # Stage 06 check (full track): execute when Change involves frontend page development;
+        # otherwise directly complete/skip Stage 06 and advance to Stage 07.
+        if next_id == "06-ui-review" and cid:
+            if not ir_store.change_has_frontend_ui(root, cid):
+                skip_reason = "No frontend page development declared in requirements; Stage 06 auto-completed"
+                lane.setdefault("skipped_steps", []).append(next_id)
+                doc.setdefault("skip_history", []).append(
+                    {"step_id": next_id, "at": state_store.now_iso(), "reason": skip_reason}
+                )
+                after_skip = spec.next_stage_in_track(track_id, next_id)
+                if after_skip:
+                    handoff.write_handoff_manifest(
+                        root,
+                        next_id,
+                        after_skip,
+                        [],
+                        skipped=True,
+                        skip_reason=skip_reason,
+                        change_id=cid,
+                    )
+                auto_skipped.append(next_id)
+                next_id = after_skip
+
+    if next_id is not None:
+        lane["current_step"] = next_id
+    else:
+        if stage.scope == "project":
+            lane["current_step"] = "PROJECT_COMPLETE"
+        else:
+            lane["current_step"] = "CHANGE_COMPLETE"
+            doc["status"] = "ACCEPTED"
+            doc["completed_at"] = state_store.now_iso()
+
+    doc.setdefault("transition_history", []).append(
+        {
+            "from": stage.id,
+            "to": lane["current_step"],
+            "at": state_store.now_iso(),
+            "approver": approver,
+            "auto_skipped": auto_skipped,
+        }
+    )
+    return auto_skipped
 
 
 def approve(
@@ -450,60 +707,18 @@ def approve(
     doc.setdefault("approvals_history", []).append(approval_record)
 
     auto_skipped: list[str] = []
-    next_id: str | None = None
     if transition:
-        if stage.id not in lane["completed_steps"]:
-            lane["completed_steps"].append(stage.id)
-        next_id = spec.next_stage_in_track(track_id, stage.id)
-        if next_id is not None:
-            handoff.write_handoff_manifest(
-                root, stage.id, next_id, artifacts, approver=approver.strip(), change_id=cid
-            )
-            # Auto-skip Stage 06 when resolved UI strategy has no visual design
-            if next_id == "06-ui-review" and cid:
-                ui_caps = resolve_ui_capabilities(root, cid)
-                if not ui_caps.has_visual_design:
-                    skip_reason = f"Auto-skipped Stage 06 (ui_mode={ui_caps.effective_ui_mode})"
-                    lane.setdefault("skipped_steps", []).append(next_id)
-                    doc.setdefault("skip_history", []).append(
-                        {"step_id": next_id, "at": state_store.now_iso(), "reason": skip_reason}
-                    )
-                    after_skip = spec.next_stage_in_track(track_id, next_id)
-                    if after_skip:
-                        handoff.write_handoff_manifest(
-                            root,
-                            next_id,
-                            after_skip,
-                            [],
-                            skipped=True,
-                            skip_reason=skip_reason,
-                            change_id=cid,
-                        )
-                    auto_skipped.append(next_id)
-                    next_id = after_skip
-
-        if next_id is not None:
-            lane["current_step"] = next_id
-        else:
-            if stage.scope == "project":
-                lane["current_step"] = "PROJECT_COMPLETE"
-            else:
-                lane["current_step"] = "CHANGE_COMPLETE"
-                doc["status"] = "ACCEPTED"
-                doc["completed_at"] = state_store.now_iso()
-
-        doc.setdefault("transition_history", []).append(
-            {
-                "from": stage.id,
-                "to": lane["current_step"],
-                "at": state_store.now_iso(),
-                "approver": approver.strip(),
-                "auto_skipped": auto_skipped,
-            }
-        )
+        auto_skipped = _advance_lane(root, spec, doc, stage, track_id, cid, approver.strip(), artifacts)
+    else:
+        lane["approved_awaiting_transition"] = stage.id
 
     if stage.scope == "project":
         state_store.save_project_state(root, doc)
+        # Auto-freeze baseline on Stage 03 approval transition
+        if transition and stage.id == "03-architecture":
+            mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
+            if mpath.is_file() and str((doc.get("baseline") or {}).get("status") or "").upper() != "FROZEN":
+                freeze_baseline(root)
     else:
         assert cid is not None
         state_store.save_change_state(root, cid, doc)
@@ -516,11 +731,80 @@ def approve(
         approver=approver.strip(),
         next_step=lane["current_step"],
         auto_skipped=auto_skipped,
+        transitioned=transition,
     )
     return {
         "approved_step": stage.id,
         "change_id": cid,
         "approver": approver.strip(),
+        "current_step": lane["current_step"],
+        "auto_skipped": auto_skipped,
+        "transitioned": transition,
+    }
+
+
+def transition_stage(root: Path, stage_token: str, *, change_id: str | None = None) -> dict[str, Any]:
+    """Complete a deferred transition for a stage approved with `--no-transition`."""
+    spec = load_workflow_spec()
+    stage = spec.resolve_stage(stage_token)
+    proj = state_store.load_project_state(root)
+    cid = paths.validate_change_id(change_id) if stage.scope == "change" and change_id else None
+
+    if stage.scope == "project":
+        doc = proj
+        track_id = str(proj.get("track") or "full")
+    else:
+        if not cid:
+            raise TransitionError(f"Stage {stage.id} requires --change-id")
+        doc = state_store.load_change_state(root, cid)
+        track_id = str(doc.get("track") or proj.get("track") or "full")
+
+    lane = doc["lane"]
+    if lane.get("current_step") != stage.id or lane.get("approved_awaiting_transition") != stage.id:
+        raise TransitionError(
+            f"Stage {stage.id} is not awaiting deferred transition "
+            f"(current_step={lane.get('current_step')!r}, approved_awaiting_transition={lane.get('approved_awaiting_transition')!r})."
+        )
+
+    approvals = [a for a in (doc.get("approvals_history") or []) if isinstance(a, dict) and a.get("step_id") == stage.id]
+    if not approvals:
+        raise TransitionError(f"No approval record found for stage {stage.id}.")
+    approver = str(approvals[-1].get("approver") or "").strip()
+
+    pkt_path = handoff.review_packet_path(root, stage.id, cid)
+    if not pkt_path.is_file():
+        raise TransitionError(f"Missing review packet: {pkt_path}")
+    pkt = json.loads(pkt_path.read_text(encoding="utf-8"))
+    artifacts = pkt.get("artifacts") or []
+    hash_errors = handoff.verify_artifact_hashes(root, artifacts)
+    if hash_errors:
+        raise TransitionError("Review packet integrity failed:\n - " + "\n - ".join(hash_errors))
+
+    auto_skipped = _advance_lane(root, spec, doc, stage, track_id, cid, approver, artifacts)
+
+    if stage.scope == "project":
+        state_store.save_project_state(root, doc)
+        if stage.id == "03-architecture":
+            mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
+            if mpath.is_file() and str((doc.get("baseline") or {}).get("status") or "").upper() != "FROZEN":
+                freeze_baseline(root)
+    else:
+        assert cid is not None
+        state_store.save_change_state(root, cid, doc)
+
+    state_store.append_event(
+        root,
+        "stage_transitioned",
+        change_id=cid,
+        step_id=stage.id,
+        approver=approver,
+        next_step=lane["current_step"],
+        auto_skipped=auto_skipped,
+    )
+    return {
+        "transitioned_from": stage.id,
+        "change_id": cid,
+        "approver": approver,
         "current_step": lane["current_step"],
         "auto_skipped": auto_skipped,
     }
@@ -556,6 +840,7 @@ def reopen(root: Path, stage_token: str, *, reason: str, change_id: str | None =
     lane["completed_steps"] = [s for s in lane.get("completed_steps") or [] if s not in drop_set]
     lane["skipped_steps"] = [s for s in lane.get("skipped_steps") or [] if s not in drop_set]
     lane["pending_approvals"] = []
+    lane.pop("approved_awaiting_transition", None)
     lane["current_step"] = stage.id
 
     doc.setdefault("reopen_history", []).append(

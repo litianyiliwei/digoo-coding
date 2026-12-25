@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Callable
 
 from digoo.domain import Diagnostic, GateBinding, GateReport, GateStatus, RunContext, Severity
-from digoo.engine.ui_policy import resolve_ui_capabilities
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store
 
@@ -42,17 +41,16 @@ def list_registered_gates() -> list[str]:
 
 
 def _condition_flags(ctx: RunContext) -> dict[str, bool]:
-    ui_caps = ctx.ui_caps or resolve_ui_capabilities(ctx.root, ctx.change_id)
-    has_api = False
-    if ctx.change_id:
-        api_dir = ctx.root / "changes" / ctx.change_id / "api"
-        has_api = any((api_dir / name).is_file() for name in ("openapi.json", "openapi.yaml", "openapi.yml"))
+    has_ui = (
+        ctx.has_frontend_ui
+        if ctx.has_frontend_ui is not None
+        else ir_store.change_has_frontend_ui(ctx.root, ctx.change_id)
+    )
+    has_api = ir_store.change_has_api(ctx.root, ctx.change_id)
     has_qg = (ctx.root / "docs" / "architecture" / "quality-gates.json").is_file()
     has_gov = ir_store.governance_ir_path(ctx.root).is_file()
     return {
-        "has_frontend_ui": ui_caps.has_frontend_ui,
-        "has_visual_design": ui_caps.has_visual_design,
-        "has_visual_fidelity_checks": ui_caps.has_visual_fidelity_checks,
+        "has_frontend_ui": has_ui,
         "has_api": has_api,
         "has_quality_gates": has_qg,
         "has_governance_ir": has_gov,

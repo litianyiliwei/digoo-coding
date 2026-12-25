@@ -1,7 +1,7 @@
 """Immutable domain models shared across storage, engine, gates, CLI, and MCP."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -147,22 +147,6 @@ class TrackSpec:
 
 
 @dataclass(frozen=True)
-class UICapabilities:
-    """Resolved UI strategy capability flags (single source for all downstream gates)."""
-
-    effective_ui_mode: str
-    has_frontend_ui: bool
-    has_visual_design: bool
-    has_visual_fidelity_checks: bool
-    visual_platforms: tuple[str, ...] = ()
-    direct_platforms: tuple[str, ...] = ()
-    source: str = "default"
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass(frozen=True)
 class GuardDecision:
     """Outcome of evaluating a write target against stage boundaries."""
 
@@ -186,5 +170,5 @@ class RunContext:
     change_id: str | None = None
     stage_id: str | None = None
     track: str = "full"
-    ui_caps: UICapabilities | None = None
+    has_frontend_ui: bool | None = None
     options: dict[str, Any] = field(default_factory=dict)

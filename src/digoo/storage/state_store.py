@@ -167,6 +167,7 @@ def create_change_state(
     *,
     track: str,
     dependencies: list[str] | None = None,
+    base_commit: str = "",
 ) -> dict[str, Any]:
     cid = validate_change_id(change_id)
     path = change_state_path(root, cid)
@@ -182,6 +183,7 @@ def create_change_state(
         "change_id": cid,
         "status": "ACTIVE",
         "track": track_spec.id,
+        "base_commit": base_commit,
         "started_at": now_iso(),
         "completed_at": "",
         "dependencies": {

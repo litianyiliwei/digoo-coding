@@ -17,7 +17,6 @@ class WorkflowSpec:
 
     spec_version: str
     raw_sha256: str
-    ui_modes: tuple[str, ...]
     volatile_artifacts: tuple[str, ...]
     tracks: dict[str, TrackSpec]
     stages: tuple[StageSpec, ...]
@@ -313,7 +312,6 @@ def load_workflow_spec() -> WorkflowSpec:
     return WorkflowSpec(
         spec_version=str(data["spec_version"]),
         raw_sha256=raw_sha,
-        ui_modes=tuple(str(m) for m in data["ui_modes"]),
         volatile_artifacts=tuple(str(v) for v in (data.get("volatile_artifacts") or [])),
         tracks=tracks,
         stages=stages_tuple,

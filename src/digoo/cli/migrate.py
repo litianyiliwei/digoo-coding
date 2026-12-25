@@ -119,8 +119,6 @@ def migrate_from_v3(root: Path, *, dry_run: bool = False) -> dict[str, Any]:
     source_kind, proj_raw, changes_raw = _load_v3_state(base)
     raw_proj_lane = proj_raw.get("project") if isinstance(proj_raw.get("project"), dict) else proj_raw
 
-    legacy_ui_mode = str(proj_raw.get("ui_mode") or "").strip().lower().replace("_", "-")
-    derived_ui_mode = "no-ui" if legacy_ui_mode in ("no-ui", "none") else ("design-first" if legacy_ui_mode else "auto")
     raw_baseline = proj_raw.get("baseline") if isinstance(proj_raw.get("baseline"), dict) else {}
     v4_project: dict[str, Any] = {
         "schema_version": state_store.SCHEMA_VERSION,
@@ -190,7 +188,6 @@ def migrate_from_v3(root: Path, *, dry_run: bool = False) -> dict[str, Any]:
         "status": "DRY_RUN" if dry_run else "MIGRATED",
         "source_kind": source_kind,
         "backup": backup_rel,
-        "ui_mode": derived_ui_mode,
         "changes": sorted(migrated_changes),
         "seeded_governance_ir": seeded_gov,
         "note": "Legacy v3 files were preserved untouched; review migrated state and remove old files once verified.",
