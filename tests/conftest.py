@@ -22,6 +22,42 @@ def sample_domain_ir() -> dict[str, Any]:
     return {
         "project_name": "AgriDemo",
         "target_platforms": ["web", "backend"],
+        "requirements_discovery": {
+            "status": "CONFIRMED",
+            "existing_materials": ["docs/input/product-brief.md"],
+            "participants": ["product-owner"],
+            "channel": "chat-interview",
+            "summary": "Aligned on Farm Admin order checkout scope, data fields, and non-goals.",
+            "clarified_topics": ["goals-and-scope", "roles", "core-flows", "data-and-rules", "target-platforms"],
+            "questions_asked": [
+                {
+                    "question": "Which roles can create and view orders?",
+                    "answer": "Only Farm Admin in phase 1.",
+                    "source": "user",
+                }
+            ],
+            "out_of_scope": ["Cross-border tax calculation"],
+        },
+        "competitor_research": {
+            "status": "COMPLETED",
+            "summary": "Benchmarked agricultural SaaS order workflows for status clarity and audit fields.",
+            "products": [
+                {
+                    "name": "AgriCloud Demo",
+                    "reference": "https://example.com/agricloud-orders",
+                    "strengths": ["Clear status timeline"],
+                    "gaps": ["No memo field on quick order"],
+                    "takeaways": ["Include memo field in DO-001 and keep order creation single-step"],
+                }
+            ],
+            "feature_matrix": [
+                {
+                    "capability": "Quick order entry",
+                    "competitors": "AgriCloud Demo: 2-step form",
+                    "our_decision": "Single-step creation with required crop_name (BR-001)",
+                }
+            ],
+        },
         "roles": [{"id": "ROLE-001", "name": "Farm Admin", "permissions": ["order:create", "order:read"]}],
         "flows": [
             {
@@ -42,6 +78,35 @@ def sample_domain_ir() -> dict[str, Any]:
         "business_rules": [
             {"id": "BR-001", "statement": "Order crop_name is required.", "data_objects": ["DO-001"]}
         ],
+    }
+
+
+def sample_baseline_manifest(status: str = "DRAFT") -> dict[str, Any]:
+    return {
+        "status": status,
+        "tech_stack_selection": {
+            "status": "CONFIRMED",
+            "existing_stack": ["Python 3.11"],
+            "summary": "Aligned with user on Python modular monolith and PostgreSQL.",
+            "choices": [
+                {
+                    "layer": "backend",
+                    "selection": "Python 3.11 + FastAPI",
+                    "rationale": "Matches verified toolchain and generates OpenAPI schemas cleanly.",
+                }
+            ],
+            "questions_asked": [
+                {
+                    "question": "Modular monolith or microservices for phase 1?",
+                    "answer": "Modular monolith.",
+                    "source": "user",
+                }
+            ],
+        },
+        "external_interfaces_review": {
+            "status": "NONE",
+            "reason": "Phase 1 demo uses only local PostgreSQL with no third-party integrations.",
+        },
     }
 
 
@@ -87,6 +152,35 @@ def sample_change_ir(
         "baseline_impact": {"classification": "NO_IMPACT", "notes": "Uses existing DO-001"},
         "data_object_refs": ["DO-001"],
         "business_rule_refs": ["BR-001"],
+        "requirements_discovery": {
+            "status": "CONFIRMED",
+            "existing_materials": ["docs/product/requirements.md", "docs/input/order-crud-prd.md"],
+            "participants": ["product-owner"],
+            "channel": "chat-interview",
+            "summary": "Confirmed Change scope, UI/API surface, and acceptance criteria with user.",
+            "clarified_topics": ["scope", "edge-cases", "target-platforms", "acceptance-criteria"],
+            "questions_asked": [
+                {
+                    "question": "Should order memo be optional when submitting?",
+                    "answer": "Yes, crop_name is required and memo is optional.",
+                    "source": "user",
+                }
+            ],
+            "out_of_scope": ["Bulk CSV import"],
+        },
+        "competitor_research": {
+            "status": "COMPLETED",
+            "summary": "Reviewed similar order CRUD forms for inline validation and persistence UX.",
+            "products": [
+                {
+                    "name": "AgriCloud Demo",
+                    "reference": "https://example.com/agricloud-order-crud",
+                    "strengths": ["Immediate persisted list refresh"],
+                    "gaps": ["Lacks optional memo field"],
+                    "takeaways": ["Refresh order list immediately after submit and persist memo"],
+                }
+            ],
+        },
         "acceptance_criteria": [
             {"id": "AC-001", "description": "Admin creates an order and sees it persisted after reload."}
         ],

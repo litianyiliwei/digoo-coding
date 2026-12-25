@@ -175,11 +175,109 @@ def verify_handoff_manifest(root: Path, path: Path) -> list[str]:
     return verify_artifact_hashes(root, doc.get("artifacts") or [])
 
 
-def _render_change_transparency_sections(root: Path, stage_id: str, change_id: str | None) -> list[str]:
-    """Render concise reviewer transparency blocks: UX Deviations, User Journeys, and Test Level Breakdown."""
-    if not change_id or stage_id not in ("07-detailed-design", "08-implementation", "09-independent-verify", "10-acceptance"):
+def _render_discovery_transparency_section(doc: dict[str, Any]) -> list[str]:
+    """Render concise Requirements Discovery & Competitor Research review summary for Stages 02 and 05."""
+    sections: list[str] = []
+    disc = doc.get("requirements_discovery")
+    res = doc.get("competitor_research")
+    if not isinstance(disc, dict) and not isinstance(res, dict):
+        return sections
+    sections.extend(["## Discovery & Competitor Research", ""])
+    if isinstance(disc, dict):
+        qcount = len([q for q in (disc.get("questions_asked") or []) if isinstance(q, dict)])
+        sections.append(
+            f"- **Requirements Discovery**: `{disc.get('status', 'UNKNOWN')}` "
+            f"({qcount} Q&A recorded) — {disc.get('summary', '-')}"
+        )
+    if isinstance(res, dict):
+        rstatus = str(res.get("status") or "UNKNOWN").upper()
+        if rstatus == "NOT_APPLICABLE":
+            sections.append(f"- **Competitor Research**: `NOT_APPLICABLE` — {res.get('reason', '-')}")
+        else:
+            pnames = [
+                str(p.get("name") or "").strip()
+                for p in (res.get("products") or [])
+                if isinstance(p, dict) and str(p.get("name") or "").strip()
+            ]
+            plist = f" ({', '.join(pnames)})" if pnames else ""
+            sections.append(
+                f"- **Competitor Research**: `{rstatus}`{plist} — {res.get('summary', '-')}"
+            )
+    sections.append("")
+    return sections
+
+
+def _render_external_interfaces_review_section(doc: dict[str, Any]) -> list[str]:
+    """Render concise external interface materials review summary for Stages 03 and 07."""
+    eir = doc.get("external_interfaces_review")
+    if not isinstance(eir, dict):
         return []
+    estatus = str(eir.get("status") or "UNKNOWN").upper()
+    lines = ["## External Interface Materials", ""]
+    if estatus in ("NONE", "DEFERRED_TO_STAGE_07"):
+        lines.append(f"- **Status**: `{estatus}` — {eir.get('reason', '-')}")
+    else:
+        mcount = len([m for m in (eir.get("materials") or []) if isinstance(m, dict)])
+        qcount = len([q for q in (eir.get("questions_asked") or []) if isinstance(q, dict)])
+        lines.append(
+            f"- **Status**: `{estatus}` ({mcount} material(s), {qcount} Q&A recorded) — {eir.get('summary', '-')}"
+        )
+    if eir.get("existing_materials"):
+        lines.append(f"- **Existing Materials Reviewed**: {', '.join(str(x) for x in eir['existing_materials'])}")
+    lines.append("")
+    return lines
+
+
+def _render_tech_stack_transparency_section(mdoc: dict[str, Any]) -> list[str]:
+    """Render concise Stage 03 tech stack & external interface confirmation summary for reviewers."""
+    ts = mdoc.get("tech_stack_selection")
+    lines: list[str] = []
+    if isinstance(ts, dict):
+        qcount = len([q for q in (ts.get("questions_asked") or []) if isinstance(q, dict)])
+        lines.extend([
+            "## Tech Stack Selection",
+            "",
+            f"- **Status**: `{ts.get('status', 'UNKNOWN')}` ({qcount} Q&A recorded) — {ts.get('summary', '-')}",
+        ])
+        if ts.get("existing_stack"):
+            lines.append(f"- **Existing Stack**: {', '.join(str(x) for x in ts['existing_stack'])}")
+        choices = [c for c in (ts.get("choices") or []) if isinstance(c, dict)]
+        if choices:
+            lines.extend(["", "| Layer | Selection | Rationale |", "|---|---|---|"])
+            for c in choices:
+                lines.append(
+                    f"| `{c.get('layer', '-')}` | {c.get('selection', '-')} | {c.get('rationale', '-')} |"
+                )
+        lines.append("")
+    lines.extend(_render_external_interfaces_review_section(mdoc))
+    return lines
+
+
+def _render_change_transparency_sections(root: Path, stage_id: str, change_id: str | None) -> list[str]:
+    """Render concise reviewer transparency blocks for Stages 02, 03, 05, and 07-10."""
     base = Path(root)
+    if stage_id == "02-requirements":
+        dom_path = ir_store.domain_ir_path(base)
+        if not dom_path.is_file():
+            return []
+        try:
+            dom = json.loads(dom_path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        return _render_discovery_transparency_section(dom) if isinstance(dom, dict) else []
+
+    if stage_id == "03-architecture":
+        mpath = base / "docs" / "architecture" / "baseline-manifest.json"
+        if not mpath.is_file():
+            return []
+        try:
+            mdoc = json.loads(mpath.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        return _render_tech_stack_transparency_section(mdoc) if isinstance(mdoc, dict) else []
+
+    if not change_id or stage_id not in ("05-feature-spec", "07-detailed-design", "08-implementation", "09-independent-verify", "10-acceptance"):
+        return []
     ir_path = ir_store.change_ir_path(base, change_id)
     if not ir_path.is_file():
         return []
@@ -190,7 +288,12 @@ def _render_change_transparency_sections(root: Path, stage_id: str, change_id: s
     if not isinstance(ch, dict):
         return []
 
+    if stage_id == "05-feature-spec":
+        return _render_discovery_transparency_section(ch)
+
     sections: list[str] = []
+    if stage_id == "07-detailed-design":
+        sections.extend(_render_external_interfaces_review_section(ch))
 
     uxds = [u for u in (ch.get("ux_deviations") or []) if isinstance(u, dict)]
     if uxds:

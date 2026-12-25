@@ -129,13 +129,13 @@
         {
           "path": "external:business-materials",
           "source": "external",
-          "description": "Interviews, domain documents, legacy system notes, and user-provided reference products"
+          "description": "Direct user requirements interview, domain documents, legacy system notes, and user-provided reference products"
         },
         {
           "path": "external:reference-sources",
           "source": "external",
-          "required": false,
-          "description": "Optional competitor/industry reference URLs verified during discovery"
+          "required": true,
+          "description": "Competitor/similar-product references verified during discovery (or explicit NOT_APPLICABLE rationale in domain.json)"
         }
       ],
       "artifacts": [
@@ -144,7 +144,7 @@
           "required": true,
           "ir_backed": true,
           "kind": "ir",
-          "description": "Canonical structured IR: flows, data objects (DO), business rules (BR), roles, target platforms, optional glossary & acceptance_policy"
+          "description": "Canonical structured IR: requirements_discovery, competitor_research, flows, data objects (DO), business rules (BR), roles, target platforms, optional glossary & acceptance_policy"
         },
         {
           "path": "docs/product/requirements.md",
@@ -167,6 +167,9 @@
         { "gate_id": "ir-governance", "when": "has_governance_ir" }
       ],
       "guidance": [
+        "Before asking the user, first check for existing organized requirements or business materials (PRDs, domain docs, meeting notes, legacy docs, or user-provided files) and record reviewed sources in requirements_discovery.existing_materials[].",
+        "Communicate with the user to confirm documented facts and clarify only gaps, ambiguities, conflicts, edge cases, scope/non-goals, roles, core flows, data objects, business rules, target platforms, and acceptance criteria; record Q&A and status='CONFIRMED' in domain.json requirements_discovery.",
+        "Research similar/competitor products (reference URLs/docs, strengths, gaps, takeaways) and record in domain.json competitor_research (status='COMPLETED', or status='NOT_APPLICABLE' with explicit reason when truly no comparable product exists).",
         "Author flows, data objects (with owner & evolution_policy), business rules, roles, target platforms, and optional glossary/acceptance_policy in .digoo/ir/domain.json.",
         "Record unresolved discovery questions in .digoo/ir/governance.json (open_questions[]) before proceeding; run `digoo ir render` to sync docs/product/requirements.md."
       ]
@@ -184,7 +187,18 @@
         { "path": "docs/project/toolchain-report.md" },
         { "path": ".digoo/ir/domain.json", "tracks": ["full"] },
         { "path": "docs/product/requirements.md", "tracks": ["full"] },
-        { "path": ".digoo/ir/governance.json", "required": false, "when": "has_governance_ir", "tracks": ["full"] }
+        { "path": ".digoo/ir/governance.json", "required": false, "when": "has_governance_ir", "tracks": ["full"] },
+        {
+          "path": "external:tech-stack-confirmation",
+          "source": "external",
+          "description": "Direct user alignment and confirmation on technology stack choices, constraints, and trade-offs"
+        },
+        {
+          "path": "external:external-interface-materials",
+          "source": "external",
+          "required": false,
+          "description": "Existing third-party/external interface docs, OpenAPI/SDK specs, auth/sandbox notes, and user confirmations (or explicit deferral to Stage 07)"
+        }
       ],
       "artifacts": [
         {
@@ -192,7 +206,7 @@
           "required": true,
           "volatile": true,
           "kind": "contract",
-          "description": "Frozen baseline manifest recording stacks and constraint hashes"
+          "description": "Frozen baseline manifest recording confirmed tech_stack_selection, external_interfaces_review, stacks, and constraint hashes"
         },
         {
           "path": "docs/architecture/architecture.md",
@@ -228,6 +242,9 @@
         { "gate_id": "ir-governance", "when": "has_governance_ir" }
       ],
       "guidance": [
+        "Before asking the user, first inspect existing repository stack/manifests and docs/project/toolchain-report.md (record in tech_stack_selection.existing_stack[]).",
+        "Communicate with the user to align on undecided technology stack selections, trade-offs, and constraints (language/framework, database/storage, UI library, auth/deployment, testing stack); never choose unconfirmed stacks silently. Record confirmed decisions and Q&A in docs/architecture/baseline-manifest.json tech_stack_selection (status='CONFIRMED').",
+        "Check for existing external/third-party interface docs, SDKs, or specs and confirm with the user in baseline-manifest.json external_interfaces_review (status='CONFIRMED' with materials[] and Q&A, status='NONE' with reason, or status='DEFERRED_TO_STAGE_07' with reason if detailed interface materials will be confirmed in Stage 07).",
         "Freeze architecture boundaries, stacks, and shared DO/DF ownership (Tolerant Reader vs Fail-Fast) before approving."
       ]
     },
@@ -282,7 +299,18 @@
         { "path": ".digoo/ir/domain.json", "tracks": ["full"] },
         { "path": ".digoo/ir/roadmap.json", "tracks": ["full"] },
         { "path": "docs/architecture/baseline-manifest.json" },
-        { "path": ".digoo/ir/governance.json", "required": false, "when": "has_governance_ir" }
+        { "path": ".digoo/ir/governance.json", "required": false, "when": "has_governance_ir" },
+        {
+          "path": "external:user-clarifications",
+          "source": "external",
+          "description": "Existing prepared Change requirements/business materials plus direct user clarifications and scope confirmations"
+        },
+        {
+          "path": "external:reference-sources",
+          "source": "external",
+          "required": false,
+          "description": "Similar-product/competitor references for this Change's feature design (or explicit NOT_APPLICABLE rationale)"
+        }
       ],
       "artifacts": [
         {
@@ -291,20 +319,23 @@
           "ir_backed": true,
           "mutable_by_design": true,
           "kind": "ir",
-          "description": "Structured Change contract IR (acceptance criteria, DO ops, target platforms, pages, UI actions, field mappings, slice, test cases)"
+          "description": "Structured Change contract IR (requirements_discovery, competitor_research, acceptance criteria, DO ops, target platforms, pages, UI actions, field mappings, slice, test cases)"
         },
         {
           "path": "changes/<change-id>/proposal.md",
           "required": true,
           "mutable_by_design": true,
           "kind": "view",
-          "description": "Human-readable proposal summary and baseline impact classification"
+          "description": "Human-readable proposal summary, discovery/research notes, and baseline impact classification"
         }
       ],
       "gates": [
         { "gate_id": "change-requirements" }
       ],
       "guidance": [
+        "Before asking the user, first check for existing organized Change requirements or business materials (PRDs, tickets, docs, or user-provided files, plus Stage 02 domain/roadmap IR) and record reviewed sources in requirements_discovery.existing_materials[].",
+        "Communicate with the user to confirm documented facts and clarify only gaps, ambiguities, conflicts, Change scope, user flows, edge cases, non-goals, acceptance criteria, and frontend/API surface; record Q&A and status='CONFIRMED' in requirements_discovery.",
+        "Research similar products' design for this feature (reference URLs/docs, strengths, gaps, takeaways) and record in competitor_research (status='COMPLETED', or status='NOT_APPLICABLE' with explicit reason for internal/technical-only Changes).",
         "Explicitly declare whether this Change involves frontend page development (`has_frontend_ui: true|false`, `target_platforms`) and backend/API surface (`has_api: true|false`) in .digoo/ir/changes/<change-id>.json.",
         "Declare acceptance_criteria (within track AC budget), referenced DO/BR IDs, and baseline_impact; never edit frozen project baseline files directly during a Change."
       ]
@@ -371,6 +402,12 @@
           "required": false,
           "when": "has_governance_ir",
           "tracks": ["full", "standard"]
+        },
+        {
+          "path": "external:external-interface-materials",
+          "source": "external",
+          "required": false,
+          "description": "External/third-party interface docs, OpenAPI/SDK specs, auth/sandbox notes, and user confirmations for this Change"
         }
       ],
       "artifacts": [
@@ -414,6 +451,7 @@
         { "gate_id": "slice-overlap", "advisory": true }
       ],
       "guidance": [
+        "If this Change integrates external/third-party interfaces (or Stage 03 set external_interfaces_review.status='DEFERRED_TO_STAGE_07'), first inspect existing interface docs/SDKs/configs and communicate with the user to confirm interface docs, auth/credentials, sandbox availability, rate limits/error codes, and callbacks; record external_interfaces_review (status='CONFIRMED' with materials[] & Q&A, or status='NONE' with reason) plus external_interfaces[] (id, provider, test_double).",
         "Define field-level OpenAPI 2xx schemas, bind every UI control + page-init lifecycle in IR ui_actions (use operation_sequence[] for single-click multi-API orchestration, plus pre_state/post_state/navigates_to), and declare Implementation Slice (owned/integration paths).",
         "When has_frontend_ui is true, declare pages[].component_path and user_journeys[] covering positive component/e2e test cases, and never silently split prototype UX into extra clicks (record approved ux_deviations[] instead).",
         "Enumerate all repo-wide writers/readers for any shared DO/DF touched by this Change."

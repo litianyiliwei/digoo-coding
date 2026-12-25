@@ -12,8 +12,12 @@
    - 优先使用 MCP `digoo_write_artifact`（或遵守 `digoo guard` 钩子）确保所有 Agent 具备一致的硬边界拦截。
    - 阶段结束统一执行 `digoo workflow finish-stage --step <id> [--change-id <cid>] --summary "<摘要>"`，仅补齐 `## Reviewer Focus` 后**立即结束本轮等待人工审批**。
    - 仅在用户明确批准后运行 `digoo workflow approve --step <id> --approver "<user>" --transition`。
-4. **自适应轨道与阶段 06 前端页面判断**：
+4. **需求沟通、竞品调研、自适应轨道与阶段 06 前端页面判断**：
    - 轨道：`full`（完整 10 阶段）、`standard`（5 阶段常规功能）、`micro`（3 阶段微改动/修复），按轨道控制 `ac_budget`、`max_pages`、`max_ui_actions` 与 `max_changed_files`。
+   - **需求沟通与同类产品调研（阶段 02 / 阶段 05 强制门禁）**：
+     - 进入阶段 02（`.digoo/ir/domain.json`）和阶段 05（`.digoo/ir/changes/<id>.json`）时，必须**先检查仓库或用户已提供的现成需求/业务资料**（PRD、业务文档、会议纪要、工单、旧系统说明等，并记录到 `requirements_discovery.existing_materials[]`），避免重复盘问已有结论；再**针对缺口、歧义、冲突与未决项与用户沟通确认**（目标、范围/非目标、角色与主流程、数据对象与规则、边界异常、目标端与验收标准），记录真实问答到 `requirements_discovery`（`status: "CONFIRMED"`、`summary`、`questions_asked[]`；严禁代答或虚构）。
+     - 同时必须**调研同类/竞品产品的需求与设计**，记录已核验来源、优缺点与可借鉴结论到 `competitor_research`（`status: "COMPLETED"`、`summary`、`products[]` 含 `name`/`reference`/`takeaways[]`；仅在纯内部/无同类可比场景时允许 `status: "NOT_APPLICABLE"` 并写明 `reason`）。
+   - **技术选型与外部接口资料沟通（阶段 03 / 阶段 07 强制门禁）**：进入阶段 03（`docs/architecture/baseline-manifest.json`）时，先检查仓库现有技术栈、依赖清单与 `toolchain-report.md`（记录到 `tech_stack_selection.existing_stack[]`），再与用户沟通确认未决的技术选型、约束与取舍（严禁私自拍板），写入 `tech_stack_selection`（`status: "CONFIRMED"`、`summary`、`choices[]`、`questions_asked[]`）；同时在阶段 03（或显式 `DEFERRED_TO_STAGE_07` 后于阶段 07）检查现有外部/第三方接口文档、SDK 与配置，并与用户沟通确认接口资料、鉴权、沙箱、错误码与回调，写入 `external_interfaces_review`（`CONFIRMED` 含 `materials[]` 与问答，或 `NONE` 含 `reason`）。
    - **无 UI 模式概念**：需求阶段（阶段 05）必须在 `.digoo/ir/changes/<id>.json` 中明确声明是否涉及前端页面开发（`has_frontend_ui: true|false`、`target_platforms`）以及是否暴露 API（`has_api: true|false`）。
    - 仅在 `full` 轨道的阶段 06（`06-ui-review`）判断：若本 Change 涉及前端页面开发，则执行阶段 06（先问询由用户提供原型 `user-provided` 还是生成原型 `generated`；若选择生成，继续问询使用哪个 MCP `mcp` + `mcp_server` 还是 `html` 生成；必须落盘具体原型 `reference` 路径/URL/画框 ID，通过 `digoo workflow set-design-source --reference <path-or-uri>` 记录并完成 `ui-audit.md`）；否则直接完成/跳过阶段 06 进入阶段 07。
    - 行为、旅程可达与原型保真门禁：

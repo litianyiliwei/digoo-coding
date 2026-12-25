@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import sample_change_ir, sample_domain_ir, sample_roadmap_ir, write_json, write_text
+from conftest import sample_baseline_manifest, sample_change_ir, sample_domain_ir, sample_roadmap_ir, write_json, write_text
 from digoo.analyzers.footprint import check_change_footprint, compute_diff_snapshot
 from digoo.analyzers.openapi import load_openapi_doc, validate_openapi_contract
 from digoo.analyzers.wiring import BackendWiringAnalyzer
@@ -32,7 +32,7 @@ def _setup_full_ready_for_change(root: Path) -> None:
     dag.approve(root, "02", approver="alice", transition=True)
 
     write_text(root / "docs/architecture/architecture.md", "# Architecture\nModular monolith.\n")
-    write_json(root / "docs/architecture/baseline-manifest.json", {"status": "DRAFT"})
+    write_json(root / "docs/architecture/baseline-manifest.json", sample_baseline_manifest())
     dag.finish_stage(root, "03", summary="ok")
     # Stage 03 approval auto-freezes the baseline!
     dag.approve(root, "03", approver="alice", transition=True)
@@ -169,7 +169,7 @@ def test_git_base_ref_tracks_committed_changes_and_stage09_live_drift(tmp_path: 
     dag.finish_stage(tmp_path, "01", summary="ok")
     dag.approve(tmp_path, "01", approver="alice", transition=True)
     write_text(tmp_path / "docs/architecture/architecture.md", "# Arch\nClean.\n")
-    write_json(tmp_path / "docs/architecture/baseline-manifest.json", {"status": "DRAFT"})
+    write_json(tmp_path / "docs/architecture/baseline-manifest.json", sample_baseline_manifest())
     dag.finish_stage(tmp_path, "03", summary="ok")
     dag.approve(tmp_path, "03", approver="alice", transition=True)
 

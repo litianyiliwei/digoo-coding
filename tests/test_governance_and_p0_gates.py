@@ -98,6 +98,13 @@ def test_change_ir_shared_contract_external_iface_and_constraint_binding(tmp_pat
     ch["baseline_impact"] = {"classification": "BASELINE_CHANGE_REQUIRED", "notes": "Breaking payload v2"}
     ch["do_operations"] = [{"do_id": "DO-001", "create": "Y", "events": ["order.created"]}]
     ch["external_interfaces"] = [{"id": "EXT-001", "provider": "SMS Gateway", "sandbox": "yes", "test_double": "MockSmsClient"}]
+    ch["external_interfaces_review"] = {
+        "status": "CONFIRMED",
+        "existing_materials": ["docs/integrations/sms-gateway.md"],
+        "summary": "Confirmed SMS Gateway v2 API doc, HMAC auth, and sandbox credentials.",
+        "materials": [{"name": "SMS Gateway v2", "reference": "docs/integrations/sms-gateway.md", "auth_or_env": "SMS_API_KEY"}],
+        "questions_asked": [{"question": "Is sandbox key available?", "answer": "Yes, in vault.", "source": "user"}],
+    }
     ch["static_waivers"] = [{"rule": "no-any", "path": "src/a.ts", "reason": "legacy lib", "approver": "alice"}]
     ch["constraint_bindings"] = [{"constraint_id": "CON-001", "status": "SATISFIED", "evidence": "Typed OrderResp DTO"}]
     write_json(ir_store.change_ir_path(tmp_path, "order-crud"), ch)

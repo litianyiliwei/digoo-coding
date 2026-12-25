@@ -29,6 +29,10 @@ BOUNDARY_MODES = frozenset({"TOLERANT_READER", "FAIL_FAST"})
 LAYOUT_STRATEGIES = frozenset({"footprint", "module-packages", "none"})
 PROTOTYPE_SOURCES = frozenset({"user-provided", "generated"})
 PROTOTYPE_GENERATORS = frozenset({"mcp", "html"})
+DISCOVERY_STATUSES = frozenset({"CONFIRMED"})
+RESEARCH_STATUSES = frozenset({"COMPLETED", "NOT_APPLICABLE"})
+EXT_IFACE_REVIEW_STAGE03_STATUSES = frozenset({"CONFIRMED", "NONE", "DEFERRED_TO_STAGE_07"})
+EXT_IFACE_REVIEW_STAGE07_STATUSES = frozenset({"CONFIRMED", "NONE"})
 TEST_LEVELS = frozenset({"unit", "integration", "component", "e2e"})
 TEST_POLARITIES = frozenset({"positive", "negative"})
 INITIAL_STATE_HINTS = frozenset({"initial", "default", "idle", "loading", "init", "empty"})
@@ -227,6 +231,597 @@ def _has_placeholder(obj: Any) -> str | None:
     return None
 
 
+def validate_requirements_discovery(
+    discovery: Any,
+    *,
+    rel: str,
+    required: bool = False,
+) -> list[Diagnostic]:
+    """Validate structured user requirements communication & confirmation record.
+
+    Prevents Stage 02 / Stage 05 from finalizing requirements without actually
+    interviewing the user and recording Q&A confirmation.
+    """
+    fix_hint = (
+        "First check for existing organized requirements or business materials (record reviewed paths/docs in "
+        "existing_materials[]), then interview the user to confirm facts and resolve gaps, edge cases, scope/non-goals, "
+        "and acceptance criteria. Record requirements_discovery={status: 'CONFIRMED', existing_materials: [...], "
+        "summary: '...', questions_asked: [{question: '...', answer: '...', source: 'user'}]}."
+    )
+    if discovery is None:
+        if required:
+            return [
+                Diagnostic(
+                    "IR_DISCOVERY_MISSING",
+                    Severity.ERROR,
+                    f"Missing requirements_discovery in {rel}; communicate and confirm requirements with the user before proceeding.",
+                    path=rel,
+                    fix_hint=fix_hint,
+                )
+            ]
+        return []
+    if not isinstance(discovery, dict):
+        return [
+            Diagnostic(
+                "IR_DISCOVERY_FORMAT",
+                Severity.ERROR,
+                f"requirements_discovery must be a JSON object in {rel}.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        ]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(discovery)
+    if hit:
+        diags.append(
+            Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in requirements_discovery", path=rel)
+        )
+
+    status = str(discovery.get("status") or "").strip().upper()
+    if status not in DISCOVERY_STATUSES:
+        diags.append(
+            Diagnostic(
+                "IR_DISCOVERY_UNCONFIRMED",
+                Severity.ERROR,
+                f"requirements_discovery.status must be 'CONFIRMED' after communicating with the user (got {discovery.get('status')!r}).",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+
+    if not str(discovery.get("summary") or "").strip():
+        diags.append(
+            Diagnostic(
+                "IR_DISCOVERY_SUMMARY_MISSING",
+                Severity.ERROR,
+                "requirements_discovery.summary must be a non-empty summary of what was aligned with the user.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+
+    questions = discovery.get("questions_asked")
+    if not isinstance(questions, list) or not questions:
+        diags.append(
+            Diagnostic(
+                "IR_DISCOVERY_QUESTIONS_EMPTY",
+                Severity.ERROR,
+                "requirements_discovery.questions_asked must record at least one concrete question and user answer.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+    else:
+        for idx, q in enumerate(questions, start=1):
+            if not isinstance(q, dict):
+                diags.append(
+                    Diagnostic(
+                        "IR_DISCOVERY_QUESTION_INVALID",
+                        Severity.ERROR,
+                        f"requirements_discovery.questions_asked[{idx}] must be an object with question and answer.",
+                        path=rel,
+                    )
+                )
+                continue
+            if not str(q.get("question") or "").strip() or not str(q.get("answer") or "").strip():
+                diags.append(
+                    Diagnostic(
+                        "IR_DISCOVERY_QUESTION_INVALID",
+                        Severity.ERROR,
+                        f"requirements_discovery.questions_asked[{idx}] requires non-empty question and answer.",
+                        path=rel,
+                    )
+                )
+
+    for list_key in ("existing_materials", "participants", "clarified_topics", "out_of_scope"):
+        if list_key in discovery and discovery[list_key] is not None:
+            val = discovery[list_key]
+            if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
+                diags.append(
+                    Diagnostic(
+                        "IR_DISCOVERY_FIELD_INVALID",
+                        Severity.ERROR,
+                        f"requirements_discovery.{list_key} must be a list of non-empty strings when provided.",
+                        path=rel,
+                    )
+                )
+
+    return diags
+
+
+def validate_competitor_research(
+    research: Any,
+    *,
+    rel: str,
+    required: bool = False,
+) -> list[Diagnostic]:
+    """Validate structured similar-product / competitor research record.
+
+    Allows status='COMPLETED' (with verified products, references, and takeaways)
+    or status='NOT_APPLICABLE' (with explicit reason for internal/technical-only work).
+    """
+    fix_hint = (
+        "Research similar/competitor products and record competitor_research={status: 'COMPLETED', summary: '...', "
+        "products: [{name: '...', reference: '<url-or-doc>', takeaways: ['...']}]}; "
+        "or if genuinely internal/technical-only, record {status: 'NOT_APPLICABLE', reason: '...'}."
+    )
+    if research is None:
+        if required:
+            return [
+                Diagnostic(
+                    "IR_COMPETITOR_RESEARCH_MISSING",
+                    Severity.ERROR,
+                    f"Missing competitor_research in {rel}; research similar products before finalizing requirements.",
+                    path=rel,
+                    fix_hint=fix_hint,
+                )
+            ]
+        return []
+    if not isinstance(research, dict):
+        return [
+            Diagnostic(
+                "IR_COMPETITOR_RESEARCH_FORMAT",
+                Severity.ERROR,
+                f"competitor_research must be a JSON object in {rel}.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        ]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(research)
+    if hit:
+        diags.append(
+            Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in competitor_research", path=rel)
+        )
+
+    status = str(research.get("status") or "").strip().upper()
+    if status not in RESEARCH_STATUSES:
+        diags.append(
+            Diagnostic(
+                "IR_COMPETITOR_RESEARCH_STATUS",
+                Severity.ERROR,
+                f"competitor_research.status must be 'COMPLETED' or 'NOT_APPLICABLE' (got {research.get('status')!r}).",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+        return diags
+
+    if status == "NOT_APPLICABLE":
+        if not str(research.get("reason") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "IR_COMPETITOR_RESEARCH_REASON_MISSING",
+                    Severity.ERROR,
+                    "competitor_research.reason is required when status='NOT_APPLICABLE'.",
+                    path=rel,
+                    fix_hint="Explain clearly why no comparable product or external workflow applies.",
+                )
+            )
+        return diags
+
+    if not str(research.get("summary") or "").strip():
+        diags.append(
+            Diagnostic(
+                "IR_COMPETITOR_RESEARCH_SUMMARY_MISSING",
+                Severity.ERROR,
+                "competitor_research.summary must summarize key findings when status='COMPLETED'.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+
+    products = research.get("products")
+    if not isinstance(products, list) or not products:
+        diags.append(
+            Diagnostic(
+                "IR_COMPETITOR_PRODUCTS_EMPTY",
+                Severity.ERROR,
+                "competitor_research.products must list at least one researched similar product when status='COMPLETED'.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+    else:
+        for idx, prod in enumerate(products, start=1):
+            if not isinstance(prod, dict):
+                diags.append(
+                    Diagnostic(
+                        "IR_COMPETITOR_PRODUCT_INVALID",
+                        Severity.ERROR,
+                        f"competitor_research.products[{idx}] must be an object.",
+                        path=rel,
+                    )
+                )
+                continue
+            pname = str(prod.get("name") or "").strip()
+            pref = str(prod.get("reference") or "").strip()
+            takeaways = prod.get("takeaways")
+            if not pname or not pref:
+                diags.append(
+                    Diagnostic(
+                        "IR_COMPETITOR_PRODUCT_INCOMPLETE",
+                        Severity.ERROR,
+                        f"competitor_research.products[{idx}] requires non-empty name and reference (URL or doc source).",
+                        path=rel,
+                    )
+                )
+            if not isinstance(takeaways, list) or not takeaways or not all(isinstance(t, str) and t.strip() for t in takeaways):
+                diags.append(
+                    Diagnostic(
+                        "IR_COMPETITOR_PRODUCT_TAKEAWAYS_MISSING",
+                        Severity.ERROR,
+                        f"competitor_research.products[{idx}] ({pname or '?'}) requires non-empty takeaways[].",
+                        path=rel,
+                    )
+                )
+            for list_key in ("strengths", "gaps"):
+                if list_key in prod and prod[list_key] is not None:
+                    val = prod[list_key]
+                    if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
+                        diags.append(
+                            Diagnostic(
+                                "IR_COMPETITOR_PRODUCT_INVALID",
+                                Severity.ERROR,
+                                f"competitor_research.products[{idx}].{list_key} must be a list of non-empty strings when provided.",
+                                path=rel,
+                            )
+                        )
+
+    if research.get("feature_matrix") is not None:
+        fm = research["feature_matrix"]
+        if not isinstance(fm, list):
+            diags.append(
+                Diagnostic(
+                    "IR_COMPETITOR_MATRIX_INVALID",
+                    Severity.ERROR,
+                    "competitor_research.feature_matrix must be a list of objects.",
+                    path=rel,
+                )
+            )
+        else:
+            for idx, row in enumerate(fm, start=1):
+                if (
+                    not isinstance(row, dict)
+                    or not str(row.get("capability") or "").strip()
+                    or not str(row.get("our_decision") or "").strip()
+                ):
+                    diags.append(
+                        Diagnostic(
+                            "IR_COMPETITOR_MATRIX_INVALID",
+                            Severity.ERROR,
+                            f"competitor_research.feature_matrix[{idx}] requires non-empty capability and our_decision.",
+                            path=rel,
+                        )
+                    )
+
+    return diags
+
+
+def validate_tech_stack_selection(
+    selection: Any,
+    *,
+    rel: str = "docs/architecture/baseline-manifest.json",
+    required: bool = True,
+) -> list[Diagnostic]:
+    """Validate Stage 03 user-confirmed technology stack selection in baseline-manifest.json."""
+    fix_hint = (
+        "First inspect existing repo manifests and docs/project/toolchain-report.md (existing_stack[]), "
+        "then align with the user on undecided stack choices and trade-offs and record "
+        "tech_stack_selection={status: 'CONFIRMED', existing_stack: [...], summary: '...', "
+        "choices: [{layer: '...', selection: '...', rationale: '...'}], "
+        "questions_asked: [{question: '...', answer: '...', source: 'user'}]}."
+    )
+    if selection is None:
+        if required:
+            return [
+                Diagnostic(
+                    "ARCH_TECH_STACK_MISSING",
+                    Severity.ERROR,
+                    f"Missing tech_stack_selection in {rel}; communicate and confirm technology stack choices with the user before finalizing Stage 03.",
+                    path=rel,
+                    fix_hint=fix_hint,
+                )
+            ]
+        return []
+    if not isinstance(selection, dict):
+        return [
+            Diagnostic(
+                "ARCH_TECH_STACK_FORMAT",
+                Severity.ERROR,
+                f"tech_stack_selection must be a JSON object in {rel}.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        ]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(selection)
+    if hit:
+        diags.append(
+            Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in tech_stack_selection", path=rel)
+        )
+
+    status = str(selection.get("status") or "").strip().upper()
+    if status not in DISCOVERY_STATUSES:
+        diags.append(
+            Diagnostic(
+                "ARCH_TECH_STACK_UNCONFIRMED",
+                Severity.ERROR,
+                f"tech_stack_selection.status must be 'CONFIRMED' after aligning with the user (got {selection.get('status')!r}).",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+
+    if not str(selection.get("summary") or "").strip():
+        diags.append(
+            Diagnostic(
+                "ARCH_TECH_STACK_SUMMARY_MISSING",
+                Severity.ERROR,
+                "tech_stack_selection.summary must summarize the agreed technology stack and trade-offs.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+
+    choices = selection.get("choices")
+    if not isinstance(choices, list) or not choices:
+        diags.append(
+            Diagnostic(
+                "ARCH_TECH_STACK_CHOICES_EMPTY",
+                Severity.ERROR,
+                "tech_stack_selection.choices must record at least one confirmed stack choice (layer, selection, rationale).",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+    else:
+        for idx, ch in enumerate(choices, start=1):
+            if (
+                not isinstance(ch, dict)
+                or not str(ch.get("layer") or "").strip()
+                or not str(ch.get("selection") or "").strip()
+                or not str(ch.get("rationale") or "").strip()
+            ):
+                diags.append(
+                    Diagnostic(
+                        "ARCH_TECH_STACK_CHOICE_INVALID",
+                        Severity.ERROR,
+                        f"tech_stack_selection.choices[{idx}] requires non-empty layer, selection, and rationale.",
+                        path=rel,
+                    )
+                )
+
+    questions = selection.get("questions_asked")
+    if not isinstance(questions, list) or not questions:
+        diags.append(
+            Diagnostic(
+                "ARCH_TECH_STACK_QUESTIONS_EMPTY",
+                Severity.ERROR,
+                "tech_stack_selection.questions_asked must record at least one tech stack question and user answer.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+    else:
+        for idx, q in enumerate(questions, start=1):
+            if (
+                not isinstance(q, dict)
+                or not str(q.get("question") or "").strip()
+                or not str(q.get("answer") or "").strip()
+            ):
+                diags.append(
+                    Diagnostic(
+                        "ARCH_TECH_STACK_QUESTION_INVALID",
+                        Severity.ERROR,
+                        f"tech_stack_selection.questions_asked[{idx}] requires non-empty question and answer.",
+                        path=rel,
+                    )
+                )
+
+    for list_key in ("existing_stack", "alternatives_considered"):
+        if list_key in selection and selection[list_key] is not None:
+            val = selection[list_key]
+            if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
+                diags.append(
+                    Diagnostic(
+                        "ARCH_TECH_STACK_FIELD_INVALID",
+                        Severity.ERROR,
+                        f"tech_stack_selection.{list_key} must be a list of non-empty strings when provided.",
+                        path=rel,
+                    )
+                )
+
+    return diags
+
+
+def load_baseline_manifest(root: Path) -> dict[str, Any] | None:
+    mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
+    if not mpath.is_file():
+        return None
+    try:
+        data = json.loads(mpath.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def validate_external_interfaces_review(
+    review: Any,
+    *,
+    rel: str,
+    required: bool = False,
+    allow_defer: bool = False,
+) -> list[Diagnostic]:
+    """Validate user confirmation of external/third-party interface materials (Stage 03 or Stage 07)."""
+    allowed = EXT_IFACE_REVIEW_STAGE03_STATUSES if allow_defer else EXT_IFACE_REVIEW_STAGE07_STATUSES
+    allowed_desc = "CONFIRMED, NONE, or DEFERRED_TO_STAGE_07" if allow_defer else "CONFIRMED or NONE"
+    fix_hint = (
+        "First check existing external interface docs/SDKs/configs (record in existing_materials[]), "
+        "then confirm with the user and record external_interfaces_review="
+        "{status: 'CONFIRMED', summary: '...', materials: [{name: '...', reference: '<url-or-path>'}], "
+        "questions_asked: [{question: '...', answer: '...', source: 'user'}]}"
+        + (" (or {status: 'NONE'|'DEFERRED_TO_STAGE_07', reason: '...'})." if allow_defer else " (or {status: 'NONE', reason: '...'}).")
+    )
+    if review is None:
+        if required:
+            return [
+                Diagnostic(
+                    "EXT_IFACE_REVIEW_MISSING",
+                    Severity.ERROR,
+                    f"Missing external_interfaces_review in {rel}; confirm external interface materials with the user before proceeding.",
+                    path=rel,
+                    fix_hint=fix_hint,
+                )
+            ]
+        return []
+    if not isinstance(review, dict):
+        return [
+            Diagnostic(
+                "EXT_IFACE_REVIEW_FORMAT",
+                Severity.ERROR,
+                f"external_interfaces_review must be a JSON object in {rel}.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        ]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(review)
+    if hit:
+        diags.append(
+            Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in external_interfaces_review", path=rel)
+        )
+
+    status = str(review.get("status") or "").strip().upper()
+    if status not in allowed:
+        diags.append(
+            Diagnostic(
+                "EXT_IFACE_REVIEW_STATUS",
+                Severity.ERROR,
+                f"external_interfaces_review.status must be {allowed_desc} (got {review.get('status')!r}).",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+        return diags
+
+    if "existing_materials" in review and review["existing_materials"] is not None:
+        val = review["existing_materials"]
+        if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
+            diags.append(
+                Diagnostic(
+                    "EXT_IFACE_REVIEW_FIELD_INVALID",
+                    Severity.ERROR,
+                    "external_interfaces_review.existing_materials must be a list of non-empty strings when provided.",
+                    path=rel,
+                )
+            )
+
+    if status in ("NONE", "DEFERRED_TO_STAGE_07"):
+        if not str(review.get("reason") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "EXT_IFACE_REVIEW_REASON_MISSING",
+                    Severity.ERROR,
+                    f"external_interfaces_review.reason is required when status={status!r}.",
+                    path=rel,
+                    fix_hint="Provide a clear reason explaining why no external interfaces exist or why confirmation is deferred to Stage 07.",
+                )
+            )
+        return diags
+
+    if not str(review.get("summary") or "").strip():
+        diags.append(
+            Diagnostic(
+                "EXT_IFACE_REVIEW_SUMMARY_MISSING",
+                Severity.ERROR,
+                "external_interfaces_review.summary must summarize the confirmed external interface materials and constraints.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+
+    materials = review.get("materials")
+    if not isinstance(materials, list) or not materials:
+        diags.append(
+            Diagnostic(
+                "EXT_IFACE_MATERIALS_EMPTY",
+                Severity.ERROR,
+                "external_interfaces_review.materials must list at least one confirmed interface document/spec when status='CONFIRMED'.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+    else:
+        for idx, mat in enumerate(materials, start=1):
+            if (
+                not isinstance(mat, dict)
+                or not str(mat.get("name") or "").strip()
+                or not str(mat.get("reference") or "").strip()
+            ):
+                diags.append(
+                    Diagnostic(
+                        "EXT_IFACE_MATERIAL_INVALID",
+                        Severity.ERROR,
+                        f"external_interfaces_review.materials[{idx}] requires non-empty name and reference (doc path, URL, or spec).",
+                        path=rel,
+                    )
+                )
+
+    questions = review.get("questions_asked")
+    if not isinstance(questions, list) or not questions:
+        diags.append(
+            Diagnostic(
+                "EXT_IFACE_QUESTIONS_EMPTY",
+                Severity.ERROR,
+                "external_interfaces_review.questions_asked must record at least one external-interface question and user answer.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+    else:
+        for idx, q in enumerate(questions, start=1):
+            if (
+                not isinstance(q, dict)
+                or not str(q.get("question") or "").strip()
+                or not str(q.get("answer") or "").strip()
+            ):
+                diags.append(
+                    Diagnostic(
+                        "EXT_IFACE_QUESTION_INVALID",
+                        Severity.ERROR,
+                        f"external_interfaces_review.questions_asked[{idx}] requires non-empty question and answer.",
+                        path=rel,
+                    )
+                )
+
+    return diags
+
+
 def validate_domain_ir(root: Path) -> list[Diagnostic]:
     """Validate `.digoo/ir/domain.json` schema, uniqueness, and cross-references."""
     path = domain_ir_path(root)
@@ -245,6 +840,9 @@ def validate_domain_ir(root: Path) -> list[Diagnostic]:
         diags.append(
             Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in {rel}", path=rel)
         )
+
+    diags.extend(validate_requirements_discovery(doc.get("requirements_discovery"), rel=rel, required=True))
+    diags.extend(validate_competitor_research(doc.get("competitor_research"), rel=rel, required=True))
 
     platforms = doc.get("target_platforms") or []
     if not isinstance(platforms, list) or not platforms:
@@ -1104,6 +1702,18 @@ def validate_change_ir(
     if hit:
         diags.append(Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in {rel}", path=rel))
 
+    req_discovery_required = phase == "requirements"
+    diags.extend(
+        validate_requirements_discovery(
+            doc.get("requirements_discovery"), rel=rel, required=req_discovery_required
+        )
+    )
+    diags.extend(
+        validate_competitor_research(
+            doc.get("competitor_research"), rel=rel, required=req_discovery_required
+        )
+    )
+
     # Requirements MUST explicitly declare whether this Change involves frontend page development
     # via `has_frontend_ui` (bool) and/or `target_platforms` (non-empty list of valid platforms).
     raw_has_ui = doc.get("has_frontend_ui")
@@ -1318,8 +1928,9 @@ def validate_change_ir(
                     )
                 )
 
-        # External/third-party interface contract check
-        for ext in doc.get("external_interfaces") or []:
+        # External/third-party interface contract & materials confirmation check
+        ext_list = list(doc.get("external_interfaces") or [])
+        for ext in ext_list:
             if not isinstance(ext, dict):
                 continue
             eid = str(ext.get("id") or "").strip()
@@ -1332,6 +1943,22 @@ def validate_change_ir(
                         path=rel,
                     )
                 )
+
+        baseline = load_baseline_manifest(root)
+        b_ext_status = (
+            str(((baseline or {}).get("external_interfaces_review") or {}).get("status") or "").strip().upper()
+            if isinstance(baseline, dict)
+            else ""
+        )
+        ext_review_required = bool(ext_list) or (b_ext_status == "DEFERRED_TO_STAGE_07")
+        diags.extend(
+            validate_external_interfaces_review(
+                doc.get("external_interfaces_review"),
+                rel=rel,
+                required=ext_review_required,
+                allow_defer=False,
+            )
+        )
 
         # Static waiver ledger check
         for w in doc.get("static_waivers") or []:
@@ -1543,6 +2170,65 @@ def query_ir_by_ids(root: Path, ids: list[str], *, change_id: str | None = None)
     return result
 
 
+def _render_discovery_and_research_lines(doc: dict[str, Any]) -> list[str]:
+    """Render shared Requirements Discovery and Competitor Research Markdown sections."""
+    lines: list[str] = []
+    disc = doc.get("requirements_discovery")
+    if isinstance(disc, dict):
+        lines.extend(["", "## Requirements Discovery", ""])
+        lines.append(f"- **Status**: `{disc.get('status', 'UNKNOWN')}`")
+        if disc.get("existing_materials"):
+            lines.append(
+                f"- **Existing Materials Reviewed**: {', '.join(str(x) for x in disc['existing_materials'])}"
+            )
+        if disc.get("participants"):
+            lines.append(f"- **Participants**: {', '.join(str(x) for x in disc['participants'])}")
+        if disc.get("channel"):
+            lines.append(f"- **Channel**: `{disc['channel']}`")
+        if disc.get("summary"):
+            lines.append(f"- **Summary**: {disc['summary']}")
+        if disc.get("clarified_topics"):
+            lines.append(f"- **Clarified Topics**: {', '.join(str(x) for x in disc['clarified_topics'])}")
+        if disc.get("out_of_scope"):
+            lines.append(f"- **Out of Scope**: {', '.join(str(x) for x in disc['out_of_scope'])}")
+        qlist = [q for q in (disc.get("questions_asked") or []) if isinstance(q, dict)]
+        if qlist:
+            lines.extend(["", "| # | Question | Answer | Source |", "|---:|---|---|---|"])
+            for idx, q in enumerate(qlist, start=1):
+                lines.append(
+                    f"| {idx} | {q.get('question', '')} | {q.get('answer', '')} | `{q.get('source', 'user')}` |"
+                )
+
+    res = doc.get("competitor_research")
+    if isinstance(res, dict):
+        lines.extend(["", "## Competitor Research", ""])
+        rstatus = str(res.get("status") or "UNKNOWN").upper()
+        lines.append(f"- **Status**: `{rstatus}`")
+        if rstatus == "NOT_APPLICABLE":
+            lines.append(f"- **Reason**: {res.get('reason', '-')}")
+        else:
+            if res.get("summary"):
+                lines.append(f"- **Summary**: {res['summary']}")
+            prods = [p for p in (res.get("products") or []) if isinstance(p, dict)]
+            if prods:
+                lines.extend(["", "| Product | Reference | Strengths | Gaps | Takeaways |", "|---|---|---|---|---|"])
+                for p in prods:
+                    strengths = "; ".join(str(x) for x in (p.get("strengths") or [])) or "-"
+                    gaps = "; ".join(str(x) for x in (p.get("gaps") or [])) or "-"
+                    takeaways = "; ".join(str(x) for x in (p.get("takeaways") or [])) or "-"
+                    lines.append(
+                        f"| {p.get('name', '')} | {p.get('reference', '')} | {strengths} | {gaps} | {takeaways} |"
+                    )
+            fm = [row for row in (res.get("feature_matrix") or []) if isinstance(row, dict)]
+            if fm:
+                lines.extend(["", "| Capability | Competitors | Our Decision |", "|---|---|---|"])
+                for row in fm:
+                    lines.append(
+                        f"| {row.get('capability', '')} | {row.get('competitors', '-')} | {row.get('our_decision', '')} |"
+                    )
+    return lines
+
+
 def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[str]:
     """Deterministically render human-readable Markdown views from Canonical IR."""
     written: list[str] = []
@@ -1555,12 +2241,15 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
             f"> Rendered deterministically from `{IR_DOMAIN_REL}`. Edit IR as SSOT.",
             "",
             f"- **Target Platforms**: {', '.join(dom.get('target_platforms') or [])}",
+        ]
+        lines.extend(_render_discovery_and_research_lines(dom))
+        lines.extend([
             "",
             "## Roles",
             "",
             "| ID | Name | Permissions |",
             "|---|---|---|",
-        ]
+        ])
         for r in dom.get("roles") or []:
             lines.append(f"| `{r.get('id')}` | {r.get('name', '')} | {', '.join(r.get('permissions') or [])} |")
         if dom.get("flows"):
@@ -1700,6 +2389,7 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
         ]
         for ac in ch.get("acceptance_criteria") or []:
             prop_lines.append(f"- **`{ac.get('id')}`**: {ac.get('description', '')}")
+        prop_lines.extend(_render_discovery_and_research_lines(ch))
         prop_path = Path(root) / "changes" / cid / "proposal.md"
         prop_path.parent.mkdir(parents=True, exist_ok=True)
         prop_path.write_text("\n".join(prop_lines) + "\n", encoding="utf-8")
@@ -1827,13 +2517,35 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
                     f"| `{sci.get('target', '')}` | `{sci.get('boundary', '')}` | `{sci.get('policy', '')}` | "
                     f"{', '.join(sci.get('writers') or []) or '-'} | {', '.join(sci.get('readers') or []) or '-'} |"
                 )
-        if ch.get("external_interfaces"):
-            des_lines.extend(["", "## External Interfaces", "", "| ID | Provider | Contract | Sandbox | Test Double |", "|---|---|---|---|---|"])
-            for ext in ch["external_interfaces"]:
-                des_lines.append(
-                    f"| `{ext.get('id', '')}` | {ext.get('provider', '')} | {ext.get('contract_url', '-')} | "
-                    f"{ext.get('sandbox', '-')} | {ext.get('test_double', '')} |"
-                )
+        if ch.get("external_interfaces") or isinstance(ch.get("external_interfaces_review"), dict):
+            des_lines.extend(["", "## External Interfaces"])
+            eir = ch.get("external_interfaces_review")
+            if isinstance(eir, dict):
+                estatus = str(eir.get("status") or "UNKNOWN").upper()
+                des_lines.extend(["", f"- **Materials Review Status**: `{estatus}`"])
+                if eir.get("existing_materials"):
+                    des_lines.append(
+                        f"- **Existing Materials Reviewed**: {', '.join(str(x) for x in eir['existing_materials'])}"
+                    )
+                if estatus == "NONE":
+                    des_lines.append(f"- **Reason**: {eir.get('reason', '-')}")
+                else:
+                    if eir.get("summary"):
+                        des_lines.append(f"- **Summary**: {eir['summary']}")
+                    mats = [m for m in (eir.get("materials") or []) if isinstance(m, dict)]
+                    if mats:
+                        des_lines.extend(["", "| Material | Reference | Auth / Env / Notes |", "|---|---|---|"])
+                        for m in mats:
+                            des_lines.append(
+                                f"| {m.get('name', '')} | {m.get('reference', '')} | {m.get('auth_or_env', '-') or '-'} |"
+                            )
+            if ch.get("external_interfaces"):
+                des_lines.extend(["", "| ID | Provider | Contract | Sandbox | Test Double |", "|---|---|---|---|---|"])
+                for ext in ch["external_interfaces"]:
+                    des_lines.append(
+                        f"| `{ext.get('id', '')}` | {ext.get('provider', '')} | {ext.get('contract_url', '-')} | "
+                        f"{ext.get('sandbox', '-')} | {ext.get('test_double', '')} |"
+                    )
         if ch.get("constraint_bindings"):
             des_lines.extend(["", "## Constraint Bindings", "", "| Constraint ID | Status | Evidence |", "|---|---|---|"])
             for cb in ch["constraint_bindings"]:
@@ -1934,6 +2646,22 @@ def scaffold_sample_change_ir(root: Path, change_id: str, *, track: str = "full"
                 },
                 "data_object_refs": [],
                 "business_rule_refs": [],
+                "requirements_discovery": {
+                    "status": "DRAFT",
+                    "existing_materials": [],
+                    "participants": [],
+                    "channel": "",
+                    "summary": "",
+                    "clarified_topics": [],
+                    "questions_asked": [],
+                    "out_of_scope": [],
+                },
+                "competitor_research": {
+                    "status": "",
+                    "summary": "",
+                    "products": [],
+                    "feature_matrix": [],
+                },
                 "acceptance_criteria": [],
                 "pages": [],
                 "ui_actions": [],

@@ -113,6 +113,22 @@ def gate_architecture_baseline(ctx: RunContext) -> list[Diagnostic]:
                 path="docs/architecture/baseline-manifest.json",
             )
         )
+        return diags
+    diags.extend(
+        ir_store.validate_tech_stack_selection(
+            mdoc.get("tech_stack_selection"),
+            rel="docs/architecture/baseline-manifest.json",
+            required=True,
+        )
+    )
+    diags.extend(
+        ir_store.validate_external_interfaces_review(
+            mdoc.get("external_interfaces_review"),
+            rel="docs/architecture/baseline-manifest.json",
+            required=True,
+            allow_defer=True,
+        )
+    )
     return diags
 
 

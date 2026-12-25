@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import sample_change_ir, sample_domain_ir, sample_roadmap_ir, write_json, write_text
+from conftest import sample_baseline_manifest, sample_change_ir, sample_domain_ir, sample_roadmap_ir, write_json, write_text
 from digoo.cli.init_cmd import init_project
 from digoo.domain import TransitionError
 from digoo.engine import dag
@@ -27,7 +27,7 @@ def _complete_full_project_stages(root: Path) -> None:
 
     # Stage 03 — architecture baseline freeze (no UI mode concept)
     write_text(root / "docs/architecture/architecture.md", "# Architecture\nClean modular monolith.\n")
-    write_json(root / "docs/architecture/baseline-manifest.json", {"status": "DRAFT"})
+    write_json(root / "docs/architecture/baseline-manifest.json", sample_baseline_manifest())
     dag.finish_stage(root, "03", summary="Architecture baseline complete")
     dag.approve(root, "03", approver="alice", transition=True)
     dag.freeze_baseline(root)

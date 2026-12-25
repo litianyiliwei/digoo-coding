@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.5.0 — 2026-12-25
+
+### Added
+
+- **Stage 02 & Stage 05 Requirements Discovery Gate (`requirements_discovery`)** — Added `validate_requirements_discovery()` in `ir_store.py` requiring `status: "CONFIRMED"`, non-empty `summary`, and at least one real `questions_asked[]` Q&A pair (rejecting `TODO`/`TBD`/`PENDING` placeholders) in `.digoo/ir/domain.json` (Stage 02) and `.digoo/ir/changes/<change-id>.json` (Stage 05 `phase="requirements"`, keeping `micro` Stage 07 compatible). Supports `existing_materials[]` to review existing PRDs, domain docs, meeting notes, tickets, or legacy docs first before asking only about gaps, ambiguities, and conflicts.
+- **Stage 02 & Stage 05 Similar-Product / Competitor Research Gate (`competitor_research`)** — Added `validate_competitor_research()` supporting `COMPLETED` (non-empty `summary` and `products[]` with `name`, verified `reference`, and `takeaways[]`, plus optional `strengths`/`gaps`/`feature_matrix[]`) and `NOT_APPLICABLE` (requiring explicit non-empty `reason` for internal/technical-only work).
+- **Stage 03 Tech Stack Selection Alignment (`tech_stack_selection`)** — Added `validate_tech_stack_selection()` wired into the `architecture-baseline` gate (`docs/architecture/baseline-manifest.json`), requiring `status: "CONFIRMED"`, `summary`, `choices[]` (`layer`, `selection`, `rationale`), and `questions_asked[]`, with optional `existing_stack[]` (inspect repo manifests and `toolchain-report.md` first) and `alternatives_considered[]`.
+- **Stage 03 / Stage 07 External Interface Materials Confirmation (`external_interfaces_review`)** — Added `validate_external_interfaces_review()` and `load_baseline_manifest()`: Stage 03 requires `CONFIRMED` (`summary`, `materials[]`, `questions_asked[]`), `NONE` (`reason`), or `DEFERRED_TO_STAGE_07` (`reason`). When Stage 03 defers confirmation or a Change declares `external_interfaces[]`, Stage 07 strictly requires `CONFIRMED` or `NONE` (blocking further deferral).
+- **Preflight Warnings, Markdown Views & Handoff Transparency** — Added `preflight_warning` injections in `context.py` for Stages 02, 03, 05, and 07 (when deferred or external interfaces exist); rendered `## Requirements Discovery`, `## Competitor Research`, and `## External Interfaces` materials tables in `requirements.md`, `proposal.md`, and `design.md`; updated `handoff.py` to summarize discovery/research, tech stack choices, and external interface reviews in Stage 02/03/05/07 handoff reports; scaffolded starter `requirements_discovery` and `competitor_research` skeletons in `scaffold_sample_change_ir()`.
+- **Tests** — Added `tests/test_requirements_discovery_and_research.py` and updated `tests/conftest.py`, `tests/test_stage_hardening.py`, `tests/test_state_and_dag.py`, and `tests/test_governance_and_p0_gates.py` (`51 passed`, `25` registered gates, `io_closure: OK`).
+
+### Changed
+
+- **Workflow Spec, Skills & Bilingual Rules** — Updated `workflow.spec.json` (`02-requirements`, `03-architecture`, `05-feature-spec`, `07-detailed-design` external inputs and guidance), `architect-analyst/SKILL.md`, `rules_zh.md`, and `rules_en.md` to enforce checking existing materials/stacks/interface docs first, communicating undecided items with the user, and benchmarking similar products.
+
 ## 4.4.0 — 2026-12-25
 
 ### Added

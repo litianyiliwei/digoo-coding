@@ -9,6 +9,47 @@ from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, state_store
 
 
+def _requirements_preflight_warning(
+    doc: dict[str, Any] | None,
+    *,
+    stage_label: str,
+    target_rel: str,
+    allow_na_hint: str,
+) -> str | None:
+    """Return a preflight warning when user requirements communication or competitor research is incomplete."""
+    missing_parts: list[str] = []
+    disc_errs = ir_store.validate_requirements_discovery(
+        doc.get("requirements_discovery") if isinstance(doc, dict) else None,
+        rel=target_rel,
+        required=True,
+    )
+    if disc_errs:
+        missing_parts.append(
+            "(1) first check for any existing organized requirements or business materials (PRDs, docs, notes, tickets, "
+            "or user-provided files) and record reviewed sources in `requirements_discovery.existing_materials[]`; "
+            "then communicate with the user to confirm documented facts and clarify only gaps, ambiguities, conflicts, "
+            "scope/non-goals, edge cases, target platforms, and acceptance criteria, recording `requirements_discovery` "
+            "with `status='CONFIRMED'`, `summary`, and `questions_asked[]` (question + user answer)"
+        )
+    res_errs = ir_store.validate_competitor_research(
+        doc.get("competitor_research") if isinstance(doc, dict) else None,
+        rel=target_rel,
+        required=True,
+    )
+    if res_errs:
+        missing_parts.append(
+            "(2) research similar/competitor products (verified reference URLs/docs, strengths, gaps, takeaways) "
+            f"and record `competitor_research` with `status='COMPLETED'` and `products[]` ({allow_na_hint})"
+        )
+    if not missing_parts:
+        return None
+    return (
+        f"{stage_label} requires completing discovery before finalizing {target_rel}: "
+        + "; ".join(missing_parts)
+        + "."
+    )
+
+
 def build_stage_context(
     root: Path,
     stage_token: str,
@@ -118,6 +159,82 @@ def build_stage_context(
         if pages_summary:
             bundle["pages"] = pages_summary
 
+    if stage.code == "02":
+        dom_path = ir_store.domain_ir_path(base)
+        dom_doc: dict[str, Any] | None = None
+        if dom_path.is_file():
+            try:
+                loaded = json.loads(dom_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    dom_doc = loaded
+            except Exception:
+                dom_doc = None
+        warn = _requirements_preflight_warning(
+            dom_doc,
+            stage_label="Stage 02",
+            target_rel=ir_store.IR_DOMAIN_REL,
+            allow_na_hint="or `status='NOT_APPLICABLE'` with an explicit `reason` when truly no comparable product exists",
+        )
+        if warn:
+            bundle["preflight_warning"] = warn
+
+    if stage.code == "03":
+        mpath = base / "docs" / "architecture" / "baseline-manifest.json"
+        mdoc: dict[str, Any] | None = None
+        if mpath.is_file():
+            try:
+                loaded = json.loads(mpath.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    mdoc = loaded
+            except Exception:
+                mdoc = None
+        ts_errs = ir_store.validate_tech_stack_selection(
+            mdoc.get("tech_stack_selection") if isinstance(mdoc, dict) else None,
+            rel="docs/architecture/baseline-manifest.json",
+            required=True,
+        )
+        ext_errs = ir_store.validate_external_interfaces_review(
+            mdoc.get("external_interfaces_review") if isinstance(mdoc, dict) else None,
+            rel="docs/architecture/baseline-manifest.json",
+            required=True,
+            allow_defer=True,
+        )
+        s03_warnings: list[str] = []
+        if ts_errs:
+            s03_warnings.append(
+                "align on technology stack selection with the user before freezing baseline-manifest.json: "
+                "first inspect existing repo manifests and docs/project/toolchain-report.md "
+                "(record in `tech_stack_selection.existing_stack[]`), then discuss undecided stack choices and "
+                "trade-offs and record `tech_stack_selection` (`status='CONFIRMED'`, `summary`, `choices[]`, `questions_asked[]`)"
+            )
+        if ext_errs:
+            s03_warnings.append(
+                "confirm external/third-party interface materials with the user (check existing docs/SDKs/configs first) "
+                "and record `external_interfaces_review` in baseline-manifest.json (`status='CONFIRMED'` with "
+                "`materials[]` & `questions_asked[]`, `status='NONE'` with `reason`, or `status='DEFERRED_TO_STAGE_07'` with `reason`)"
+            )
+        if s03_warnings:
+            bundle["preflight_warning"] = "Stage 03 requires: " + "; AND ".join(s03_warnings) + "."
+
+    if stage.code == "05" and change_id:
+        ch_path = ir_store.change_ir_path(base, change_id)
+        ch_doc: dict[str, Any] | None = None
+        if ch_path.is_file():
+            try:
+                loaded = json.loads(ch_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    ch_doc = loaded
+            except Exception:
+                ch_doc = None
+        warn = _requirements_preflight_warning(
+            ch_doc,
+            stage_label="Stage 05",
+            target_rel=f"{ir_store.IR_CHANGES_DIR_REL}/{change_id}.json",
+            allow_na_hint="or `status='NOT_APPLICABLE'` with an explicit `reason` for internal/technical-only Changes",
+        )
+        if warn:
+            bundle["preflight_warning"] = warn
+
     if stage.code == "06" and has_frontend_ui:
         cid_hint = change_id or "<change-id>"
         mode = str((ds or {}).get("mode") or "").strip().lower().replace("_", "-")
@@ -159,6 +276,40 @@ def build_stage_context(
                 f"`digoo workflow set-design-source --change-id {cid_hint} --mode {mode} "
                 "--reference <path-or-uri>` (plus --generator/--mcp-server when mode=generated)."
             )
+
+    if stage.code == "07" and change_id:
+        ch_path = ir_store.change_ir_path(base, change_id)
+        ch_doc: dict[str, Any] | None = None
+        if ch_path.is_file():
+            try:
+                loaded = json.loads(ch_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    ch_doc = loaded
+            except Exception:
+                ch_doc = None
+        baseline = ir_store.load_baseline_manifest(base)
+        b_ext_status = (
+            str(((baseline or {}).get("external_interfaces_review") or {}).get("status") or "").strip().upper()
+            if isinstance(baseline, dict)
+            else ""
+        )
+        has_ch_ext = bool(isinstance(ch_doc, dict) and ch_doc.get("external_interfaces"))
+        need_s07_ext_check = has_ch_ext or b_ext_status not in ("CONFIRMED", "NONE")
+        if need_s07_ext_check:
+            ch_ext_errs = ir_store.validate_external_interfaces_review(
+                ch_doc.get("external_interfaces_review") if isinstance(ch_doc, dict) else None,
+                rel=f"{ir_store.IR_CHANGES_DIR_REL}/{change_id}.json",
+                required=True,
+                allow_defer=False,
+            )
+            if ch_ext_errs:
+                bundle["preflight_warning"] = (
+                    "Stage 07 requires confirming external/third-party interface materials with the user "
+                    "(first check existing interface docs/SDKs/configs and record `existing_materials[]`), "
+                    "then record `external_interfaces_review` in Change IR "
+                    "(`status='CONFIRMED'` with `summary`, `materials[]`, and `questions_asked[]`; "
+                    "or `status='NONE'` with explicit `reason` if this Change has no external integrations)."
+                )
 
     if extract_ids:
         bundle["ir_slice"] = ir_store.query_ir_by_ids(base, extract_ids, change_id=change_id)
