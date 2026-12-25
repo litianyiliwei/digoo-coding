@@ -5,6 +5,9 @@
       "title": "Full Enterprise Lifecycle (10 stages)",
       "description": "Greenfield or milestone delivery with complete product/architecture baseline, roadmap, UI review, detailed contract, implementation, independent verification, and acceptance.",
       "ac_budget": 30,
+      "max_pages": 6,
+      "max_ui_actions": 25,
+      "max_changed_files": 35,
       "project_stages": [
         "01-bootstrap",
         "02-requirements",
@@ -24,6 +27,9 @@
       "title": "Standard Feature Track (5 change stages)",
       "description": "Feature development on an already-baselined repository: spec -> detailed contract -> implementation -> independent verify -> acceptance.",
       "ac_budget": 20,
+      "max_pages": 4,
+      "max_ui_actions": 15,
+      "max_changed_files": 25,
       "project_stages": [
         "01-bootstrap",
         "03-architecture"
@@ -40,6 +46,9 @@
       "title": "Micro / Hotfix Track (3 change stages)",
       "description": "Low-ceremony track for small bugfixes or focused refactors while preserving Implementation Slice, automated behavioral gates, and independent Stage 09 verification.",
       "ac_budget": 8,
+      "max_pages": 2,
+      "max_ui_actions": 8,
+      "max_changed_files": 12,
       "project_stages": [
         "01-bootstrap"
       ],
@@ -328,8 +337,8 @@
       ],
       "guidance": [
         "Check whether this Change involves frontend page development (clarified in Stage 05 requirements): if yes, execute Stage 06; otherwise Stage 06 completes/skips directly to Stage 07.",
-        "Explicitly ask the user whether the prototype is user-provided (`user-provided`) or generated (`generated`); if generated, continue asking whether to use an MCP tool (and which MCP server) or HTML generation, then record via `digoo workflow set-design-source`.",
-        "Record design source provenance and 6-dimension consistency verdict without storing screenshots as evidence."
+        "Explicitly ask the user whether the prototype is user-provided (`user-provided`) or generated (`generated`); if generated, continue asking whether to use an MCP tool (and which MCP server) or HTML generation, then record mode + generator/mcp_server + concrete `reference` (local path, URL, or design frame ID) via `digoo workflow set-design-source`.",
+        "Record design source provenance, concrete prototype reference, and 6-dimension consistency verdict without requiring screenshots as evidence."
       ]
     },
     {
@@ -400,11 +409,13 @@
         { "gate_id": "change-contract" },
         { "gate_id": "openapi-schema", "when": "has_api" },
         { "gate_id": "ui-actions", "when": "has_frontend_ui" },
+        { "gate_id": "journey-reachability", "when": "has_frontend_ui" },
         { "gate_id": "field-consistency-design", "when": "has_api" },
         { "gate_id": "slice-overlap", "advisory": true }
       ],
       "guidance": [
-        "Define field-level OpenAPI 2xx schemas, bind every UI control + page-init lifecycle in IR ui_actions, and declare Implementation Slice (owned/integration paths).",
+        "Define field-level OpenAPI 2xx schemas, bind every UI control + page-init lifecycle in IR ui_actions (use operation_sequence[] for single-click multi-API orchestration, plus pre_state/post_state/navigates_to), and declare Implementation Slice (owned/integration paths).",
+        "When has_frontend_ui is true, declare pages[].component_path and user_journeys[] covering positive component/e2e test cases, and never silently split prototype UX into extra clicks (record approved ux_deviations[] instead).",
         "Enumerate all repo-wide writers/readers for any shared DO/DF touched by this Change."
       ]
     },
@@ -440,6 +451,12 @@
           "required": false,
           "when": "has_governance_ir",
           "tracks": ["full", "standard"]
+        },
+        {
+          "path": "changes/<change-id>/design/ui-audit.md",
+          "required": false,
+          "when": "has_frontend_ui",
+          "tracks": ["full"]
         }
       ],
       "artifacts": [
@@ -447,7 +464,13 @@
           "path": "changes/<change-id>/evidence/builder-verification.json",
           "required": true,
           "kind": "evidence",
-          "description": "Automated Builder gate snapshot: verdict, builder_identity, smoke_status, and git diff SHA-256"
+          "description": "Automated Builder gate snapshot: verdict, builder_identity, smoke_status, tc_results[], smoke_evidence, and git diff SHA-256"
+        },
+        {
+          "path": "changes/<change-id>/evidence/test-execution-receipt.json",
+          "required": false,
+          "kind": "evidence",
+          "description": "Engine-generated layered test execution receipt (typecheck, lint, test, component, e2e, smoke) pinned to diff_sha256"
         },
         {
           "path": "changes/<change-id>/evidence/footprint-delta.json",
@@ -460,6 +483,7 @@
       "gates": [
         { "gate_id": "quality-tests" },
         { "gate_id": "builder-verification" },
+        { "gate_id": "test-evidence-integrity" },
         { "gate_id": "ui-wiring", "when": "has_frontend_ui" },
         { "gate_id": "backend-wiring", "when": "has_api" },
         { "gate_id": "field-consistency-code", "when": "has_api" },
@@ -467,8 +491,10 @@
         { "gate_id": "slice-overlap", "advisory": true }
       ],
       "guidance": [
+        "Implement vertically one user_journey (JRN-xxx) at a time: API + component + positive component/e2e behavior test -> green -> next JRN.",
         "Implement strictly within declared Implementation Slice paths (or record justified utility tweaks in footprint-delta.json for Stage 09 review).",
-        "Zero fake handlers, zero placeholder response literals, zero raw DB entities in controller contracts."
+        "When `has_frontend_ui` is true, read `design_source.reference`, `changes/<change-id>/design/ui-audit.md` (on `full`), and `design.md` `## UI Structure & Prototype Mapping` before implementing pages.",
+        "Never substitute static gates (ui-wiring/backend-wiring) for component/e2e tests; zero fake handlers, zero placeholder response literals, zero raw DB entities in controller contracts."
       ]
     },
     {
@@ -484,6 +510,7 @@
       "inputs": [
         { "path": ".digoo/ir/changes/<change-id>.json" },
         { "path": "changes/<change-id>/evidence/builder-verification.json" },
+        { "path": "changes/<change-id>/evidence/test-execution-receipt.json", "required": false },
         {
           "path": "changes/<change-id>/api/openapi.json",
           "required": false,
@@ -499,6 +526,16 @@
           "required": false,
           "when": "has_governance_ir",
           "tracks": ["full", "standard"]
+        },
+        {
+          "path": "changes/<change-id>/design.md",
+          "tracks": ["full", "standard"]
+        },
+        {
+          "path": "changes/<change-id>/design/ui-audit.md",
+          "required": false,
+          "when": "has_frontend_ui",
+          "tracks": ["full"]
         }
       ],
       "artifacts": [
@@ -506,7 +543,13 @@
           "path": "changes/<change-id>/evidence/independent-verification.json",
           "required": true,
           "kind": "evidence",
-          "description": "Machine-checkable independent review & verification verdict (reviewer != builder, diff_sha256 match, test_runs PASS)"
+          "description": "Machine-checkable independent review & verification verdict (reviewer != builder, diff_sha256 match, test_runs PASS, journey_checks[] for frontend UI)"
+        },
+        {
+          "path": "changes/<change-id>/evidence/independent-test-receipt.json",
+          "required": false,
+          "kind": "evidence",
+          "description": "Engine-generated independent layered test re-execution receipt pinned to diff_sha256"
         },
         {
           "path": "changes/<change-id>/evidence/independent-verification.md",
@@ -519,20 +562,24 @@
           "required": false,
           "when": "has_frontend_ui",
           "kind": "evidence",
-          "description": "Optional non-blocking advisory visual token/layout diff record"
+          "description": "Per-page prototype fidelity check (strict required gate on `full` track; advisory on `standard`/`micro`)"
         }
       ],
       "gates": [
+        { "gate_id": "quality-tests" },
+        { "gate_id": "test-evidence-integrity" },
         { "gate_id": "independent-verification" },
         { "gate_id": "ui-wiring", "when": "has_frontend_ui" },
         { "gate_id": "backend-wiring", "when": "has_api" },
         { "gate_id": "field-consistency-code", "when": "has_api" },
         { "gate_id": "change-footprint" },
-        { "gate_id": "visual-advisory", "when": "has_frontend_ui", "advisory": true }
+        { "gate_id": "visual-advisory", "when": "has_frontend_ui" }
       ],
       "guidance": [
         "MUST execute in an independent read-only Reviewer/Verifier session (reviewer identity != builder identity).",
-        "Re-verify diff SHA-256, test execution, shared-contract Tolerant Reader / Fail-Fast boundaries, and UI/backend wiring."
+        "Independently re-run quality-tests (producing independent-test-receipt.json), verify diff SHA-256, anti-substitution test receipts, shared-contract Tolerant Reader / Fail-Fast boundaries, and UI/backend wiring.",
+        "When `has_frontend_ui` is true, trace every declared user_journey (JRN-xxx) from render guard -> click handler -> API sequence -> navigation timing -> terminal state in `journey_checks[]` citing real component/e2e test files.",
+        "On `full` track with `has_frontend_ui: true`, verify every PAGE-00N against `design_source.reference` and record `changes/<change-id>/evidence/visual-check.json` with zero unresolved drift (strict blocking gate)."
       ]
     },
     {
@@ -546,6 +593,7 @@
       "risk_level": "high",
       "inputs": [
         { "path": "changes/<change-id>/evidence/independent-verification.json" },
+        { "path": "changes/<change-id>/evidence/independent-test-receipt.json", "required": false },
         { "path": "changes/<change-id>/evidence/independent-verification.md" },
         { "path": ".digoo/ir/changes/<change-id>.json" },
         {
@@ -578,7 +626,7 @@
         { "gate_id": "acceptance-audit" }
       ],
       "guidance": [
-        "Human owner verifies delivered behavior and signs off in changes/<change-id>/evidence/acceptance.md.",
+        "Human owner verifies delivered behavior (including Stage 09 `visual-check.json` results for frontend UI Changes) and signs off in changes/<change-id>/evidence/acceptance.md.",
         "Write compatible shared-contract extensions back to baseline only after explicit approval."
       ]
     }

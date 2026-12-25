@@ -160,6 +160,23 @@ def compute_diff_snapshot(
     }
 
 
+def check_scope_bloat(changed_code_files: list[str], max_changed_files: int) -> list[Diagnostic]:
+    """Emit an advisory warning when a Change modifies too many code files in one batch."""
+    if max_changed_files <= 0:
+        return []
+    count = len(changed_code_files)
+    if count <= max_changed_files:
+        return []
+    return [
+        Diagnostic(
+            "FOOTPRINT_SCOPE_BLOAT",
+            Severity.WARN,
+            f"Change modifies {count} code file(s), exceeding track scope guideline ({max_changed_files}).",
+            fix_hint="Split large Changes vertically by user_journey (JRN-xxx) so AI/human review stays focused on flow closure.",
+        )
+    ]
+
+
 def check_change_footprint(
     root: Path,
     change_id: str,
@@ -167,6 +184,7 @@ def check_change_footprint(
     changed_files: list[str] | None = None,
     base_ref: str | None = None,
     require_delta_approval: bool = False,
+    max_changed_files: int = 0,
 ) -> list[Diagnostic]:
     """Ensure code modifications stay within declared Change IR `slice.owned` / `slice.integration`."""
     ir_path = ir_store.change_ir_path(root, change_id)
@@ -224,9 +242,11 @@ def check_change_footprint(
     if files is None:
         return diags
 
+    code_files: list[str] = []
     for rel in files:
         if rel.startswith(GOVERNED_PREFIXES) or rel in ("AGENTS.md", ".gitignore"):
             continue
+        code_files.append(rel)
         if not _matches_any(rel, allowed):
             diags.append(
                 Diagnostic(
@@ -237,6 +257,7 @@ def check_change_footprint(
                     fix_hint="Revert out-of-slice edit, update slice in Stage 07, or declare in footprint-delta.json.",
                 )
             )
+    diags.extend(check_scope_bloat(code_files, max_changed_files))
     return diags
 
 

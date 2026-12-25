@@ -60,8 +60,18 @@ def set_design_source(
                 )
             ds["mcp_server"] = srv
     ref = str(reference or "").strip()
-    if ref:
-        ds["reference"] = ref
+    if not ref:
+        raise TransitionError(
+            "design_source requires non-empty --reference (prototype file path, URL, or design frame ID)."
+        )
+    if not ir_store.is_external_design_ref(ref):
+        target_part = ref.split("#", 1)[0].split("?", 1)[0]
+        if target_part and not (Path(root) / target_part).exists():
+            raise TransitionError(
+                f"Prototype reference path does not exist: {ref!r}. "
+                "Provide an existing workspace-relative file path or an external URI (e.g. https://, figma://, mcp://)."
+            )
+    ds["reference"] = ref
 
     ir_path = ir_store.change_ir_path(root, cid)
     if not ir_path.is_file():

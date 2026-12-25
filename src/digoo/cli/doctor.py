@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from digoo import __version__
-from digoo.analyzers.base import detect_ast_backend
+from digoo.analyzers.ast_backend import ast_capabilities
 from digoo.plugins import status_plugins
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
@@ -19,11 +19,16 @@ def run_doctor(root: Path, *, home_dir: Path | None = None) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
 
     # 1. Runtime & AST backend
+    ast_caps = ast_capabilities()
+    grammars = ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in ast_caps["grammars"].items())
+    detail_ast = f"analyzer_backend={ast_caps['active_backend']} ({grammars})"
+    if ast_caps["install_hint"]:
+        detail_ast += f"; {ast_caps['install_hint']}"
     checks.append(
         {
             "id": "runtime",
             "status": "OK",
-            "detail": f"digoo {__version__}, Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}, analyzer_backend={detect_ast_backend()}",
+            "detail": f"digoo {__version__}, Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}, {detail_ast}",
         }
     )
 

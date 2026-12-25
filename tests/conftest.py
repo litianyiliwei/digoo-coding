@@ -117,10 +117,43 @@ def sample_change_ir(
             if has_ui
             else []
         ),
+        "user_journeys": (
+            [
+                {
+                    "id": "JRN-001",
+                    "title": "Submit order and see persisted state",
+                    "ac_ids": ["AC-001"],
+                    "critical": True,
+                    "entry_page": "PAGE-001",
+                    "max_user_clicks": 1,
+                    "steps": [
+                        {
+                            "step": 1,
+                            "page_id": "PAGE-001",
+                            "trigger_action_id": "ACT-002",
+                            "expected_api_calls": ["createOrder"],
+                        }
+                    ],
+                    "expected_terminal_state": "ORDER_SAVED",
+                    "verified_by_tc_ids": ["TC-001"],
+                }
+            ]
+            if has_ui
+            else []
+        ),
+        "ux_deviations": [],
         "field_mappings": [
             {"api_field": "cropName", "db_column": "orders.crop_name", "dto_field": "cropName", "ui_field": "cropName"},
             {"api_field": "memo", "db_column": "orders.memo", "dto_field": "memo", "ui_field": "memo"},
         ],
         "slice": {"owned": ["src/orders/**"], "integration": ["src/router.ts"]},
-        "test_cases": [{"id": "TC-001", "ac_ids": ["AC-001"], "level": "integration", "summary": "Create & reload order"}],
+        "test_cases": [
+            {
+                "id": "TC-001",
+                "ac_ids": ["AC-001"],
+                "level": "component" if has_ui else "integration",
+                "polarity": "positive",
+                "summary": "Create & reload order",
+            }
+        ],
     }

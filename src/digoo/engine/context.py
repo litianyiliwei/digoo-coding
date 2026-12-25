@@ -93,44 +93,72 @@ def build_stage_context(
         bundle["has_frontend_ui"] = has_frontend_ui
         bundle["has_api"] = ir_store.change_has_api(base, change_id)
 
+    ds: dict[str, Any] | None = None
+    pages_summary: list[dict[str, Any]] = []
+    if change_id and has_frontend_ui and ir_store.change_ir_path(base, change_id).is_file():
+        try:
+            cidoc = json.loads(ir_store.change_ir_path(base, change_id).read_text(encoding="utf-8"))
+            raw_ds = cidoc.get("design_source")
+            if isinstance(raw_ds, dict):
+                ds = raw_ds
+            for p in cidoc.get("pages") or []:
+                if isinstance(p, dict) and p.get("id"):
+                    entry: dict[str, Any] = {"id": str(p["id"])}
+                    for k in ("route", "title", "prototype_ref", "layout_regions", "states", "tokens_ref"):
+                        if p.get(k):
+                            entry[k] = p[k]
+                    pages_summary.append(entry)
+        except Exception:
+            ds = None
+            pages_summary = []
+
+    if stage.code in ("07", "08", "09") and has_frontend_ui:
+        if ds:
+            bundle["design_source"] = ds
+        if pages_summary:
+            bundle["pages"] = pages_summary
+
     if stage.code == "06" and has_frontend_ui:
-        ds: dict[str, Any] | None = None
-        if change_id and ir_store.change_ir_path(base, change_id).is_file():
-            try:
-                cidoc = json.loads(ir_store.change_ir_path(base, change_id).read_text(encoding="utf-8"))
-                raw_ds = cidoc.get("design_source")
-                if isinstance(raw_ds, dict):
-                    ds = raw_ds
-            except Exception:
-                ds = None
         cid_hint = change_id or "<change-id>"
         mode = str((ds or {}).get("mode") or "").strip().lower().replace("_", "-")
+        ref = str((ds or {}).get("reference") or "").strip()
         if mode not in ir_store.PROTOTYPE_SOURCES:
             bundle["preflight_warning"] = (
-                "Stage 06 requires confirming prototype source with the user before auditing: "
+                "Stage 06 requires confirming prototype source and reference with the user before auditing: "
                 "(1) ask whether the prototype is user-provided (`user-provided`) or generated (`generated`); "
                 "(2) if generated, continue asking whether to use an MCP tool (`mcp`, and which MCP server) "
-                "or HTML generation (`html`). "
+                "or HTML generation (`html`); "
+                "(3) confirm the concrete prototype `reference` (local path, URL, or design frame ID). "
                 f"Record the answer via `digoo workflow set-design-source --change-id {cid_hint} "
-                "--mode <user-provided|generated> [--generator <mcp|html> [--mcp-server <name>]]`."
+                "--mode <user-provided|generated> [--generator <mcp|html> [--mcp-server <name>]] "
+                "--reference <path-or-uri>`."
             )
-        elif mode == "generated":
-            gen = str((ds or {}).get("generator") or "").strip().lower().replace("_", "-")
-            if gen not in ir_store.PROTOTYPE_GENERATORS:
-                bundle["preflight_warning"] = (
-                    "Prototype mode is `generated` but generator is UNCONFIRMED. "
-                    "Ask the user whether to generate the prototype using an MCP tool (`mcp`, and which MCP server) "
-                    "or HTML generation (`html`), then run "
-                    f"`digoo workflow set-design-source --change-id {cid_hint} --mode generated "
-                    "--generator <mcp|html> [--mcp-server <name>]`."
-                )
-            elif gen == "mcp" and not str((ds or {}).get("mcp_server") or "").strip():
-                bundle["preflight_warning"] = (
-                    "Prototype generator is `mcp` but `mcp_server` is UNCONFIRMED. "
-                    "Ask the user which MCP server/tool to use, then run "
-                    f"`digoo workflow set-design-source --change-id {cid_hint} --mode generated "
-                    "--generator mcp --mcp-server <name>`."
-                )
+        elif mode == "generated" and str((ds or {}).get("generator") or "").strip().lower().replace("_", "-") not in ir_store.PROTOTYPE_GENERATORS:
+            bundle["preflight_warning"] = (
+                "Prototype mode is `generated` but generator is UNCONFIRMED. "
+                "Ask the user whether to generate the prototype using an MCP tool (`mcp`, and which MCP server) "
+                "or HTML generation (`html`), then run "
+                f"`digoo workflow set-design-source --change-id {cid_hint} --mode generated "
+                "--generator <mcp|html> [--mcp-server <name>] --reference <path-or-uri>`."
+            )
+        elif (
+            mode == "generated"
+            and str((ds or {}).get("generator") or "").strip().lower().replace("_", "-") == "mcp"
+            and not str((ds or {}).get("mcp_server") or "").strip()
+        ):
+            bundle["preflight_warning"] = (
+                "Prototype generator is `mcp` but `mcp_server` is UNCONFIRMED. "
+                "Ask the user which MCP server/tool to use, then run "
+                f"`digoo workflow set-design-source --change-id {cid_hint} --mode generated "
+                "--generator mcp --mcp-server <name> --reference <path-or-uri>`."
+            )
+        elif not ref:
+            bundle["preflight_warning"] = (
+                "Prototype `design_source.reference` is UNCONFIRMED. "
+                "Provide the existing local prototype file path, URL, or design frame ID via "
+                f"`digoo workflow set-design-source --change-id {cid_hint} --mode {mode} "
+                "--reference <path-or-uri>` (plus --generator/--mcp-server when mode=generated)."
+            )
 
     if extract_ids:
         bundle["ir_slice"] = ir_store.query_ir_by_ids(base, extract_ids, change_id=change_id)
@@ -175,6 +203,20 @@ def format_stage_context_text(bundle: dict[str, Any]) -> str:
     if "has_frontend_ui" in bundle:
         api_part = f" API={str(bundle['has_api']).lower()}" if "has_api" in bundle else ""
         lines.append(f"FRONTEND_UI={str(bundle['has_frontend_ui']).lower()}{api_part}")
+    if bundle.get("design_source"):
+        ds = bundle["design_source"]
+        ds_parts = [str(ds.get("mode") or "")]
+        if ds.get("generator"):
+            ds_parts.append(str(ds["generator"]))
+        if ds.get("mcp_server"):
+            ds_parts.append(f"mcp={ds['mcp_server']}")
+        if ds.get("reference"):
+            ds_parts.append(f"ref={ds['reference']}")
+        lines.append(f"DESIGN_SOURCE={' '.join(p for p in ds_parts if p)}")
+    if bundle.get("pages"):
+        page_ids = [str(p.get("id") or "") for p in bundle["pages"] if p.get("id")]
+        if page_ids:
+            lines.append(f"PAGES={', '.join(page_ids)}")
     if bundle.get("preflight_warning"):
         lines.append(f"PREFLIGHT_WARNING={bundle['preflight_warning']}")
     lines.append("INPUTS:")

@@ -127,13 +127,16 @@ class WorkflowSpec:
             "",
             "## Adaptive Tracks",
             "",
-            "| Track | AC Budget | Project Stages | Change Stages |",
-            "|---|---:|---|---|",
+            "| Track | AC Budget | Max Pages | Max UI Actions | Max Files | Project Stages | Change Stages |",
+            "|---|---:|---:|---:|---:|---|---|",
         ]
         for tid, track in self.tracks.items():
             proj = " -> ".join(self.stages_by_id[s].code for s in track.project_stages)
             chg = " -> ".join(self.stages_by_id[s].code for s in track.change_stages)
-            lines.append(f"| `{tid}` | {track.ac_budget} | {proj} | {chg} |")
+            lines.append(
+                f"| `{tid}` | {track.ac_budget} | {track.max_pages or '-'} | "
+                f"{track.max_ui_actions or '-'} | {track.max_changed_files or '-'} | {proj} | {chg} |"
+            )
 
         lines.extend(
             [
@@ -306,6 +309,9 @@ def load_workflow_spec() -> WorkflowSpec:
             project_stages=tuple(str(s) for s in cfg.get("project_stages") or []),
             change_stages=tuple(str(s) for s in cfg.get("change_stages") or []),
             ac_budget=int(cfg.get("ac_budget", 30)),
+            max_pages=int(cfg.get("max_pages", 0)),
+            max_ui_actions=int(cfg.get("max_ui_actions", 0)),
+            max_changed_files=int(cfg.get("max_changed_files", 0)),
         )
 
     stages_tuple = tuple(stages)

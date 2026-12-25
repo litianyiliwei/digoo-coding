@@ -385,15 +385,18 @@ def _cmd_ci_check(args: argparse.Namespace) -> int:
                 completed = set(lane.get("completed_steps") or [])
                 phase = "design" if "07-detailed-design" in completed or lane.get("current_step") != "05-feature-spec" else "requirements"
                 spec = load_workflow_spec()
-                budget = spec.track(str(cdoc.get("track") or "full")).ac_budget
+                track_spec = spec.track(str(cdoc.get("track") or "full"))
+                has_ui = ir_store.change_has_frontend_ui(root, cid)
                 errors.extend(
                     d.message
                     for d in ir_store.validate_change_ir(
                         root,
                         cid,
                         phase=phase,
-                        ac_budget=budget,
-                        has_frontend_ui=ir_store.change_has_frontend_ui(root, cid),
+                        ac_budget=track_spec.ac_budget,
+                        max_pages=track_spec.max_pages,
+                        max_ui_actions=track_spec.max_ui_actions,
+                        has_frontend_ui=has_ui,
                     )
                     if d.severity == Severity.ERROR
                 )
@@ -571,7 +574,7 @@ def build_parser() -> argparse.ArgumentParser:
     w_ds.add_argument("--mode", required=True, help="user-provided | generated")
     w_ds.add_argument("--generator", default="", help="Required when --mode=generated: mcp | html")
     w_ds.add_argument("--mcp-server", default="", help="Required when --generator=mcp: MCP server/tool name")
-    w_ds.add_argument("--reference", default="", help="Optional prototype path, URL, or provenance note")
+    w_ds.add_argument("--reference", default="", help="Prototype file path, URL, or design frame ID (required for Stage 06)")
 
     sp_wf.add_parser("freeze-baseline")
 

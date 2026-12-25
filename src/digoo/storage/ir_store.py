@@ -29,7 +29,21 @@ BOUNDARY_MODES = frozenset({"TOLERANT_READER", "FAIL_FAST"})
 LAYOUT_STRATEGIES = frozenset({"footprint", "module-packages", "none"})
 PROTOTYPE_SOURCES = frozenset({"user-provided", "generated"})
 PROTOTYPE_GENERATORS = frozenset({"mcp", "html"})
+TEST_LEVELS = frozenset({"unit", "integration", "component", "e2e"})
+TEST_POLARITIES = frozenset({"positive", "negative"})
+INITIAL_STATE_HINTS = frozenset({"initial", "default", "idle", "loading", "init", "empty"})
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|PENDING|REPLACE_WITH_[A-Z0-9_]+)\b")
+
+
+def action_operations(action: dict[str, Any]) -> list[str]:
+    """Return ordered API operationIds declared by a UI action (`operation_sequence` or `operation_id`)."""
+    seq = action.get("operation_sequence")
+    if isinstance(seq, list):
+        ops = [str(x).strip() for x in seq if str(x).strip()]
+        if ops:
+            return ops
+    op_id = str(action.get("operation_id") or "").strip()
+    return [op_id] if op_id else []
 
 
 def domain_ir_path(root: Path) -> Path:
@@ -487,23 +501,38 @@ def validate_governance_ir(root: Path) -> list[Diagnostic]:
     return diags
 
 
+_EXTERNAL_REF_PREFIXES = ("figma:", "mcp:", "sketch:", "mastergo:", "pixso:", "lanhu:", "stitch:", "url:")
+
+
+def is_external_design_ref(reference: str) -> bool:
+    """Return True when `reference` is a URI/external design handle rather than a local workspace path."""
+    ref = str(reference or "").strip()
+    if not ref:
+        return False
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", ref):
+        return True
+    return ref.lower().startswith(_EXTERNAL_REF_PREFIXES)
+
+
 def validate_design_source(
     design_source: Any,
     *,
     rel: str,
+    root: Path | None = None,
     required: bool = False,
 ) -> list[Diagnostic]:
     """Validate Stage 06 prototype provenance decision when a Change involves frontend page development.
 
-    Required two-step decision:
+    Required decision:
       1. `mode`: `user-provided` or `generated`
       2. When `mode == "generated"`: `generator` must be `mcp` (with non-empty `mcp_server`) or `html`
+      3. When `required=True`: non-empty `reference` (local file path must exist when `root` is supplied)
     """
     fix_all = (
         "Ask the user whether the prototype is user-provided or generated; "
         "if generated, ask whether to use an MCP tool (and which MCP server) or HTML generation, "
         "then run `digoo workflow set-design-source --change-id <cid> --mode <mode> "
-        "[--generator <mcp|html> [--mcp-server <name>]]`."
+        "[--generator <mcp|html> [--mcp-server <name>]] --reference <path-or-uri>`."
     )
     if design_source is None:
         if required:
@@ -567,6 +596,29 @@ def validate_design_source(
                     fix_hint="Ask the user which MCP server/tool should generate the prototype.",
                 )
             )
+    ref = str(design_source.get("reference") or "").strip()
+    if required and not ref:
+        diags.append(
+            Diagnostic(
+                "IR_DESIGN_SOURCE_REF_MISSING",
+                Severity.ERROR,
+                "design_source.reference is required when the Change involves frontend page development (prototype path, URL, or design frame ID).",
+                path=rel,
+                fix_hint="Pass --reference <path-or-uri> to `digoo workflow set-design-source`.",
+            )
+        )
+    elif ref and root is not None and not is_external_design_ref(ref):
+        target_part = ref.split("#", 1)[0].split("?", 1)[0]
+        if target_part and not (Path(root) / target_part).exists():
+            diags.append(
+                Diagnostic(
+                    "IR_DESIGN_SOURCE_REF_NOT_FOUND",
+                    Severity.ERROR,
+                    f"design_source.reference local path does not exist: {ref!r}.",
+                    path=rel,
+                    fix_hint="Verify the prototype file exists in the repository or use an external URI (e.g. https://, figma://, mcp://).",
+                )
+            )
     return diags
 
 
@@ -583,7 +635,7 @@ def validate_change_design_source(root: Path, change_id: str, *, required: bool 
         doc = _load_json_dict(path)
     except IRValidationError as exc:
         return [Diagnostic("IR_CHANGE_PARSE", Severity.ERROR, str(exc), path=rel)]
-    return validate_design_source(doc.get("design_source"), rel=rel, required=required)
+    return validate_design_source(doc.get("design_source"), rel=rel, root=root, required=required)
 
 
 def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
@@ -606,6 +658,30 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
         if pid in page_ids:
             diags.append(Diagnostic("IR_PAGE_DUP", Severity.ERROR, f"Duplicate page id: {pid!r}", path=rel))
         page_ids.add(pid)
+        for str_key in ("prototype_ref", "tokens_ref", "component_path"):
+            if str_key in p and p[str_key] is not None:
+                val = p[str_key]
+                if not isinstance(val, str) or not val.strip():
+                    diags.append(
+                        Diagnostic(
+                            "IR_PAGE_FIELD_INVALID",
+                            Severity.ERROR,
+                            f"page {pid} field '{str_key}' must be a non-empty string when provided.",
+                            path=rel,
+                        )
+                    )
+        for list_key in ("layout_regions", "states"):
+            if list_key in p and p[list_key] is not None:
+                val = p[list_key]
+                if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
+                    diags.append(
+                        Diagnostic(
+                            "IR_PAGE_FIELD_INVALID",
+                            Severity.ERROR,
+                            f"page {pid} field '{list_key}' must be a list of non-empty strings when provided.",
+                            path=rel,
+                        )
+                    )
     actions = [a for a in (doc.get("ui_actions") or []) if isinstance(a, dict)]
     if not pages:
         diags.append(Diagnostic("IR_PAGES_EMPTY", Severity.ERROR, "Frontend UI Change must declare pages[]", path=rel))
@@ -645,17 +721,40 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
             )
         if str(a.get("element_type") or "").lower() == "lifecycle" and pid:
             lifecycle_pages.add(pid)
-        op_id = str(a.get("operation_id") or "").strip()
-        if op_id and known_ops is not None and op_id not in known_ops:
-            diags.append(
-                Diagnostic(
-                    "IR_UI_ACTION_OP_REF",
-                    Severity.ERROR,
-                    f"ui_action {aid or '?'} references unknown OpenAPI operationId {op_id!r}",
-                    path=rel,
-                    fix_hint=f"Declare operationId `{op_id}` in OpenAPI or fix ui_actions[].operation_id.",
+        for str_key in ("label", "pre_state", "post_state", "navigates_to"):
+            if str_key in a and a[str_key] is not None:
+                val = a[str_key]
+                if not isinstance(val, str) or not val.strip():
+                    diags.append(
+                        Diagnostic(
+                            "IR_UI_ACTION_FIELD_INVALID",
+                            Severity.ERROR,
+                            f"ui_action {aid or '?'} field '{str_key}' must be a non-empty string when provided.",
+                            path=rel,
+                        )
+                    )
+        if "operation_sequence" in a and a["operation_sequence"] is not None:
+            raw_seq = a["operation_sequence"]
+            if not isinstance(raw_seq, list) or not all(isinstance(x, str) and x.strip() for x in raw_seq):
+                diags.append(
+                    Diagnostic(
+                        "IR_UI_ACTION_FIELD_INVALID",
+                        Severity.ERROR,
+                        f"ui_action {aid or '?'} field 'operation_sequence' must be a list of non-empty strings.",
+                        path=rel,
+                    )
                 )
-            )
+        for op_id in action_operations(a):
+            if known_ops is not None and op_id not in known_ops:
+                diags.append(
+                    Diagnostic(
+                        "IR_UI_ACTION_OP_REF",
+                        Severity.ERROR,
+                        f"ui_action {aid or '?'} references unknown OpenAPI operationId {op_id!r}",
+                        path=rel,
+                        fix_hint=f"Declare operationId `{op_id}` in OpenAPI or fix ui_actions[].operation_id/operation_sequence.",
+                    )
+                )
 
     for pid in sorted(page_ids - lifecycle_pages):
         diags.append(
@@ -670,12 +769,321 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
     return diags
 
 
+def _resolve_nav_page(nav_target: str, page_ids: set[str], route_to_page: dict[str, str]) -> str:
+    tok = str(nav_target or "").strip()
+    if not tok:
+        return ""
+    if tok in page_ids:
+        return tok
+    if tok in route_to_page:
+        return route_to_page[tok]
+    return ""
+
+
+def _is_ordered_subsequence(expected: list[str], actual: list[str]) -> bool:
+    it = iter(actual)
+    return all(item in it for item in expected)
+
+
+def validate_journey_reachability(root: Path, change_id: str) -> list[Diagnostic]:
+    """Validate Stage 07 user_journeys[], orchestration alignment, state reachability, and positive UI test coverage."""
+    cid = validate_change_id(change_id)
+    path = change_ir_path(root, cid)
+    rel = f"{IR_CHANGES_DIR_REL}/{cid}.json"
+    if not path.is_file():
+        return [Diagnostic("IR_CHANGE_MISSING", Severity.ERROR, f"Missing Change IR: {rel}", path=rel)]
+    try:
+        doc = _load_json_dict(path)
+    except IRValidationError as exc:
+        return [Diagnostic("IR_CHANGE_PARSE", Severity.ERROR, str(exc), path=rel)]
+
+    diags: list[Diagnostic] = []
+    pages = [p for p in (doc.get("pages") or []) if isinstance(p, dict) and p.get("id")]
+    page_by_id = {str(p["id"]).strip(): p for p in pages}
+    page_ids = set(page_by_id)
+    route_to_page = {
+        str(p["route"]).strip(): str(p["id"]).strip()
+        for p in pages
+        if str(p.get("route") or "").strip()
+    }
+
+    actions = [a for a in (doc.get("ui_actions") or []) if isinstance(a, dict)]
+    action_by_id = {str(a["id"]).strip(): a for a in actions if str(a.get("id") or "").strip()}
+    ac_ids = {str(ac["id"]).strip() for ac in (doc.get("acceptance_criteria") or []) if isinstance(ac, dict) and ac.get("id")}
+    tcs = [t for t in (doc.get("test_cases") or []) if isinstance(t, dict)]
+    tc_by_id = {str(t["id"]).strip(): t for t in tcs if str(t.get("id") or "").strip()}
+
+    known_flows: set[str] | None = None
+    if domain_ir_path(root).is_file():
+        try:
+            dom = _load_json_dict(domain_ir_path(root))
+            known_flows = {str(fl.get("id")).strip() for fl in (dom.get("flows") or []) if isinstance(fl, dict) and fl.get("id")}
+        except IRValidationError:
+            known_flows = None
+
+    # 1. Page-local action precondition state reachability check
+    for pid, pdoc in sorted(page_by_id.items()):
+        page_actions = [a for a in actions if str(a.get("page_id") or "").strip() == pid]
+        initial_states = set(INITIAL_STATE_HINTS)
+        raw_states = [str(s).strip() for s in (pdoc.get("states") or []) if str(s).strip()]
+        if raw_states:
+            initial_states.add(raw_states[0])
+        for a in page_actions:
+            if str(a.get("element_type") or "").lower() == "lifecycle":
+                ps = str(a.get("post_state") or "").strip()
+                if ps:
+                    initial_states.add(ps)
+
+        for a in page_actions:
+            aid = str(a.get("id") or a.get("element_id") or "?").strip()
+            pre = str(a.get("pre_state") or "").strip()
+            if not pre or pre in initial_states:
+                continue
+            producers = [
+                cand for cand in page_actions
+                if str(cand.get("post_state") or "").strip() == pre
+                and str(cand.get("id") or "").strip() != str(a.get("id") or "").strip()
+            ]
+            if not producers:
+                diags.append(
+                    Diagnostic(
+                        "IR_ACTION_UNREACHABLE_STATE",
+                        Severity.ERROR,
+                        f"ui_action {aid!r} on {pid} requires pre_state {pre!r}, but no action on {pid} produces post_state {pre!r}.",
+                        path=rel,
+                        fix_hint=f"Declare an action producing post_state={pre!r} on {pid}, combine via operation_sequence[], or align pre_state.",
+                    )
+                )
+            else:
+                navs_away = []
+                for prod in producers:
+                    nav_raw = str(prod.get("navigates_to") or "").strip()
+                    if not nav_raw:
+                        navs_away = []
+                        break
+                    resolved_nav = _resolve_nav_page(nav_raw, page_ids, route_to_page)
+                    if resolved_nav == pid or nav_raw == str(pdoc.get("route") or "").strip():
+                        navs_away = []
+                        break
+                    navs_away.append(str(prod.get("id") or prod.get("handler") or "?"))
+                if navs_away:
+                    diags.append(
+                        Diagnostic(
+                            "IR_ACTION_UNREACHABLE_STATE",
+                            Severity.ERROR,
+                            f"ui_action {aid!r} on {pid} requires pre_state {pre!r}, but every producer ({', '.join(navs_away)}) immediately navigates away from {pid}.",
+                            path=rel,
+                            fix_hint="Orchestrate follow-up API inside the producer's operation_sequence[], delay navigation, or move the action to the destination page.",
+                        )
+                    )
+
+    # 2. User journeys validation
+    journeys = [j for j in (doc.get("user_journeys") or []) if isinstance(j, dict)]
+    if not journeys:
+        diags.append(
+            Diagnostic(
+                "IR_JOURNEYS_EMPTY",
+                Severity.ERROR,
+                "Frontend UI Change must declare at least one user journey in user_journeys[] (JRN-001...).",
+                path=rel,
+                fix_hint="Add user_journeys[] describing end-to-end user clicks, expected_api_calls, expected_terminal_state, and verified_by_tc_ids.",
+            )
+        )
+        return diags
+
+    seen_journeys: set[str] = set()
+    for j in journeys:
+        jid = str(j.get("id") or "").strip()
+        if not jid or jid in seen_journeys:
+            diags.append(Diagnostic("IR_JOURNEY_ID", Severity.ERROR, f"Invalid/duplicate user_journey id: {jid!r}", path=rel))
+            continue
+        seen_journeys.add(jid)
+
+        if not str(j.get("title") or "").strip():
+            diags.append(Diagnostic("IR_JOURNEY_TITLE", Severity.ERROR, f"user_journey {jid!r} requires non-empty title", path=rel))
+        if not str(j.get("expected_terminal_state") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "IR_JOURNEY_TERMINAL_MISSING",
+                    Severity.ERROR,
+                    f"user_journey {jid!r} requires non-empty expected_terminal_state",
+                    path=rel,
+                )
+            )
+        flow_ref = str(j.get("flow_ref") or "").strip()
+        if flow_ref and known_flows is not None and flow_ref not in known_flows:
+            diags.append(
+                Diagnostic(
+                    "IR_JOURNEY_FLOW_REF",
+                    Severity.ERROR,
+                    f"user_journey {jid!r} references unknown domain flow {flow_ref!r}",
+                    path=rel,
+                )
+            )
+        for acid in j.get("ac_ids") or []:
+            if ac_ids and str(acid).strip() not in ac_ids:
+                diags.append(
+                    Diagnostic(
+                        "IR_JOURNEY_AC_REF",
+                        Severity.ERROR,
+                        f"user_journey {jid!r} references unknown AC {acid!r}",
+                        path=rel,
+                    )
+                )
+
+        entry_page = str(j.get("entry_page") or "").strip()
+        if not entry_page or (page_ids and entry_page not in page_ids):
+            diags.append(
+                Diagnostic(
+                    "IR_JOURNEY_ENTRY_PAGE",
+                    Severity.ERROR,
+                    f"user_journey {jid!r} has invalid entry_page {entry_page!r}",
+                    path=rel,
+                )
+            )
+
+        steps = j.get("steps") or []
+        if not isinstance(steps, list) or not steps:
+            diags.append(
+                Diagnostic("IR_JOURNEY_STEPS_EMPTY", Severity.ERROR, f"user_journey {jid!r} must declare non-empty steps[]", path=rel)
+            )
+        else:
+            max_clicks = j.get("max_user_clicks")
+            if isinstance(max_clicks, int) and max_clicks > 0 and len(steps) > max_clicks:
+                diags.append(
+                    Diagnostic(
+                        "IR_JOURNEY_CLICK_BUDGET",
+                        Severity.ERROR,
+                        f"user_journey {jid!r} has {len(steps)} step(s) exceeding max_user_clicks ({max_clicks}).",
+                        path=rel,
+                        fix_hint="Combine sequential backend calls in one action's operation_sequence[] or document an approved ux_deviations[] entry.",
+                    )
+                )
+
+            cur_page = entry_page
+            for idx, st in enumerate(steps, start=1):
+                if not isinstance(st, dict):
+                    diags.append(Diagnostic("IR_JOURNEY_STEP_FORMAT", Severity.ERROR, f"{jid} step {idx} must be an object", path=rel))
+                    continue
+                spage = str(st.get("page_id") or "").strip()
+                if spage and page_ids and spage not in page_ids:
+                    diags.append(
+                        Diagnostic("IR_JOURNEY_STEP_PAGE_REF", Severity.ERROR, f"{jid} step {idx} references unknown page_id {spage!r}", path=rel)
+                    )
+                elif spage and cur_page and spage != cur_page:
+                    diags.append(
+                        Diagnostic(
+                            "IR_JOURNEY_PAGE_DISCONNECT",
+                            Severity.ERROR,
+                            f"{jid} step {idx} expects page {spage!r}, but previous step ended on {cur_page!r}.",
+                            path=rel,
+                            fix_hint="Align step.page_id with previous step's navigates_to / next_page or combine actions.",
+                        )
+                    )
+
+                act_id = str(st.get("trigger_action_id") or "").strip()
+                act = action_by_id.get(act_id)
+                if not act_id or act is None:
+                    diags.append(
+                        Diagnostic(
+                            "IR_JOURNEY_ACTION_REF",
+                            Severity.ERROR,
+                            f"{jid} step {idx} references unknown trigger_action_id {act_id!r}",
+                            path=rel,
+                        )
+                    )
+                    continue
+
+                act_page = str(act.get("page_id") or "").strip()
+                effective_step_page = spage or cur_page
+                if effective_step_page and act_page and act_page != effective_step_page:
+                    diags.append(
+                        Diagnostic(
+                            "IR_JOURNEY_PAGE_DISCONNECT",
+                            Severity.ERROR,
+                            f"{jid} step {idx} triggers {act_id!r} (belongs to {act_page}) while user is on {effective_step_page}.",
+                            path=rel,
+                        )
+                    )
+
+                expected_calls = [str(x).strip() for x in (st.get("expected_api_calls") or []) if str(x).strip()]
+                if expected_calls:
+                    actual_ops = action_operations(act)
+                    if not _is_ordered_subsequence(expected_calls, actual_ops):
+                        diags.append(
+                            Diagnostic(
+                                "IR_JOURNEY_ORCHESTRATION_GAP",
+                                Severity.ERROR,
+                                f"{jid} step {idx} ({act_id}) expects API sequence {expected_calls}, but action declares {actual_ops}.",
+                                path=rel,
+                                fix_hint=f"Set ui_actions[{act_id}].operation_sequence = {expected_calls!r} so one click drives the full orchestration.",
+                            )
+                        )
+
+                act_nav_raw = str(act.get("navigates_to") or "").strip()
+                act_nav_page = _resolve_nav_page(act_nav_raw, page_ids, route_to_page)
+                step_next_page = str(st.get("next_page") or "").strip()
+                if step_next_page and page_ids and step_next_page not in page_ids:
+                    diags.append(
+                        Diagnostic("IR_JOURNEY_STEP_PAGE_REF", Severity.ERROR, f"{jid} step {idx} has unknown next_page {step_next_page!r}", path=rel)
+                    )
+                elif step_next_page and act_nav_page and step_next_page != act_nav_page:
+                    diags.append(
+                        Diagnostic(
+                            "IR_JOURNEY_NAV_CONFLICT",
+                            Severity.ERROR,
+                            f"{jid} step {idx} expects next_page={step_next_page!r}, but action {act_id!r} navigates_to {act_nav_page!r}.",
+                            path=rel,
+                        )
+                    )
+                if step_next_page:
+                    cur_page = step_next_page
+                elif act_nav_page:
+                    cur_page = act_nav_page
+                elif spage:
+                    cur_page = spage
+
+        # 3. Positive component/e2e behavioral test requirement per journey
+        v_tcs = [str(x).strip() for x in (j.get("verified_by_tc_ids") or []) if str(x).strip()]
+        has_positive_ui_tc = False
+        for tcid in v_tcs:
+            tc = tc_by_id.get(tcid)
+            if tc is None:
+                diags.append(
+                    Diagnostic(
+                        "IR_JOURNEY_TC_REF",
+                        Severity.ERROR,
+                        f"user_journey {jid!r} references unknown test_case {tcid!r}",
+                        path=rel,
+                    )
+                )
+                continue
+            lvl = str(tc.get("level") or "unit").strip().lower()
+            pol = str(tc.get("polarity") or "positive").strip().lower()
+            if lvl in ("component", "e2e") and pol != "negative":
+                has_positive_ui_tc = True
+        if not has_positive_ui_tc:
+            diags.append(
+                Diagnostic(
+                    "IR_JOURNEY_NO_POSITIVE_UI_TEST",
+                    Severity.ERROR,
+                    f"user_journey {jid!r} must be verified by at least one positive 'component' or 'e2e' test_case in verified_by_tc_ids[].",
+                    path=rel,
+                    fix_hint="Add a positive component/e2e test asserting user trigger, ordered API calls, and expected_terminal_state.",
+                )
+            )
+
+    return diags
+
+
 def validate_change_ir(
     root: Path,
     change_id: str,
     *,
     phase: str = "requirements",
     ac_budget: int = 30,
+    max_pages: int = 0,
+    max_ui_actions: int = 0,
     has_frontend_ui: bool = False,
     check_ui: bool = True,
 ) -> list[Diagnostic]:
@@ -870,7 +1278,7 @@ def validate_change_ir(
     impact_cls = impact.get("classification") if isinstance(impact, dict) else ""
 
     if doc.get("design_source") is not None:
-        diags.extend(validate_design_source(doc.get("design_source"), rel=rel, required=False))
+        diags.extend(validate_design_source(doc.get("design_source"), rel=rel, root=root, required=False))
 
     if phase == "design":
         # Shared-contract evolution check (writers/readers + Tolerant Reader vs Fail-Fast boundary)
@@ -987,10 +1395,88 @@ def validate_change_ir(
                     fix_hint="Add owned path globs (e.g. 'src/orders/**') to slice.owned",
                 )
             )
+        # UX deviations ledger check (forbid silent UX splitting from prototype)
+        for idx, uxd in enumerate(doc.get("ux_deviations") or [], start=1):
+            if not isinstance(uxd, dict):
+                diags.append(
+                    Diagnostic("IR_UX_DEVIATION_FORMAT", Severity.ERROR, f"ux_deviations[{idx}] must be an object", path=rel)
+                )
+                continue
+            uid = str(uxd.get("id") or f"UXD-{idx:03d}").strip()
+            for req_key in ("prototype_ref", "original_ux", "proposed_ux", "reason"):
+                if not str(uxd.get(req_key) or "").strip():
+                    diags.append(
+                        Diagnostic(
+                            "IR_UX_DEVIATION_INCOMPLETE",
+                            Severity.ERROR,
+                            f"ux_deviations[{uid}] requires non-empty {req_key}",
+                            path=rel,
+                        )
+                    )
+            if not str(uxd.get("approved_by") or "").strip():
+                diags.append(
+                    Diagnostic(
+                        "IR_UX_DEVIATION_UNAPPROVED",
+                        Severity.ERROR,
+                        f"ux_deviations[{uid}] is missing approved_by (cannot silently split or alter prototype UX).",
+                        path=rel,
+                        fix_hint="Confirm UX change with product/design owner and record approved_by, or keep prototype flow via operation_sequence[].",
+                    )
+                )
+
+        # Cognitive bandwidth budgets for pages and ui_actions
+        pages_list = [p for p in (doc.get("pages") or []) if isinstance(p, dict)]
+        actions_list = [a for a in (doc.get("ui_actions") or []) if isinstance(a, dict)]
+        if max_pages > 0 and len(pages_list) > max_pages and not str(doc.get("budget_exception") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "IR_PAGE_BUDGET",
+                    Severity.ERROR,
+                    f"{len(pages_list)} pages exceed track budget ({max_pages}); split Change by user journey or record budget_exception.",
+                    path=rel,
+                )
+            )
+        if max_ui_actions > 0 and len(actions_list) > max_ui_actions and not str(doc.get("budget_exception") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "IR_UI_ACTION_BUDGET",
+                    Severity.ERROR,
+                    f"{len(actions_list)} ui_actions exceed track budget ({max_ui_actions}); split Change by user journey or record budget_exception.",
+                    path=rel,
+                )
+            )
+
         tcs = doc.get("test_cases") or []
         if not tcs:
             diags.append(Diagnostic("IR_TESTS_EMPTY", Severity.ERROR, "Stage 07 requires test_cases covering ACs", path=rel))
         else:
+            for tc in tcs:
+                if not isinstance(tc, dict):
+                    continue
+                tid = str(tc.get("id") or "?")
+                if "level" in tc and tc["level"] is not None:
+                    lvl = str(tc["level"]).strip().lower()
+                    if lvl not in TEST_LEVELS:
+                        diags.append(
+                            Diagnostic(
+                                "IR_TEST_LEVEL_INVALID",
+                                Severity.ERROR,
+                                f"test_case {tid!r} has invalid level {tc['level']!r} (expected one of: {', '.join(sorted(TEST_LEVELS))}).",
+                                path=rel,
+                                fix_hint="Never label static gates/manual checks as test_case levels; use unit, integration, component, or e2e.",
+                            )
+                        )
+                if "polarity" in tc and tc["polarity"] is not None:
+                    pol = str(tc["polarity"]).strip().lower()
+                    if pol not in TEST_POLARITIES:
+                        diags.append(
+                            Diagnostic(
+                                "IR_TEST_POLARITY_INVALID",
+                                Severity.ERROR,
+                                f"test_case {tid!r} has invalid polarity {tc['polarity']!r} (expected 'positive' or 'negative').",
+                                path=rel,
+                            )
+                        )
             covered_acs = {
                 str(ref)
                 for tc in tcs
@@ -1010,6 +1496,7 @@ def validate_change_ir(
 
         if has_frontend_ui and check_ui:
             diags.extend(validate_ui_actions(root, cid))
+            diags.extend(validate_journey_reachability(root, cid))
 
     return diags
 
@@ -1043,7 +1530,7 @@ def query_ir_by_ids(root: Path, ids: list[str], *, change_id: str | None = None)
     if change_id and change_ir_path(root, change_id).is_file():
         ch = _load_json_dict(change_ir_path(root, change_id))
         src = f"{IR_CHANGES_DIR_REL}/{change_id}.json"
-        for bucket in ("acceptance_criteria", "pages", "ui_actions", "test_cases"):
+        for bucket in ("acceptance_criteria", "pages", "ui_actions", "user_journeys", "ux_deviations", "test_cases"):
             for item in ch.get(bucket) or []:
                 if isinstance(item, dict) and item.get("id"):
                     index[str(item["id"])] = {"source": src, "kind": bucket, "item": item}
@@ -1239,29 +1726,91 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
             if ds.get("reference"):
                 ds_desc = f"{ds_desc} — {ds['reference']}"
             des_lines.append(f"- **Design Source**: `{ds_desc}`")
+        pages_list = [p for p in (ch.get("pages") or []) if isinstance(p, dict) and p.get("id")]
+        if pages_list:
+            des_lines.extend([
+                "",
+                "## UI Structure & Prototype Mapping",
+                "",
+                "| Page | Route | Component | Title | Prototype Ref | Layout Regions | States | Tokens Ref |",
+                "|---|---|---|---|---|---|---|---|",
+            ])
+            for p in pages_list:
+                regions = ", ".join(str(x) for x in (p.get("layout_regions") or [])) or "-"
+                states = ", ".join(str(x) for x in (p.get("states") or [])) or "-"
+                des_lines.append(
+                    f"| `{p.get('id', '')}` | `{p.get('route') or '-'}` | `{p.get('component_path') or '-'}` | {p.get('title') or '-'} | "
+                    f"`{p.get('prototype_ref') or '-'}` | {regions} | {states} | `{p.get('tokens_ref') or '-'}` |"
+                )
         des_lines.extend([
             "",
             "## UI Actions",
             "",
-            "| ID | Page | Element | Type | Action | Handler | API Operation |",
-            "|---|---|---|---|---|---|---|",
+            "| ID | Page | Element | Label | Type | Action | Handler | API Ops | State (pre -> post) | Navigates To |",
+            "|---|---|---|---|---|---|---|---|---|---|",
         ])
         for act in ch.get("ui_actions") or []:
+            ops_str = " -> ".join(action_operations(act)) or "-"
+            pre = str(act.get("pre_state") or "").strip()
+            post = str(act.get("post_state") or "").strip()
+            state_str = f"{pre or '*'} -> {post or '-'}" if (pre or post) else "-"
             des_lines.append(
                 f"| `{act.get('id', '')}` | `{act.get('page_id', '')}` | `{act.get('element_id', '')}` | "
-                f"`{act.get('element_type', '')}` | `{act.get('action_type', '')}` | "
-                f"`{act.get('handler', '')}` | `{act.get('operation_id', '-')}` |"
+                f"{act.get('label') or '-'} | `{act.get('element_type', '')}` | `{act.get('action_type', '')}` | "
+                f"`{act.get('handler', '')}` | `{ops_str}` | `{state_str}` | `{act.get('navigates_to') or '-'}` |"
             )
+        if ch.get("user_journeys"):
+            action_map = {str(a.get("id") or ""): a for a in (ch.get("ui_actions") or []) if isinstance(a, dict)}
+            des_lines.extend([
+                "",
+                "## User Journeys",
+                "",
+                "| ID | Critical | Flow | Entry Page | Clicks | Trigger Actions | Expected API Sequence | Terminal State | Behavior Tests |",
+                "|---|---|---|---|---:|---|---|---|---|",
+            ])
+            for j in ch["user_journeys"]:
+                if not isinstance(j, dict):
+                    continue
+                steps = [s for s in (j.get("steps") or []) if isinstance(s, dict)]
+                trig_ids = [str(s.get("trigger_action_id") or "") for s in steps if s.get("trigger_action_id")]
+                api_seq: list[str] = []
+                for s in steps:
+                    if s.get("expected_api_calls"):
+                        api_seq.extend(str(x) for x in s["expected_api_calls"])
+                    elif s.get("trigger_action_id") in action_map:
+                        api_seq.extend(action_operations(action_map[s["trigger_action_id"]]))
+                des_lines.append(
+                    f"| `{j.get('id', '')}` | `{str(bool(j.get('critical'))).lower()}` | `{j.get('flow_ref') or '-'}` | "
+                    f"`{j.get('entry_page', '-')}` | {len(steps)} | {', '.join(trig_ids) or '-'} | "
+                    f"{' -> '.join(api_seq) or '-'} | `{j.get('expected_terminal_state', '-')}` | "
+                    f"{', '.join(str(x) for x in (j.get('verified_by_tc_ids') or [])) or '-'} |"
+                )
+        if ch.get("ux_deviations"):
+            des_lines.extend([
+                "",
+                "## UX Deviations",
+                "",
+                "| ID | Prototype Ref | Original UX | Proposed UX | Reason | Approved By |",
+                "|---|---|---|---|---|---|",
+            ])
+            for idx, uxd in enumerate(ch["ux_deviations"], start=1):
+                if not isinstance(uxd, dict):
+                    continue
+                des_lines.append(
+                    f"| `{uxd.get('id') or f'UXD-{idx:03d}'}` | `{uxd.get('prototype_ref', '-')}` | "
+                    f"{uxd.get('original_ux', '-')} | {uxd.get('proposed_ux', '-')} | "
+                    f"{uxd.get('reason', '-')} | `{uxd.get('approved_by') or 'UNAPPROVED'}` |"
+                )
         des_lines.extend(["", "## Field Mappings", "", "| API Field | DB Column / Source | DTO Field | UI Field |", "|---|---|---|---|"])
         for fm in ch.get("field_mappings") or []:
             des_lines.append(
                 f"| `{fm.get('api_field', '')}` | `{fm.get('db_column', '')}` | "
                 f"`{fm.get('dto_field', '')}` | `{fm.get('ui_field', '-')}` |"
             )
-        des_lines.extend(["", "## Test Cases", "", "| ID | ACs | Level | Summary |", "|---|---|---|---|"])
+        des_lines.extend(["", "## Test Cases", "", "| ID | ACs | Level | Polarity | Summary |", "|---|---|---|---|---|"])
         for tc in ch.get("test_cases") or []:
             des_lines.append(
-                f"| `{tc.get('id', '')}` | {', '.join(tc.get('ac_ids') or [])} | `{tc.get('level', 'unit')}` | {tc.get('summary', '')} |"
+                f"| `{tc.get('id', '')}` | {', '.join(tc.get('ac_ids') or [])} | `{tc.get('level', 'unit')}` | `{tc.get('polarity', 'positive')}` | {tc.get('summary', '')} |"
             )
         if ch.get("do_operations"):
             des_lines.extend(["", "## Data Object Operations", "", "| DO | C | R | U | D | Source | Destination | Events |", "|---|---|---|---|---|---|---|---|"])
@@ -1301,7 +1850,7 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
         if acs or ch.get("test_cases") or ch.get("ui_actions"):
             fallback_dos = ", ".join(ch.get("data_object_refs") or []) or "-"
             all_actions = [a for a in (ch.get("ui_actions") or []) if isinstance(a, dict)]
-            fallback_ui_ops = sorted({str(a.get("operation_id")) for a in all_actions if a.get("operation_id")})
+            fallback_ui_ops = sorted({op for a in all_actions for op in action_operations(a)})
             fallback_ui_ids = sorted({str(a.get("id")) for a in all_actions if a.get("id")})
             tr_lines = [
                 f"# Traceability Matrix: `{cid}`",
@@ -1324,7 +1873,7 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
                 else:
                     ui_ids = fallback_ui_ids
                 if explicit_ops or linked_actions:
-                    ui_ops = sorted(set(explicit_ops) | {str(a.get("operation_id")) for a in linked_actions if a.get("operation_id")})
+                    ui_ops = sorted(set(explicit_ops) | {op for a in linked_actions for op in action_operations(a)})
                 else:
                     ui_ops = fallback_ui_ops
                 matched_tcs = [str(t.get("id")) for t in tcs if aid in (t.get("ac_ids") or []) and t.get("id")]
@@ -1332,6 +1881,31 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
                     f"| `{aid}` | {ac_dos} | {', '.join(ui_ids) or '-'} | "
                     f"{', '.join(ui_ops) or '-'} | {', '.join(matched_tcs) or '-'} |"
                 )
+            if ch.get("user_journeys"):
+                action_map = {str(a.get("id") or ""): a for a in all_actions}
+                tr_lines.extend([
+                    "",
+                    "## User Journeys Traceability",
+                    "",
+                    "| Journey | Critical | Entry Page | Clicks | Trigger Actions | API Sequence | Terminal State | Behavior Tests |",
+                    "|---|---|---|---:|---|---|---|---|",
+                ])
+                for j in ch["user_journeys"]:
+                    if not isinstance(j, dict):
+                        continue
+                    steps = [s for s in (j.get("steps") or []) if isinstance(s, dict)]
+                    trig_ids = [str(s.get("trigger_action_id") or "") for s in steps if s.get("trigger_action_id")]
+                    api_seq: list[str] = []
+                    for s in steps:
+                        if s.get("expected_api_calls"):
+                            api_seq.extend(str(x) for x in s["expected_api_calls"])
+                        elif s.get("trigger_action_id") in action_map:
+                            api_seq.extend(action_operations(action_map[s["trigger_action_id"]]))
+                    tr_lines.append(
+                        f"| `{j.get('id', '')}` | `{str(bool(j.get('critical'))).lower()}` | `{j.get('entry_page', '-')}` | "
+                        f"{len(steps)} | {', '.join(trig_ids) or '-'} | {' -> '.join(api_seq) or '-'} | "
+                        f"`{j.get('expected_terminal_state', '-')}` | {', '.join(str(x) for x in (j.get('verified_by_tc_ids') or [])) or '-'} |"
+                    )
             tr_path = Path(root) / "changes" / cid / "traceability.md"
             tr_path.parent.mkdir(parents=True, exist_ok=True)
             tr_path.write_text("\n".join(tr_lines) + "\n", encoding="utf-8")
@@ -1363,6 +1937,8 @@ def scaffold_sample_change_ir(root: Path, change_id: str, *, track: str = "full"
                 "acceptance_criteria": [],
                 "pages": [],
                 "ui_actions": [],
+                "user_journeys": [],
+                "ux_deviations": [],
                 "field_mappings": [],
                 "slice": {"owned": [], "integration": []},
                 "test_cases": [],

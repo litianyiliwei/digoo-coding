@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.4.0 — 2026-12-25
+
+### Added
+
+- **Prototype Fidelity Closure (Stages 06 → 07 → 08 → 09)** — Required concrete `design_source.reference` (existing local path or external URI) via `digoo workflow set-design-source`; threaded `design_source`, `pages[]` (`prototype_ref`, `layout_regions`, `states`, `tokens_ref`), and `ui-audit.md` into Stages 07–09 context bundles and `design.md` `## UI Structure & Prototype Mapping`; made Stage 09 `visual-advisory` a strict blocking gate on `full` track requiring `visual-check.json` covering every `PAGE-00N` with zero unresolved drift (advisory on `standard`/`micro`).
+- **User Journeys, Multi-API Orchestration & UX Deviation Governance** — Extended Change IR with `pages[].component_path`, `ui_actions[]` (`label`, `operation_sequence[]`, `pre_state`, `post_state`, `navigates_to`), first-class `user_journeys[]` (`JRN-xxx`), and `ux_deviations[]` (`UXD-xxx`); added Stage 07 `journey-reachability` gate detecting unreachable precondition states (`IR_ACTION_UNREACHABLE_STATE`), page disconnects/nav conflicts, orchestration gaps, click budget overruns, unapproved UX splits (`IR_UX_DEVIATION_UNAPPROVED`), and journeys lacking positive `component`/`e2e` tests (`IR_JOURNEY_NO_POSITIVE_UI_TEST`); rendered `## User Journeys`, `## UX Deviations`, and `## User Journeys Traceability` in `design.md` and `traceability.md`.
+- **Layered Test Execution & Tamper-Proof Engine Receipts** — Extended `quality-gates.json` / `verify.py` to execute `component_test_cmd`, `e2e_cmd`, and `smoke_cmd` (`smoke_mode: health-only | journey`), parse Vitest JSON / Playwright JSON (including `attachments[]`) / JUnit XML with zero added dependencies, enforce frontend behavior test commands on `full`/`standard` UI Changes (`QG_FRONTEND_BEHAVIOR_CMD_MISSING`), and emit `diff_sha256`-pinned receipts (`test-execution-receipt.json` in Stage 08, `independent-test-receipt.json` in Stage 09).
+- **Anti-Substitution Gate & Stage 09 Journey Walkthrough** — Added `test-evidence-integrity` gate (Stages 08 & 09) blocking static/unit substitution for `component`/`e2e` (`TC_STATIC_SUBSTITUTION_FORBIDDEN`), hollow utils tests masquerading as component tests (`TC_COMPONENT_TEST_HOLLOW`), hollow E2E tests (`TC_E2E_TEST_HOLLOW`), receipt mismatches/drift, and missing `smoke_evidence` for critical journeys; bound `quality-tests` to Stage 09 and required `journey_checks[]` (`reachability_trace`, real `verified_by_test_file`, `PASS`) for frontend UI Changes.
+- **Component-Scoped UI Wiring & Unreachable-After-Nav Detection** — Upgraded `UIWiringAnalyzer` with `component_path` + 1-hop import scoping, template event binding check (`UI_HANDLER_UNBOUND_IN_TEMPLATE`), ordered `operation_sequence[]` call-site verification (`UI_ORCHESTRATION_STEP_MISSING`, `UI_ORCHESTRATION_ORDER_MISMATCH`), and `v-if` + immediate `router.push`/navigation dead-control detection (`UI_UNREACHABLE_AFTER_NAV`).
+- **Pluggable AST Backend (`[ast]` optional extra)** — Added `src/digoo/analyzers/ast_backend.py` supporting optional `tree-sitter` + `tree-sitter-javascript` / `tree-sitter-typescript` CST parsing with deterministic pure-stdlib fallback (string/template-literal aware call scanning), updated `pyproject.toml` `[ast]` extra, and surfaced AST backend & grammar status in `digoo doctor`.
+- **Browser Replay Evidence & Handoff Transparency** — Extended `visual-check.json` with `interactive_checks[]` validation (`browser_replay_required: true`, checking ordered `network_calls[]`, `observed_dom_state`, `trace_path`/`screenshot_path` existence, and `verdict`); added cognitive bandwidth budgets (`max_pages`, `max_ui_actions`, `max_changed_files` + `FOOTPRINT_SCOPE_BLOAT`); upgraded `handoff.py` to auto-render `## UX Deviations`, `## User Journeys`, `## Test Level Breakdown` (with 0-test warning), and `## Browser Replay Verification`.
+- **Tests** — Added `tests/test_ui_fidelity.py`, `tests/test_journey_and_behavior_gates.py`, and `tests/test_p2_ast_and_replay.py` (`45 passed`, `25` registered gates, `io_closure: OK`).
+
+### Changed
+
+- **Rules, Skills & CLI** — Updated `architect-analyst`, `builder`, `independent-verifier`, and `acceptor` skills plus bilingual rules (`rules_zh.md`, `rules_en.md`) to mandate vertical journey-sliced delivery, single-click orchestration over silent UX splitting, real `component`/`e2e` tests, Stage 09 independent test re-runs, and `interactive_checks[]`; updated `digoo ci-check` to enforce track page/action budgets.
+
 ## 4.3.0 — 2026-12-25
 
 ### Changed

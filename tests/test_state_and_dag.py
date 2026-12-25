@@ -73,16 +73,36 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
     dag.finish_stage(tmp_path, "07", change_id="order-crud", summary="Detailed design ready")
     dag.approve(tmp_path, "07", change_id="order-crud", approver="alice", transition=True)
 
-    # Stage 08 (write real wired frontend + builder evidence)
+    # Stage 08 (write real wired frontend + component test + builder evidence)
     write_text(
         tmp_path / "src/orders/OrderPage.vue",
         "<template><button @click='submitOrder'>Save</button></template>\n"
         "<script setup>\nconst loadOrders = () => ({ cropName, memo });\n"
         "const submitOrder = () => api.create({ cropName, memo });\n</script>\n",
     )
+    write_text(
+        tmp_path / "src/orders/__tests__/OrderPage.spec.ts",
+        "it('TC-001 submits order', async () => {\n"
+        "  const w = mount(OrderPage);\n"
+        "  await w.find('button').trigger('click');\n"
+        "});\n",
+    )
     write_json(
         tmp_path / "changes/order-crud/evidence/builder-verification.json",
-        {"builder_identity": "builder-bot", "verdict": "PASS"},
+        {
+            "builder_identity": "builder-bot",
+            "verdict": "PASS",
+            "tc_results": [
+                {
+                    "tc_id": "TC-001",
+                    "declared_level": "component",
+                    "executed_level": "component",
+                    "test_file": "src/orders/__tests__/OrderPage.spec.ts",
+                    "test_title": "TC-001 submits order",
+                    "status": "PASS",
+                }
+            ],
+        },
     )
     dag.finish_stage(tmp_path, "08", change_id="order-crud", summary="Implementation done")
     dag.approve(tmp_path, "08", change_id="order-crud", approver="alice", transition=True)
@@ -96,14 +116,30 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
     with pytest.raises(TransitionError, match="independent-verification"):
         dag.finish_stage(tmp_path, "09", change_id="order-crud", summary="Self review attempt")
 
-    # Independent reviewer != builder passes (with required test_runs on full track)
+    # Independent reviewer != builder passes (with required test_runs + journey_checks + visual-check.json on full track)
     write_json(
         tmp_path / "changes/order-crud/evidence/independent-verification.json",
         {
             "builder_identity": "builder-bot",
             "reviewer_identity": "verifier-agent",
             "verdict": "PASS",
-            "test_runs": [{"name": "pytest", "status": "PASS"}],
+            "test_runs": [{"name": "vitest-component", "status": "PASS"}],
+            "journey_checks": [
+                {
+                    "journey_id": "JRN-001",
+                    "reachability_trace": "PAGE-001 button always visible -> submitOrder -> createOrder -> ORDER_SAVED",
+                    "verified_by_test_file": "src/orders/__tests__/OrderPage.spec.ts",
+                    "verdict": "PASS",
+                }
+            ],
+        },
+    )
+    write_json(
+        tmp_path / "changes/order-crud/evidence/visual-check.json",
+        {
+            "prototype_ref": "figma://orders",
+            "overall_verdict": "PASS",
+            "checked_pages": [{"page_id": "PAGE-001", "verdict": "PASS", "mismatches": []}],
         },
     )
     dag.finish_stage(tmp_path, "09", change_id="order-crud", summary="Independent verify PASS")

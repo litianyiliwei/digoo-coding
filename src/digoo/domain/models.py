@@ -140,6 +140,9 @@ class TrackSpec:
     project_stages: tuple[str, ...]
     change_stages: tuple[str, ...]
     ac_budget: int = 30
+    max_pages: int = 0
+    max_ui_actions: int = 0
+    max_changed_files: int = 0
 
     @property
     def all_stages(self) -> tuple[str, ...]:

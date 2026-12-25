@@ -1,7 +1,6 @@
 """Pluggable CodeAnalyzer protocol, backend discovery, and shared source scanning."""
 from __future__ import annotations
 
-import importlib.util
 import re
 from pathlib import Path
 from typing import Protocol
@@ -43,10 +42,10 @@ class CodeAnalyzer(Protocol):
 
 
 def detect_ast_backend() -> str:
-    """Return 'tree-sitter' when optional AST backend is installed, else 'stdlib'."""
-    if importlib.util.find_spec("tree_sitter") is not None:
-        return "tree-sitter"
-    return "stdlib"
+    """Return 'tree-sitter' when optional AST backend + JS/TS grammar are installed, else 'stdlib'."""
+    from digoo.analyzers.ast_backend import ast_capabilities
+
+    return str(ast_capabilities()["active_backend"])
 
 
 def iter_source_files(root: Path, extensions: frozenset[str], *, src_roots: list[str] | None = None) -> list[Path]:

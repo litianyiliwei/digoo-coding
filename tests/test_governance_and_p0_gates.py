@@ -242,7 +242,10 @@ def test_stage06_frontend_ui_prototype_source_inquiry_and_gate(tmp_path: Path) -
     ch["design_source"] = {"mode": "generated"}
     write_json(ir_store.change_ir_path(tmp_path, cid), ch)
     assert "generator is UNCONFIRMED" in ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)["preflight_warning"]
-    assert {d.code for d in run_single_gate("ui-design-audit", ctx06).diagnostics} == {"IR_DESIGN_SOURCE_GENERATOR"}
+    assert {d.code for d in run_single_gate("ui-design-audit", ctx06).diagnostics} == {
+        "IR_DESIGN_SOURCE_GENERATOR",
+        "IR_DESIGN_SOURCE_REF_MISSING",
+    }
 
     # 3. mode=generated + generator=mcp without mcp_server -> TransitionError / preflight warning / gate FAIL
     with pytest.raises(TransitionError, match="mcp-server"):
@@ -250,16 +253,21 @@ def test_stage06_frontend_ui_prototype_source_inquiry_and_gate(tmp_path: Path) -
     ch["design_source"] = {"mode": "generated", "generator": "mcp"}
     write_json(ir_store.change_ir_path(tmp_path, cid), ch)
     assert "mcp_server" in ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)["preflight_warning"]
-    assert {d.code for d in run_single_gate("ui-design-audit", ctx06).diagnostics} == {"IR_DESIGN_SOURCE_MCP"}
+    assert {d.code for d in run_single_gate("ui-design-audit", ctx06).diagnostics} == {
+        "IR_DESIGN_SOURCE_MCP",
+        "IR_DESIGN_SOURCE_REF_MISSING",
+    }
 
-    # 4. All three valid decisions pass cleanly (and clear preflight_warning)
+    # 4. All three valid decisions pass cleanly (with required reference and existing local path)
     assert cli_main([
         "workflow", "--root", str(tmp_path), "set-design-source",
         "--change-id", cid, "--mode", "generated", "--generator", "mcp", "--mcp-server", "figma",
+        "--reference", "figma://file/proto-ui",
     ]) == 0
     assert "preflight_warning" not in ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)
     assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
 
+    write_text(tmp_path / "changes/proto-ui/design/mock.html", "<html><body>mock</body></html>\n")
     dag.set_design_source(tmp_path, cid, mode="generated", generator="html", reference="changes/proto-ui/design/mock.html")
     assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
     ir_store.render_markdown_views(tmp_path, change_id=cid)
