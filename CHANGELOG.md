@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.6.3 — 2026-12-29
+
+### Added
+
+- **OpenAPI Parameter Serialization & Enum Validation (`openapi.py`, `wiring.py`)** — Merged path-item and operation `parameters` (with `$ref` resolution and operation override) in `validate_openapi_contract()`; enforced explicit `style` and boolean `explode` on query array parameters (`OPENAPI_ARRAY_PARAM_STYLE_MISSING`), valid query `style` values (`OPENAPI_PARAM_STYLE_INVALID`), typed array parameter `items` (`OPENAPI_UNTYPED_PARAMETER`), and non-empty duplicate-free `enum` lists across parameters, `requestBody`, and `2xx` responses (`OPENAPI_INVALID_ENUM`); exposed `query` fields in operation metadata and included non-pagination business query filter parameters in `FieldConsistencyAnalyzer` (excluding common transport keys like `page`/`pageSize`/`sort`/`order`).
+- **Stage 07–09 Contract Spec, Skills, Rules & Tests** — Updated `workflow.spec.json`, `architect-analyst/SKILL.md`, `builder/SKILL.md`, `independent-verifier/SKILL.md`, `rules_zh.md`, and `rules_en.md` to freeze closed-set `enum` values and query array `style`/`explode` in Stage 07, keep a single source of truth with OpenAPI and return HTTP 400 Fail-Fast for unknown query keys/invalid enum values in Stage 08, and verify encoding parity and 400 rejections over real HTTP in Stage 09; added regression tests in `tests/test_openapi_parameters.py` (`68 passed`, `25` registered gates, `io_closure: OK`).
+
 ## 4.6.2 — 2026-12-29
 
 ### Changed

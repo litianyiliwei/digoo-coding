@@ -453,7 +453,7 @@
             "changes/<change-id>/api/openapi.yaml",
             "changes/<change-id>/api/openapi.yml"
           ],
-          "description": "Typed OpenAPI contract (JSON or YAML) with explicit 2xx response properties"
+          "description": "Typed OpenAPI contract (JSON or YAML) with explicit 2xx response properties, query array style/explode, and closed-set enums"
         }
       ],
       "gates": [
@@ -466,7 +466,8 @@
       ],
       "guidance": [
         "If this Change integrates external/third-party interfaces (or Stage 03 set external_interfaces_review.status='DEFERRED_TO_STAGE_07'), first inspect existing interface docs/SDKs/configs and communicate with the user to confirm interface docs, auth/credentials, sandbox availability, rate limits/error codes, and callbacks; record external_interfaces_review (status='CONFIRMED' with materials[] & Q&A, or status='NONE' with reason) plus external_interfaces[] (id, provider, test_double).",
-        "Define field-level OpenAPI 2xx schemas, bind every UI control + page-init lifecycle in IR ui_actions (use operation_sequence[] for single-click multi-API orchestration, plus pre_state/post_state/navigates_to), and declare Implementation Slice (owned/integration paths).",
+        "Define field-level OpenAPI 2xx schemas, declare closed-set `enum` values explicitly in OpenAPI (annotate dynamic dictionary/config sources instead of bare guesses), set explicit `style` and `explode` on every query array parameter (e.g. `style: \"form\"`, `explode: true`), and document Fail-Fast HTTP 400 behavior for unknown query keys and invalid enum values on live internal APIs.",
+        "Bind every UI control + page-init lifecycle in IR ui_actions (use operation_sequence[] for single-click multi-API orchestration, plus pre_state/post_state/navigates_to), and declare Implementation Slice (owned/integration paths).",
         "When has_frontend_ui is true, declare pages[].component_path and user_journeys[] covering positive component/e2e test cases, and never silently split prototype UX into extra clicks (record approved ux_deviations[] instead).",
         "Enumerate all repo-wide writers/readers for any shared DO/DF touched by this Change."
       ]
@@ -560,6 +561,7 @@
         "Implement vertically one user_journey (JRN-xxx) at a time: API + component + positive component/e2e behavior test -> green -> next JRN.",
         "Implement strictly within declared Implementation Slice paths (or record justified utility tweaks in footprint-delta.json for Stage 09 review).",
         "When `has_frontend_ui` is true, treat Stage 06 prototype HTML (`design_source.reference`, e.g. `changes/<change-id>/design/prototype.html`) as the authoritative input for DOM structure, CSS, copy, and all states (including non-primary/transient states such as loading/parsing/error); use `design.md` only for API/state-machine contracts and `ui-audit.md` for requirements alignment.",
+        "When `has_api` is true, keep a single source of truth with OpenAPI (prefer generating client requests/types or configuring one shared HTTP `paramsSerializer` aligned with OpenAPI `style`/`explode`), and reject unknown query keys and invalid enum values with HTTP 400 instead of silently ignoring them via manual request parsing.",
         "Never substitute static gates (ui-wiring/backend-wiring) for component/e2e tests; zero fake handlers, zero placeholder response literals, zero raw DB entities in controller contracts."
       ]
     },
@@ -678,7 +680,7 @@
         "Stage 09 MUST verify against a real environment (NO stub/mock/fake/in-memory verification, NO NOT_APPLICABLE bypass on full/standard): record verification_env ({mode: real|local-live|staging|sandbox|production-canary, used_stubs: false, target: '<real-env-target>', verified_services[]}) and external_interface_checks[] covering every declared external_interfaces[] entry; micro track stays lightweight when verification_env is omitted but still forbids any stub/mock markers.",
         "If external configuration is required and missing (environment URLs, sandbox/API credentials, env vars, test accounts, certificates, or callbacks), STOP immediately, clearly list the missing items (service, key/env var name, environment, purpose), communicate with the user, and ask the user to provide them; never guess/fabricate config, never fall back to stubs/mocks, and never write raw secrets into evidence JSON (record env var names or redacted references only).",
         "Check existing fixtures/seed scripts and Stage 07/08 test samples first; if necessary real-environment test data is missing or unusable (test account/role refs, pre-seeded entity IDs, upload/media samples, or sandbox test parameters), STOP and ask the user to provide desensitized test data (plus isolation/cleanup policy for write side effects). Optionally record test_data_status / test_data_sources[] in verification_env; never fake payloads or commit real sensitive data.",
-        "Independently re-run quality-tests (producing independent-test-receipt.json, with smoke_status cross-checked against independent-verification.json when smoke_cmd is configured), verify diff SHA-256, anti-substitution test receipts, shared-contract Tolerant Reader / Fail-Fast boundaries, and UI/backend wiring.",
+        "Independently re-run quality-tests (producing independent-test-receipt.json, with smoke_status cross-checked against independent-verification.json when smoke_cmd is configured), verify diff SHA-256, anti-substitution test receipts, shared-contract Tolerant Reader / Fail-Fast boundaries (including OpenAPI query array `style`/`explode` parity, HTTP 400 on unknown query keys and invalid enum values over real HTTP), and UI/backend wiring.",
         "When `has_frontend_ui` is true, trace every declared user_journey (JRN-xxx) from render guard -> click handler -> API sequence -> navigation timing -> terminal state in `journey_checks[]` citing real component/e2e test files.",
         "On `full` track with `has_frontend_ui: true`, verify every PAGE-00N (including non-primary/transient/error states present in the prototype) directly against Stage 06 prototype HTML (`design_source.reference`) and record `changes/<change-id>/evidence/visual-check.json` with zero unresolved drift (strict blocking gate)."
       ]

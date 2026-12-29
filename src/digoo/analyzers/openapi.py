@@ -8,6 +8,10 @@ from typing import Any
 from digoo.domain import Diagnostic, Severity
 
 ENVELOPE_FIELDS = frozenset({"code", "msg", "message", "ok", "success", "timestamp", "traceId", "requestId", "data"})
+QUERY_ENVELOPE_PARAMS = frozenset(
+    {"page", "pageNo", "pageNum", "pageSize", "perPage", "limit", "offset", "cursor", "sort", "sortBy", "order", "orderBy"}
+)
+VALID_QUERY_STYLES = frozenset({"form", "spaceDelimited", "pipeDelimited", "deepObject"})
 HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete"})
 
 
@@ -238,8 +242,88 @@ def _extract_leaf_fields(doc: dict[str, Any], schema: Any, *, depth: int = 0) ->
     return set(), [f"untyped schema node (missing type/properties): {resolved}"]
 
 
+def _validate_enum_nodes(
+    doc: dict[str, Any],
+    schema: Any,
+    location: str,
+    rel: str,
+    diags: list[Diagnostic],
+    *,
+    depth: int = 0,
+) -> None:
+    """Validate that declared `enum` arrays are non-empty and duplicate-free."""
+    if depth > 12:
+        return
+    resolved = _resolve_ref(doc, schema)
+    if not resolved:
+        return
+    if "enum" in resolved:
+        enum_vals = resolved.get("enum")
+        if not isinstance(enum_vals, list) or not enum_vals:
+            diags.append(
+                Diagnostic(
+                    "OPENAPI_INVALID_ENUM",
+                    Severity.ERROR,
+                    f"{location}: `enum` must be a non-empty array of allowed values.",
+                    path=rel,
+                    fix_hint="Declare all allowed closed-set enum values or remove `enum` and annotate a dynamic dictionary source.",
+                )
+            )
+        else:
+            seen: set[tuple[str, str]] = set()
+            dups: list[str] = []
+            for v in enum_vals:
+                key = (type(v).__name__, json.dumps(v, sort_keys=True, ensure_ascii=False))
+                if key in seen:
+                    dups.append(repr(v))
+                seen.add(key)
+            if dups:
+                diags.append(
+                    Diagnostic(
+                        "OPENAPI_INVALID_ENUM",
+                        Severity.ERROR,
+                        f"{location}: `enum` contains duplicate value(s): {', '.join(dups)}.",
+                        path=rel,
+                        fix_hint="Remove duplicate values from the OpenAPI `enum` list.",
+                    )
+                )
+    stype = str(resolved.get("type") or "")
+    if stype == "array" or isinstance(resolved.get("items"), dict):
+        _validate_enum_nodes(doc, resolved.get("items"), f"{location}[]", rel, diags, depth=depth + 1)
+    props = resolved.get("properties")
+    if isinstance(props, dict):
+        for fname, fschema in props.items():
+            _validate_enum_nodes(doc, fschema, f"{location}.{fname}", rel, diags, depth=depth + 1)
+
+
+def _collect_operation_parameters(
+    doc: dict[str, Any],
+    path_item: dict[str, Any],
+    op: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Merge path-item and operation parameters (operation overrides matching `(in, name)`)."""
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    order: list[tuple[str, str]] = []
+    for source in (path_item.get("parameters"), op.get("parameters")):
+        if not isinstance(source, list):
+            continue
+        for raw_param in source:
+            param = _resolve_ref(doc, raw_param)
+            if not param:
+                continue
+            pname = str(param.get("name") or "").strip()
+            pin = str(param.get("in") or "").strip().lower()
+            if not pname or not pin:
+                continue
+            key = (pin, pname)
+            if key not in merged:
+                order.append(key)
+            merged[key] = param
+    return [merged[k] for k in order]
+
+
 def validate_openapi_contract(path: Path) -> tuple[list[Diagnostic], dict[str, dict[str, set[str]]]]:
-    """Validate field-level 2xx JSON responses and extract request/response business fields per operation."""
+    """Validate field-level 2xx JSON responses, parameter serialization/enums, and extract fields per operation."""
     rel = path.name
     try:
         doc = load_openapi_doc(path)
@@ -264,12 +348,68 @@ def validate_openapi_contract(path: Path) -> tuple[list[Diagnostic], dict[str, d
                 continue
             op_id = str(op.get("operationId") or f"{method.upper()} {url_path}")
             req_fields: set[str] = set()
+            query_fields: set[str] = set()
             resp_fields: set[str] = set()
+
+            for param in _collect_operation_parameters(doc, path_item, op):
+                pname = str(param.get("name") or "").strip()
+                pin = str(param.get("in") or "").strip().lower()
+                if pin == "query" and pname not in ENVELOPE_FIELDS:
+                    query_fields.add(pname)
+                pschema_raw = param.get("schema")
+                pschema = _resolve_ref(doc, pschema_raw) if pschema_raw is not None else {}
+                if pschema:
+                    _validate_enum_nodes(doc, pschema, f"{op_id} {pin}.{pname}", rel, diags)
+                ptype = str(pschema.get("type") or "")
+                if pin == "query" and "style" in param:
+                    pstyle = str(param.get("style") or "").strip()
+                    if pstyle not in VALID_QUERY_STYLES:
+                        diags.append(
+                            Diagnostic(
+                                "OPENAPI_PARAM_STYLE_INVALID",
+                                Severity.ERROR,
+                                f"{op_id} query parameter {pname!r} has invalid style {param.get('style')!r} (expected one of: {', '.join(sorted(VALID_QUERY_STYLES))}).",
+                                path=rel,
+                                fix_hint="Set `style` to a valid OpenAPI 3 query style (typically `'form'`).",
+                            )
+                        )
+                if ptype == "array" and pin in ("query", "path"):
+                    items_raw = pschema.get("items")
+                    items = _resolve_ref(doc, items_raw) if isinstance(items_raw, dict) else {}
+                    if not items or not (items.get("type") or items.get("enum") or isinstance(items.get("properties"), dict)):
+                        diags.append(
+                            Diagnostic(
+                                "OPENAPI_UNTYPED_PARAMETER",
+                                Severity.ERROR,
+                                f"{op_id} {pin} array parameter {pname!r} has missing or untyped `items` schema.",
+                                path=rel,
+                                fix_hint="Declare concrete `items.type` (and `items.enum` for closed sets) on array parameters.",
+                            )
+                        )
+                if pin == "query" and ptype == "array":
+                    has_style = isinstance(param.get("style"), str) and bool(str(param.get("style") or "").strip())
+                    has_explode = isinstance(param.get("explode"), bool)
+                    if not (has_style and has_explode):
+                        missing = []
+                        if not has_style:
+                            missing.append("style")
+                        if not has_explode:
+                            missing.append("explode (boolean)")
+                        diags.append(
+                            Diagnostic(
+                                "OPENAPI_ARRAY_PARAM_STYLE_MISSING",
+                                Severity.ERROR,
+                                f"{op_id} query array parameter {pname!r} must explicitly declare {' and '.join(missing)}.",
+                                path=rel,
+                                fix_hint="Add explicit `style: \"form\"` and `explode: true` (or matching serialization contract) so clients, generators, and backend parsers do not rely on implicit defaults.",
+                            )
+                        )
 
             req_body = op.get("requestBody")
             if isinstance(req_body, dict):
                 jschema = (((req_body.get("content") or {}).get("application/json") or {}).get("schema"))
                 if jschema is not None:
+                    _validate_enum_nodes(doc, jschema, f"{op_id} requestBody", rel, diags)
                     rf, rerrs = _extract_leaf_fields(doc, jschema)
                     req_fields.update(f for f in rf if f not in ENVELOPE_FIELDS)
                     for e in rerrs:
@@ -303,6 +443,7 @@ def validate_openapi_contract(path: Path) -> tuple[list[Diagnostic], dict[str, d
                         )
                     )
                     continue
+                _validate_enum_nodes(doc, jschema, f"{op_id} HTTP {status_code}", rel, diags)
                 sf, serrs = _extract_leaf_fields(doc, jschema)
                 resp_fields.update(f for f in sf if f not in ENVELOPE_FIELDS)
                 for e in serrs:
@@ -321,6 +462,6 @@ def validate_openapi_contract(path: Path) -> tuple[list[Diagnostic], dict[str, d
                     Diagnostic("OPENAPI_NO_2XX", Severity.ERROR, f"{op_id} declares no 2xx response", path=rel)
                 )
 
-            operations[op_id] = {"request": req_fields, "response": resp_fields}
+            operations[op_id] = {"request": req_fields, "query": query_fields, "response": resp_fields}
 
     return diags, operations

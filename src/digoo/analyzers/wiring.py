@@ -29,7 +29,7 @@ from digoo.analyzers.base import (
     to_camel,
     to_snake,
 )
-from digoo.analyzers.openapi import ENVELOPE_FIELDS, find_openapi_file, validate_openapi_contract
+from digoo.analyzers.openapi import ENVELOPE_FIELDS, QUERY_ENVELOPE_PARAMS, find_openapi_file, validate_openapi_contract
 from digoo.domain import Diagnostic, RunContext, Severity
 from digoo.storage import ir_store
 
@@ -729,7 +729,11 @@ class FieldConsistencyAnalyzer:
         if oa is None:
             return []
         _, ops = validate_openapi_contract(oa)
-        contract_fields = {f for op in ops.values() for f in (op["request"] | op["response"])} - ENVELOPE_FIELDS
+        contract_fields = {
+            f
+            for op in ops.values()
+            for f in (op["request"] | op["response"] | (op.get("query", set()) - QUERY_ENVELOPE_PARAMS))
+        } - ENVELOPE_FIELDS
         if not contract_fields:
             return []
 
