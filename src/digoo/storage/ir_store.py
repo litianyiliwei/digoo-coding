@@ -1856,8 +1856,15 @@ def validate_change_ir(
                     diags.append(
                         Diagnostic("IR_CHANGE_BR_REF", Severity.ERROR, f"Unknown BR reference: {ref!r}", path=rel)
                     )
-        except IRValidationError:
-            pass
+        except IRValidationError as exc:
+            diags.append(
+                Diagnostic(
+                    "IR_DOMAIN_UNREADABLE",
+                    Severity.WARN,
+                    f"Cannot cross-check DO/BR references because {IR_DOMAIN_REL} is invalid: {exc}",
+                    path=rel,
+                )
+            )
 
     # Optional DO CRUD/event operations matrix (Stage 05+)
     for op in doc.get("do_operations") or []:
@@ -2631,21 +2638,83 @@ def scaffold_sample_change_ir(root: Path, change_id: str, *, track: str = "full"
     cid = validate_change_id(change_id)
     path = change_ir_path(root, cid)
     if not path.is_file():
-        atomic_write_json(
-            path,
+        doc: dict[str, Any] = {
+            "change_id": cid,
+            "title": f"PENDING title for {cid}",
+            "track": track,
+            "has_frontend_ui": None,
+            "has_api": None,
+            "target_platforms": [],
+            "baseline_impact": {
+                "classification": "NO_IMPACT",
+                "notes": "",
+            },
+            "data_object_refs": [],
+            "business_rule_refs": [],
+            "acceptance_criteria": [],
+            "pages": [],
+            "ui_actions": [],
+            "user_journeys": [],
+            "ux_deviations": [],
+            "field_mappings": [],
+            "slice": {"owned": [], "integration": []},
+            "test_cases": [],
+        }
+        # Micro track skips Stage 05 and goes straight to Stage 07; omit Stage 05 discovery/research stubs
+        # so the low-ceremony track does not fail design-phase validation.
+        if str(track or "full").strip().lower() != "micro":
+            doc["requirements_discovery"] = {
+                "status": "DRAFT",
+                "existing_materials": [],
+                "participants": [],
+                "channel": "",
+                "summary": "",
+                "clarified_topics": [],
+                "questions_asked": [],
+                "out_of_scope": [],
+            }
+            doc["competitor_research"] = {
+                "status": "",
+                "summary": "",
+                "products": [],
+                "feature_matrix": [],
+            }
+        atomic_write_json(path, doc)
+    return path
+
+
+def scaffold_project_artifacts(root: Path, *, stage: str = "all") -> dict[str, list[str]]:
+    """Create non-destructive starter JSON templates for project baseline Stages 02–04."""
+    base = Path(root).resolve()
+    target = str(stage or "all").strip().lower()
+    if target in ("02", "02-requirements"):
+        selected = {"02"}
+    elif target in ("03", "03-architecture"):
+        selected = {"03"}
+    elif target in ("04", "04-roadmap"):
+        selected = {"04"}
+    elif target == "all":
+        selected = {"02", "03", "04"}
+    else:
+        raise ValueError(f"Unsupported scaffold stage {stage!r}; expected 02, 03, 04, or all.")
+
+    created: list[str] = []
+    skipped: list[str] = []
+
+    def _emit_if_absent(rel: str, payload: dict[str, Any]) -> None:
+        dest = base / rel
+        if dest.exists():
+            skipped.append(rel)
+            return
+        atomic_write_json(dest, payload)
+        created.append(rel)
+
+    if "02" in selected:
+        _emit_if_absent(
+            IR_DOMAIN_REL,
             {
-                "change_id": cid,
-                "title": f"PENDING title for {cid}",
-                "track": track,
-                "has_frontend_ui": None,
-                "has_api": None,
+                "project_name": "PENDING",
                 "target_platforms": [],
-                "baseline_impact": {
-                    "classification": "NO_IMPACT",
-                    "notes": "",
-                },
-                "data_object_refs": [],
-                "business_rule_refs": [],
                 "requirements_discovery": {
                     "status": "DRAFT",
                     "existing_materials": [],
@@ -2662,14 +2731,36 @@ def scaffold_sample_change_ir(root: Path, change_id: str, *, track: str = "full"
                     "products": [],
                     "feature_matrix": [],
                 },
-                "acceptance_criteria": [],
-                "pages": [],
-                "ui_actions": [],
-                "user_journeys": [],
-                "ux_deviations": [],
-                "field_mappings": [],
-                "slice": {"owned": [], "integration": []},
-                "test_cases": [],
+                "roles": [],
+                "flows": [],
+                "data_objects": [],
+                "business_rules": [],
             },
         )
-    return path
+
+    if "03" in selected:
+        _emit_if_absent(
+            "docs/architecture/baseline-manifest.json",
+            {
+                "status": "DRAFT",
+                "tech_stack_selection": {
+                    "status": "DRAFT",
+                    "existing_stack": [],
+                    "summary": "",
+                    "choices": [],
+                    "questions_asked": [],
+                },
+                "external_interfaces_review": {
+                    "status": "",
+                    "existing_materials": [],
+                    "summary": "",
+                    "materials": [],
+                    "questions_asked": [],
+                },
+            },
+        )
+
+    if "04" in selected:
+        _emit_if_absent(IR_ROADMAP_REL, {"changes": []})
+
+    return {"created": created, "skipped": skipped}

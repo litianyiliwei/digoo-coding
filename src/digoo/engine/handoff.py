@@ -385,8 +385,43 @@ def _render_change_transparency_sections(root: Path, stage_id: str, change_id: s
             )
             sections.append("")
 
-    # Browser replay verification table from visual-check.json (Stage 09 / 10)
+    # Real-environment verification & browser replay tables (Stage 09 / 10)
     if stage_id in ("09-independent-verify", "10-acceptance"):
+        iv_path = base / "changes" / change_id / "evidence" / "independent-verification.json"
+        if iv_path.is_file():
+            try:
+                iv_doc = json.loads(iv_path.read_text(encoding="utf-8"))
+            except Exception:
+                iv_doc = {}
+            venv = iv_doc.get("verification_env") if isinstance(iv_doc, dict) else None
+            if isinstance(venv, dict):
+                vsvcs = venv.get("verified_services") or []
+                svc_labels = [
+                    str(s.get("name") or s.get("service") or "") if isinstance(s, dict) else str(s)
+                    for s in vsvcs
+                ]
+                svc_labels = [x for x in svc_labels if x.strip()]
+                sections.extend([
+                    "## Real-Environment Verification",
+                    "",
+                    f"- **Mode**: `{venv.get('mode', '-')}` | **Used Stubs**: `{str(venv.get('used_stubs')).lower()}` | **Target**: `{venv.get('target', '-')}`",
+                ])
+                if svc_labels:
+                    sections.append(f"- **Verified Services**: {', '.join(svc_labels)}")
+                ext_chks = [x for x in (venv.get("external_interface_checks") or []) if isinstance(x, dict)]
+                if ext_chks:
+                    sections.extend([
+                        "",
+                        "| External Interface | Mode | Target | Used Stubs | Verdict |",
+                        "|---|---|---|---|---|",
+                    ])
+                    for chk in ext_chks:
+                        sections.append(
+                            f"| `{chk.get('id', '-')}` | `{chk.get('mode', '-')}` | `{chk.get('target', '-')}` | "
+                            f"`{str(chk.get('used_stubs')).lower()}` | `{chk.get('verdict', '-')}` |"
+                        )
+                sections.append("")
+
         vis_path = base / "changes" / change_id / "evidence" / "visual-check.json"
         if vis_path.is_file():
             try:

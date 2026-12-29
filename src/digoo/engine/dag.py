@@ -492,6 +492,25 @@ def check_entry(root: Path, stage_token: str, *, change_id: str | None = None) -
             # Verify incoming SHA-256 handoff manifest within the same lane
             mpath = handoff.handoff_manifest_path(root, dep_id, stage.id, cid)
             errors.extend(handoff.verify_handoff_manifest(root, mpath))
+        elif dep_stage.scope == "project" and stage.scope == "change":
+            # Cross-lane integrity: verify frozen baseline manifest has not drifted outside amend-baseline
+            proj_track_spec = spec.track(str(proj.get("track") or "full"))
+            baseline = proj.get("baseline") or {}
+            if (
+                "03-architecture" in proj_track_spec.project_stages
+                and str(baseline.get("status") or "").upper() == "FROZEN"
+            ):
+                expected_sha = str(baseline.get("manifest_sha256") or "").strip()
+                mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
+                if not mpath.is_file():
+                    errors.append("Frozen baseline manifest is missing: docs/architecture/baseline-manifest.json")
+                elif expected_sha:
+                    actual_sha = paths.sha256_file(mpath)
+                    if actual_sha != expected_sha:
+                        errors.append(
+                            "Frozen baseline-manifest.json drifted outside amend-baseline "
+                            f"(expected={expected_sha[:12]}, actual={actual_sha[:12]})."
+                        )
 
     return errors
 

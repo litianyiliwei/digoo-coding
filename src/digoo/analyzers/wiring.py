@@ -791,18 +791,39 @@ class FieldConsistencyAnalyzer:
                         )
 
         if sql_files:
+            # Extract per-table SQL snippets (CREATE/ALTER TABLE blocks) so `table.column`
+            # mappings check the matching table when DDL is present instead of unrelated tables.
+            table_sql: dict[str, str] = {}
+            for stmt in re.split(r";", sql_text):
+                tm = re.search(
+                    r"\b(?:CREATE|ALTER)\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[`\"\[\]\w]+\.)?[`\"\[]?([A-Za-z_]\w*)[`\"\]]?",
+                    stmt,
+                    re.I,
+                )
+                if tm:
+                    tkey = tm.group(1).lower()
+                    table_sql[tkey] = table_sql.get(tkey, "") + "\n" + stmt
+
             for field_name, m in sorted(by_api.items()):
                 db_col = str(m.get("db_column") or "").strip()
                 if not db_col or db_col.upper() in DERIVED_SOURCES:
                     continue
-                col_only = db_col.split(".")[-1]
-                if not re.search(rf"\b{re.escape(col_only)}\b", sql_text, re.I):
+                if "." in db_col:
+                    table_name, col_only = db_col.rsplit(".", 1)
+                    table_key = table_name.split(".")[-1].strip().strip("`\"[]").lower()
+                    search_corpus = table_sql.get(table_key, sql_text)
+                    scope_label = f"table '{table_key}'" if table_key in table_sql else "SQL schema/migrations"
+                else:
+                    col_only = db_col
+                    search_corpus = sql_text
+                    scope_label = "SQL schema/migrations"
+                if not re.search(rf"\b{re.escape(col_only)}\b", search_corpus, re.I):
                     if not _is_waived(waivers, "FIELD_SQL_COLUMN_MISSING", f".digoo/ir/changes/{ctx.change_id}.json"):
                         diags.append(
                             Diagnostic(
                                 "FIELD_SQL_COLUMN_MISSING",
                                 Severity.ERROR,
-                                f"Mapped DB column {db_col!r} (for API field {field_name!r}) not found in SQL schema/migrations.",
+                                f"Mapped DB column {db_col!r} (for API field {field_name!r}) not found in {scope_label}.",
                                 fix_hint=f"Add column `{col_only}` to SQL migration or mark field as DERIVED.",
                             )
                         )

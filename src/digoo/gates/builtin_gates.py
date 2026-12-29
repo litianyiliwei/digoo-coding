@@ -8,21 +8,23 @@ from pathlib import Path
 from digoo.analyzers.footprint import check_change_footprint, check_slice_overlap, compute_diff_snapshot
 from digoo.analyzers.openapi import find_openapi_file, validate_openapi_contract
 from digoo.analyzers.wiring import BackendWiringAnalyzer, FieldConsistencyAnalyzer, UIWiringAnalyzer
-from digoo.domain import Diagnostic, RunContext, Severity
+from digoo.domain import Diagnostic, ProjectRootError, RunContext, Severity
 from digoo.gates.registry import register_gate
 from digoo.gates.verify import (
     load_quality_gates_meta,
     receipt_path,
     run_quality_gates_config,
     validate_quality_gates_file,
+    validate_verification_env,
 )
 from digoo.spec import load_workflow_spec
-from digoo.storage import ir_store, state_store
+from digoo.storage import ir_store, paths, state_store
 
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|PENDING|REPLACE_WITH_[A-Z0-9_]+)\b")
 STATIC_SUBSTITUTE_TOKENS = frozenset(
     {"static", "ui-wiring", "backend-wiring", "field-consistency-code", "field-consistency-design", "lint", "typecheck", "manual", "unit"}
 )
+JS_TS_TEST_EXTS = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"})
 COMPONENT_MOUNT_RE = re.compile(r"\b(?:mount|shallowMount|render|createApp|renderWithProviders)\s*\(")
 COMPONENT_INTERACT_RE = re.compile(r"(?:\btrigger\s*\(|\bfireEvent\b|\buserEvent\b|\.click\s*\(|\.setValue\s*\(|\bdispatchEvent\s*\()")
 E2E_DRIVER_RE = re.compile(r"(?:\bpage\s*\.\s*(?:goto|locator|getByRole|getByText|getByLabel|click|fill)\b|\bcy\s*\.\s*(?:visit|get|contains|findBy)\b)")
@@ -328,7 +330,17 @@ def _has_smoke_cmd(root: Path) -> bool:
 
 def _verify_tc_file_substance(root: Path, tc_id: str, declared_level: str, rel_file: str, test_title: str, expected_components: set[str], ev_rel: str) -> list[Diagnostic]:
     diags: list[Diagnostic] = []
-    target = root / rel_file
+    try:
+        target, norm_rel = paths.safe_resolve_under(root, rel_file)
+    except ProjectRootError as exc:
+        return [
+            Diagnostic(
+                "TC_TEST_FILE_UNSAFE",
+                Severity.ERROR,
+                f"tc_results entry for {tc_id} has unsafe test_file path {rel_file!r}: {exc}",
+                path=ev_rel,
+            )
+        ]
     if not target.is_file():
         return [
             Diagnostic(
@@ -345,19 +357,22 @@ def _verify_tc_file_substance(root: Path, tc_id: str, declared_level: str, rel_f
             Diagnostic(
                 "TC_TEST_ASSERTION_MISSING",
                 Severity.ERROR,
-                f"Test file {rel_file!r} does not reference {tc_id!r}" + (f" or title {test_title!r}" if test_title else "") + ".",
-                path=rel_file,
+                f"Test file {norm_rel!r} does not reference {tc_id!r}" + (f" or title {test_title!r}" if test_title else "") + ".",
+                path=norm_rel,
                 fix_hint=f"Include `{tc_id}` or matching `test_title` in the real behavioral test.",
             )
         )
-    if declared_level == "component":
+    # Apply JS/TS component & E2E driver heuristics only to JS/TS test files so native
+    # mobile/desktop/Python UI frameworks (Android/iOS/HarmonyOS/Flutter) are not falsely rejected.
+    is_js_ts = target.suffix.lower() in JS_TS_TEST_EXTS
+    if is_js_ts and declared_level == "component":
         if not (COMPONENT_MOUNT_RE.search(text) and COMPONENT_INTERACT_RE.search(text)):
             diags.append(
                 Diagnostic(
                     "TC_COMPONENT_TEST_HOLLOW",
                     Severity.ERROR,
-                    f"Component test {rel_file!r} for {tc_id} lacks component mount/render and user interaction primitives (cannot use pure util/store tests as component tests).",
-                    path=rel_file,
+                    f"Component test {norm_rel!r} for {tc_id} lacks component mount/render and user interaction primitives (cannot use pure util/store tests as component tests).",
+                    path=norm_rel,
                     fix_hint="Mount the real page component (`mount`/`render`) and trigger real user interaction (`trigger`/`fireEvent`/`userEvent`/`.click`).",
                 )
             )
@@ -366,18 +381,18 @@ def _verify_tc_file_substance(root: Path, tc_id: str, declared_level: str, rel_f
                 Diagnostic(
                     "TC_COMPONENT_REF_MISSING",
                     Severity.WARN,
-                    f"Component test {rel_file!r} for {tc_id} does not visibly reference target component ({', '.join(sorted(expected_components))}).",
-                    path=rel_file,
+                    f"Component test {norm_rel!r} for {tc_id} does not visibly reference target component ({', '.join(sorted(expected_components))}).",
+                    path=norm_rel,
                 )
             )
-    elif declared_level == "e2e":
+    elif is_js_ts and declared_level == "e2e":
         if not E2E_DRIVER_RE.search(text):
             diags.append(
                 Diagnostic(
                     "TC_E2E_TEST_HOLLOW",
                     Severity.ERROR,
-                    f"E2E test {rel_file!r} for {tc_id} lacks browser/E2E driver primitives (page.goto/locator/cy.visit).",
-                    path=rel_file,
+                    f"E2E test {norm_rel!r} for {tc_id} lacks browser/E2E driver primitives (page.goto/locator/cy.visit).",
+                    path=norm_rel,
                     fix_hint="Implement a real Playwright/Cypress E2E test driving the UI flow end-to-end.",
                 )
             )
@@ -401,7 +416,10 @@ def gate_test_evidence_integrity(ctx: RunContext) -> list[Diagnostic]:
             loaded = json.loads(ev_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 ev_doc = loaded
-        except Exception:
+        except Exception as exc:
+            diags.append(
+                Diagnostic("TE_EV_PARSE", Severity.ERROR, f"Corrupt verification evidence JSON: {exc}", path=ev_rel)
+            )
             ev_doc = {}
 
     # 1. Engine execution receipt cross-check (when quality-gates.json is configured)
@@ -452,7 +470,7 @@ def gate_test_evidence_integrity(ctx: RunContext) -> list[Diagnostic]:
                             fix_hint="Re-run quality-tests after code modifications.",
                         )
                     )
-                if qg_meta["has_smoke_cmd"] and not is_s09:
+                if qg_meta["has_smoke_cmd"]:
                     rec_smoke = str(rec.get("smoke_status") or "").upper()
                     ev_smoke = str(ev_doc.get("smoke_status") or "").upper()
                     if rec_smoke != "PASS" or (ev_smoke and ev_smoke != rec_smoke):
@@ -471,7 +489,15 @@ def gate_test_evidence_integrity(ctx: RunContext) -> list[Diagnostic]:
         return diags
     try:
         ch = json.loads(ir_path.read_text(encoding="utf-8"))
-    except Exception:
+    except Exception as exc:
+        diags.append(
+            Diagnostic(
+                "TE_IR_PARSE",
+                Severity.ERROR,
+                f"Corrupt Change IR JSON: {exc}",
+                path=f".digoo/ir/changes/{ctx.change_id}.json",
+            )
+        )
         return diags
     if not isinstance(ch, dict):
         return diags
@@ -671,7 +697,15 @@ def gate_builder_verification(ctx: RunContext) -> list[Diagnostic]:
                     for j in (ch.get("user_journeys") or [])
                     if isinstance(j, dict) and j.get("id") and bool(j.get("critical"))
                 ]
-            except Exception:
+            except Exception as exc:
+                diags.append(
+                    Diagnostic(
+                        "BV_IR_PARSE",
+                        Severity.ERROR,
+                        f"Corrupt Change IR JSON while checking critical journeys: {exc}",
+                        path=f".digoo/ir/changes/{ctx.change_id}.json",
+                    )
+                )
                 critical_jrns = []
         if critical_jrns:
             sev = doc.get("smoke_evidence") if isinstance(doc.get("smoke_evidence"), dict) else {}
@@ -763,8 +797,10 @@ def gate_independent_verification(ctx: RunContext) -> list[Diagnostic]:
                             path=ev_rel,
                         )
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            diags.append(
+                Diagnostic("IV_BV_PARSE", Severity.ERROR, f"Corrupt Stage 08 builder-verification.json: {exc}", path=bv_rel)
+            )
 
     if live["changed_files"]:
         if not iv_hash:
@@ -811,21 +847,46 @@ def gate_independent_verification(ctx: RunContext) -> list[Diagnostic]:
                     Diagnostic("IV_TEST_RUN_FAILED", Severity.ERROR, f"Independent test_run {tr!r} did not PASS", path=ev_rel)
                 )
 
+    # Load Change IR once for real-environment external_interfaces[] and frontend journey checks
+    ir_path = ir_store.change_ir_path(ctx.root, ctx.change_id)
+    ch_doc: dict[str, Any] = {}
+    if ir_path.is_file():
+        try:
+            loaded_ch = json.loads(ir_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_ch, dict):
+                ch_doc = loaded_ch
+        except Exception as exc:
+            diags.append(
+                Diagnostic(
+                    "IV_IR_PARSE",
+                    Severity.ERROR,
+                    f"Corrupt Change IR JSON while verifying Stage 09: {exc}",
+                    path=f".digoo/ir/changes/{ctx.change_id}.json",
+                )
+            )
+            ch_doc = {}
+
+    # Real-environment verification (no stub/mock/fake/in-memory; strict on full/standard, no NOT_APPLICABLE)
+    ext_ifaces = [e for e in (ch_doc.get("external_interfaces") or []) if isinstance(e, dict)]
+    diags.extend(
+        validate_verification_env(
+            doc,
+            track=ctx.track,
+            rel=ev_rel,
+            external_interfaces=ext_ifaces,
+        )
+    )
+
     # Independent journey reachability walkthrough (required for frontend UI Changes declaring user_journeys[])
     has_ui = (
         ctx.has_frontend_ui
         if ctx.has_frontend_ui is not None
         else ir_store.change_has_frontend_ui(ctx.root, ctx.change_id)
     )
-    ir_path = ir_store.change_ir_path(ctx.root, ctx.change_id)
-    if has_ui and ir_path.is_file():
-        try:
-            ch = json.loads(ir_path.read_text(encoding="utf-8"))
-        except Exception:
-            ch = {}
+    if has_ui and ch_doc:
         expected_jrns = [
             str(j["id"]).strip()
-            for j in (ch.get("user_journeys") or [])
+            for j in (ch_doc.get("user_journeys") or [])
             if isinstance(j, dict) and j.get("id")
         ]
         if expected_jrns:
@@ -867,7 +928,7 @@ def gate_independent_verification(ctx: RunContext) -> list[Diagnostic]:
                             )
                         )
                     vfile = str(jc.get("verified_by_test_file") or "").strip()
-                    if not vfile or vfile.lower() in STATIC_SUBSTITUTE_TOKENS or not (ctx.root / vfile).is_file():
+                    if not vfile or vfile.lower() in STATIC_SUBSTITUTE_TOKENS:
                         diags.append(
                             Diagnostic(
                                 "IV_JOURNEY_STATIC_SUBSTITUTION",
@@ -876,6 +937,41 @@ def gate_independent_verification(ctx: RunContext) -> list[Diagnostic]:
                                 path=ev_rel,
                             )
                         )
+                    else:
+                        try:
+                            vtarget, vnorm = paths.safe_resolve_under(ctx.root, vfile)
+                        except ProjectRootError as exc:
+                            diags.append(
+                                Diagnostic(
+                                    "IV_JOURNEY_STATIC_SUBSTITUTION",
+                                    Severity.ERROR,
+                                    f"journey_checks[{jid}].verified_by_test_file ({vfile!r}) escapes project root: {exc}",
+                                    path=ev_rel,
+                                )
+                            )
+                        else:
+                            if not vtarget.is_file():
+                                diags.append(
+                                    Diagnostic(
+                                        "IV_JOURNEY_STATIC_SUBSTITUTION",
+                                        Severity.ERROR,
+                                        f"journey_checks[{jid}].verified_by_test_file ({vnorm!r}) does not exist.",
+                                        path=ev_rel,
+                                    )
+                                )
+                            elif vtarget.suffix.lower() in JS_TS_TEST_EXTS:
+                                vtext = vtarget.read_text(encoding="utf-8", errors="replace")
+                                has_comp = bool(COMPONENT_MOUNT_RE.search(vtext) and COMPONENT_INTERACT_RE.search(vtext))
+                                has_e2e = bool(E2E_DRIVER_RE.search(vtext))
+                                if not (has_comp or has_e2e):
+                                    diags.append(
+                                        Diagnostic(
+                                            "IV_JOURNEY_STATIC_SUBSTITUTION",
+                                            Severity.ERROR,
+                                            f"journey_checks[{jid}].verified_by_test_file ({vnorm!r}) lacks component mount/interaction or E2E driver primitives.",
+                                            path=ev_rel,
+                                        )
+                                    )
                     if str(jc.get("verdict") or "").strip().upper() != "PASS":
                         diags.append(
                             Diagnostic(
@@ -942,14 +1038,26 @@ def gate_visual_advisory(ctx: RunContext) -> list[Diagnostic]:
 
     diags: list[Diagnostic] = []
     expected_pages: list[str] = []
+    ch_doc: dict[str, Any] = {}
     ir_path = ir_store.change_ir_path(ctx.root, ctx.change_id)
     if ir_path.is_file():
         try:
-            ch = json.loads(ir_path.read_text(encoding="utf-8"))
-            expected_pages = sorted(
-                {str(p["id"]).strip() for p in (ch.get("pages") or []) if isinstance(p, dict) and p.get("id")}
+            loaded_ch = json.loads(ir_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_ch, dict):
+                ch_doc = loaded_ch
+                expected_pages = sorted(
+                    {str(p["id"]).strip() for p in (ch_doc.get("pages") or []) if isinstance(p, dict) and p.get("id")}
+                )
+        except Exception as exc:
+            diags.append(
+                Diagnostic(
+                    "VISUAL_IR_PARSE",
+                    fail_sev,
+                    f"Corrupt Change IR JSON while checking visual fidelity: {exc}",
+                    path=f".digoo/ir/changes/{ctx.change_id}.json",
+                )
             )
-        except Exception:
+            ch_doc = {}
             expected_pages = []
 
     raw_checked = doc.get("checked_pages")
@@ -1029,14 +1137,6 @@ def gate_visual_advisory(ctx: RunContext) -> list[Diagnostic]:
         )
 
     # P2: Browser replay evidence validation (`interactive_checks[]`)
-    ch_doc: dict[str, Any] = {}
-    if ir_path.is_file():
-        try:
-            loaded = json.loads(ir_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                ch_doc = loaded
-        except Exception:
-            ch_doc = {}
     replay_required = bool(ch_doc.get("browser_replay_required", False)) or bool(
         load_quality_gates_meta(ctx.root)["browser_replay_required"]
     )
@@ -1159,9 +1259,18 @@ def gate_acceptance_audit(ctx: RunContext) -> list[Diagnostic]:
     if "PASS" not in text:
         diags.append(Diagnostic("ACCEPTANCE_NO_PASS_REF", Severity.ERROR, "acceptance.md must cite Stage 09 PASS verdict", path=rel))
 
-    # Cross-verify Stage 09 independent-verification.json verdict == PASS
+    # Cross-verify Stage 09 independent-verification.json verdict == PASS (fail closed if missing)
     iv_path = ctx.root / f"changes/{ctx.change_id}/evidence/independent-verification.json"
-    if iv_path.is_file():
+    if not iv_path.is_file():
+        diags.append(
+            Diagnostic(
+                "ACCEPTANCE_IV_MISSING",
+                Severity.ERROR,
+                f"Missing Stage 09 evidence: changes/{ctx.change_id}/evidence/independent-verification.json",
+                path=str(iv_path.relative_to(ctx.root).as_posix()),
+            )
+        )
+    else:
         try:
             iv = json.loads(iv_path.read_text(encoding="utf-8"))
             if str(iv.get("verdict") or "").upper() != "PASS":
@@ -1202,7 +1311,14 @@ def gate_acceptance_audit(ctx: RunContext) -> list[Diagnostic]:
                         path=rel,
                     )
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            diags.append(
+                Diagnostic(
+                    "ACCEPTANCE_IR_PARSE",
+                    Severity.ERROR,
+                    f"Corrupt Change IR while checking baseline_impact: {exc}",
+                    path=f".digoo/ir/changes/{ctx.change_id}.json",
+                )
+            )
 
     return diags

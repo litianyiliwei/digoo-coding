@@ -144,6 +144,11 @@ def run_stage_gates(ctx: RunContext, *, dry_run: bool = False, max_workers: int 
         else:
             serial_jobs.append((idx, binding))
 
+    # Execute serial gates (e.g. `quality-tests`) BEFORE parallel gates so
+    # receipt-producing gates write fresh evidence before `test-evidence-integrity` reads it.
+    for idx, binding in serial_jobs:
+        ordered_results[idx] = run_single_gate(binding.gate_id, ctx, advisory=binding.advisory)
+
     if parallel_jobs:
         workers = min(max_workers, len(parallel_jobs))
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -153,8 +158,5 @@ def run_stage_gates(ctx: RunContext, *, dry_run: bool = False, max_workers: int 
             ]
             for idx, fut in futs:
                 ordered_results[idx] = fut.result()
-
-    for idx, binding in serial_jobs:
-        ordered_results[idx] = run_single_gate(binding.gate_id, ctx, advisory=binding.advisory)
 
     return [ordered_results[i] for i in range(len(stage.gates))]

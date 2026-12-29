@@ -1,5 +1,25 @@
 # Changelog
 
+## 4.6.0 — 2026-12-29
+
+### Added
+
+- **Stage 09 Real-Environment Verification Gate (`verification_env`)** — Added `validate_verification_env()` in `verify.py` (enforced by `independent-verification` and `ci-check`): forbids `stub`/`mock`/`fake`/`in-memory`/`simulated`/`dry-run`/`not_applicable` verification across all tracks (`IV_STUB_VERIFICATION_FORBIDDEN`), requires concrete `verification_env` (`mode`: `real|local-live|staging|sandbox|production-canary`, `used_stubs: false`, concrete `target`, optional `verified_services[]`) plus `external_interface_checks[]` covering every declared `external_interfaces[]` entry on `full`/`standard` tracks (no `NOT_APPLICABLE` bypass), blocks on missing external config (`IV_EXTERNAL_CONFIG_PENDING`), injects Stage 09 preflight warnings in `context.py`, and renders `## Real-Environment Verification` in Stage 09/10 handoff reports (`handoff.py`).
+- **Project Baseline IR Scaffolding (`digoo ir scaffold`)** — Added `scaffold_project_artifacts(root, stage=...)` in `ir_store.py` and `digoo ir scaffold --stage <02|03|04|all>` in `cli/main.py` to non-destructively create starter `.digoo/ir/domain.json`, `docs/architecture/baseline-manifest.json`, and `.digoo/ir/roadmap.json` templates without altering `digoo init`.
+- **Tests** — Added `tests/test_stage09_real_env_verification.py` and `tests/test_stage_optimizations.py` (`62 passed`, `25` registered gates, `io_closure: OK`).
+
+### Fixed
+
+- **Gate Execution Ordering (`registry.py`)** — Execute `serial_jobs` (e.g. `quality-tests`) before `parallel_jobs` so `test-execution-receipt.json` / `independent-test-receipt.json` are generated fresh before `test-evidence-integrity` reads them.
+- **Micro Track Lightweight Flow (`ir_store.py`, `context.py`)** — `scaffold_sample_change_ir(..., track="micro")` omits Stage 05 `requirements_discovery` / `competitor_research` stubs so Stage 07 design validation passes cleanly; aligned Stage 07 `external_interfaces_review` preflight warning condition with the hard gate (`has_ch_ext or b_ext_status == "DEFERRED_TO_STAGE_07"`).
+- **Stage 08–10 Hardening & Cross-Lane Integrity (`dag.py`, `builtin_gates.py`, `workflow.spec.json`)** — Added cross-lane `baseline-manifest.json` SHA-256 drift detection in `check_entry()`; tracked `footprint-delta.json` as an optional Stage 09 artifact (consumed optionally by Stage 10) so it freezes upon Stage 09 completion; added `safe_resolve_under()` path-confinement and JS/TS-only substance heuristics for `tc_results[].test_file` and Stage 09 `journey_checks[].verified_by_test_file` (avoiding false rejections on native non-JS/TS UI tests); made `acceptance-audit` fail closed (`ACCEPTANCE_IV_MISSING`) when `independent-verification.json` is absent; replaced silent JSON parse swallows in `builtin_gates.py` and `ir_store.py` with explicit diagnostics (`TE_EV_PARSE`, `TE_IR_PARSE`, `BV_IR_PARSE`, `IV_BV_PARSE`, `IV_IR_PARSE`, `VISUAL_IR_PARSE`, `ACCEPTANCE_IR_PARSE`, `IR_DOMAIN_UNREADABLE`).
+- **PR CI Parity (`cli/main.py`)** — Refactored `digoo ci-check` to reuse in-process `run_single_gate` checks (`independent-verification`, `test-evidence-integrity`, `ui-wiring`, `visual-advisory`, `backend-wiring`, `field-consistency-code`), eliminating drift against Stage 09 verification.
+- **Table-Scoped SQL Column Check (`wiring.py`)** — Scoped `table.column` checks in `FieldConsistencyAnalyzer` to matching `CREATE`/`ALTER TABLE` blocks (falling back to full SQL text when DDL for the table is absent), preventing cross-table false passes.
+
+### Changed
+
+- **Workflow Spec, Rules & Skills** — Updated `workflow.spec.json` (`05-feature-spec` guidance clarifying `full` track, `09-independent-verify` real-env guidance and `footprint-delta.json` freeze, `10-acceptance` optional input), `rules_zh.md`, `rules_en.md`, and `independent-verifier/SKILL.md`.
+
 ## 4.5.0 — 2026-12-25
 
 ### Added

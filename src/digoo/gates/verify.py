@@ -7,6 +7,7 @@ JUnit XML reports, and writes an engine-signed execution receipt pinned to `diff
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -21,6 +22,11 @@ from digoo.storage.state_store import atomic_write_json
 STACK_KINDS = frozenset({"frontend", "backend", "shared", "fullstack", "service", "cli"})
 SMOKE_MODES = frozenset({"health-only", "journey"})
 FRONTEND_HINT_TOKENS = frozenset({"web", "frontend", "fe", "h5", "ui", "client", "mini-program"})
+REAL_ENV_MODES = frozenset({"real", "local-live", "staging", "sandbox", "production-canary"})
+FORBIDDEN_ENV_MODES = frozenset(
+    {"stub", "mock", "fake", "in-memory", "simulated", "dry-run", "not_applicable", "n/a", "none"}
+)
+_ENV_PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|PENDING|REPLACE_WITH_[A-Z0-9_]+)\b")
 
 COMMAND_LAYERS: tuple[tuple[str, str, str], ...] = (
     ("typecheck_cmd", "typecheck", ""),
@@ -427,4 +433,338 @@ def validate_quality_gates_file(root: Path) -> list[Diagnostic]:
                     path="docs/architecture/quality-gates.json",
                 )
             )
+    return diags
+
+
+def _validate_env_mode_and_stub_flag(
+    mode_raw: Any,
+    used_stubs_raw: Any,
+    *,
+    label: str,
+    rel: str,
+    invalid_code: str,
+    stub_flag_code: str,
+) -> list[Diagnostic]:
+    diags: list[Diagnostic] = []
+    mode = str(mode_raw or "").strip().lower()
+    allowed_str = ", ".join(sorted(REAL_ENV_MODES))
+    if mode in FORBIDDEN_ENV_MODES:
+        diags.append(
+            Diagnostic(
+                "IV_STUB_VERIFICATION_FORBIDDEN",
+                Severity.ERROR,
+                f"{label} mode={mode_raw!r} is forbidden in Stage 09; stub/mock/fake/in-memory or N/A verification cannot pass.",
+                path=rel,
+                fix_hint=f"Run Stage 09 against a real environment and set mode to one of: {allowed_str}.",
+            )
+        )
+    elif mode not in REAL_ENV_MODES:
+        diags.append(
+            Diagnostic(
+                invalid_code,
+                Severity.ERROR,
+                f"{label} mode={mode_raw!r} must be one of: {allowed_str}.",
+                path=rel,
+                fix_hint=f"Set mode to one of: {allowed_str}.",
+            )
+        )
+
+    if used_stubs_raw is True:
+        diags.append(
+            Diagnostic(
+                "IV_STUB_VERIFICATION_FORBIDDEN",
+                Severity.ERROR,
+                f"{label} used_stubs=true is forbidden in Stage 09; real-environment verification must not rely on stubs or mocks.",
+                path=rel,
+                fix_hint="Re-run verification against real services/sandbox with used_stubs=false.",
+            )
+        )
+    elif not isinstance(used_stubs_raw, bool):
+        diags.append(
+            Diagnostic(
+                stub_flag_code,
+                Severity.ERROR,
+                f"{label} requires explicit boolean used_stubs=false.",
+                path=rel,
+                fix_hint="Set `used_stubs: false` after confirming verification ran without stubs/mocks.",
+            )
+        )
+    return diags
+
+
+def validate_verification_env(
+    doc: dict[str, Any],
+    *,
+    track: str = "full",
+    rel: str = "independent-verification.json",
+    external_interfaces: list[dict[str, Any]] | None = None,
+) -> list[Diagnostic]:
+    """Validate Stage 09 real-environment verification evidence and block stub/mock/N/A runs.
+
+    - On `full` and `standard` tracks, `verification_env` is strictly required (fail-closed, no NOT_APPLICABLE).
+    - On `micro` track, `verification_env` may be omitted, but any stub/mock/fake/in-memory marker
+      in `doc`, `test_runs[]`, `verification_env`, or `external_interface_checks[]` is blocked.
+    """
+    diags: list[Diagnostic] = []
+    strict = track in ("full", "standard")
+    ext_list = [e for e in (external_interfaces or []) if isinstance(e, dict) and str(e.get("id") or "").strip()]
+    allowed_str = ", ".join(sorted(REAL_ENV_MODES))
+
+    # Reject top-level stub flags on every track
+    if doc.get("used_stubs") is True:
+        diags.append(
+            Diagnostic(
+                "IV_STUB_VERIFICATION_FORBIDDEN",
+                Severity.ERROR,
+                "Stage 09 evidence reports used_stubs=true; stub verification is forbidden.",
+                path=rel,
+            )
+        )
+
+    # Reject stub/mock/fake/N/A markers inside test_runs[] on every track
+    raw_runs = doc.get("test_runs")
+    if isinstance(raw_runs, list):
+        for idx, tr in enumerate(raw_runs, start=1):
+            if not isinstance(tr, dict):
+                continue
+            rname = str(tr.get("name") or f"test_runs[{idx}]").strip()
+            if tr.get("used_stubs") is True:
+                diags.append(
+                    Diagnostic(
+                        "IV_STUB_VERIFICATION_FORBIDDEN",
+                        Severity.ERROR,
+                        f"test_runs[{rname}] reports used_stubs=true; stub verification is forbidden in Stage 09.",
+                        path=rel,
+                    )
+                )
+            for key in ("mode", "env", "environment", "double", "test_double"):
+                val = str(tr.get(key) or "").strip().lower()
+                if val in FORBIDDEN_ENV_MODES:
+                    diags.append(
+                        Diagnostic(
+                            "IV_STUB_VERIFICATION_FORBIDDEN",
+                            Severity.ERROR,
+                            f"test_runs[{rname}].{key}={tr.get(key)!r} is forbidden in Stage 09; run against a real environment.",
+                            path=rel,
+                        )
+                    )
+
+    env = doc.get("verification_env")
+    if env is None:
+        if strict:
+            diags.append(
+                Diagnostic(
+                    "IV_VERIFICATION_ENV_MISSING",
+                    Severity.ERROR,
+                    f"verification_env is required on track={track!r} for Stage 09 real-environment verification (no NOT_APPLICABLE bypass).",
+                    path=rel,
+                    fix_hint=(
+                        "Add verification_env: {mode: '<" + allowed_str + ">', "
+                        "used_stubs: false, target: '<real-env-url-or-target>', verified_services: [...]}"
+                        + (" plus external_interface_checks[] covering declared external_interfaces[]." if ext_list else ".")
+                        + " If external config is missing, stop and ask the user to provide it (never fall back to stubs/mocks or record raw secrets)."
+                    ),
+                )
+            )
+        return diags
+
+    if not isinstance(env, dict):
+        return diags + [
+            Diagnostic(
+                "IV_VERIFICATION_ENV_INVALID",
+                Severity.ERROR,
+                "verification_env must be a JSON object.",
+                path=rel,
+            )
+        ]
+
+    # Optional explicit external config readiness marker — block if waiting on user-provided config
+    ext_cfg_status = str(env.get("external_config_status") or "").strip().upper()
+    if ext_cfg_status and ext_cfg_status in ("MISSING", "PENDING", "WAITING_USER", "PENDING_USER", "UNAVAILABLE"):
+        diags.append(
+            Diagnostic(
+                "IV_EXTERNAL_CONFIG_PENDING",
+                Severity.ERROR,
+                f"verification_env.external_config_status={env.get('external_config_status')!r}; Stage 09 is blocked waiting for user-provided external configuration.",
+                path=rel,
+                fix_hint=(
+                    "Communicate the missing external configuration items (service/interface, env var or key name, target environment, purpose) "
+                    "to the user and ask them to provide it; stop and wait instead of falling back to stubs/mocks, and never record raw secrets in evidence JSON."
+                ),
+            )
+        )
+
+    diags.extend(
+        _validate_env_mode_and_stub_flag(
+            env.get("mode"),
+            env.get("used_stubs"),
+            label="verification_env",
+            rel=rel,
+            invalid_code="IV_VERIFICATION_ENV_MODE_INVALID",
+            stub_flag_code="IV_VERIFICATION_ENV_STUB_FLAG_INVALID",
+        )
+    )
+
+    target = str(env.get("target") or "").strip()
+    if not target or _ENV_PLACEHOLDER_RE.search(target):
+        diags.append(
+            Diagnostic(
+                "IV_VERIFICATION_ENV_TARGET_MISSING",
+                Severity.ERROR,
+                "verification_env.target must record a concrete real environment target (URL, host, cluster, or live local address) without placeholders.",
+                path=rel,
+                fix_hint=(
+                    "Set verification_env.target to the real environment endpoint/address used during verification; "
+                    "if missing, stop and ask the user to provide the external environment configuration."
+                ),
+            )
+        )
+
+    # Validate optional verified_services[]
+    if "verified_services" in env and env["verified_services"] is not None:
+        vsvcs = env["verified_services"]
+        if not isinstance(vsvcs, list):
+            diags.append(
+                Diagnostic(
+                    "IV_VERIFICATION_ENV_INVALID",
+                    Severity.ERROR,
+                    "verification_env.verified_services must be a list when provided.",
+                    path=rel,
+                )
+            )
+        else:
+            for idx, svc in enumerate(vsvcs, start=1):
+                if isinstance(svc, str):
+                    if not svc.strip() or _ENV_PLACEHOLDER_RE.search(svc):
+                        diags.append(
+                            Diagnostic(
+                                "IV_VERIFICATION_ENV_INVALID",
+                                Severity.ERROR,
+                                f"verification_env.verified_services[{idx}] must be a non-empty service identifier without placeholders.",
+                                path=rel,
+                            )
+                        )
+                elif isinstance(svc, dict):
+                    sname = str(svc.get("name") or svc.get("service") or "").strip()
+                    if not sname or _ENV_PLACEHOLDER_RE.search(sname):
+                        diags.append(
+                            Diagnostic(
+                                "IV_VERIFICATION_ENV_INVALID",
+                                Severity.ERROR,
+                                f"verification_env.verified_services[{idx}] requires non-empty name without placeholders.",
+                                path=rel,
+                            )
+                        )
+                    if svc.get("used_stubs") is True or str(svc.get("mode") or "").strip().lower() in FORBIDDEN_ENV_MODES:
+                        diags.append(
+                            Diagnostic(
+                                "IV_STUB_VERIFICATION_FORBIDDEN",
+                                Severity.ERROR,
+                                f"verification_env.verified_services[{sname or idx}] reports stub/mock verification; forbidden in Stage 09.",
+                                path=rel,
+                            )
+                        )
+                else:
+                    diags.append(
+                        Diagnostic(
+                            "IV_VERIFICATION_ENV_INVALID",
+                            Severity.ERROR,
+                            f"verification_env.verified_services[{idx}] must be a string or object.",
+                            path=rel,
+                        )
+                    )
+
+    # Validate external_interface_checks[]
+    raw_ext_checks = env.get("external_interface_checks")
+    must_check_ext = (strict and bool(ext_list)) or (raw_ext_checks is not None)
+    if must_check_ext:
+        if not isinstance(raw_ext_checks, list):
+            if ext_list:
+                missing_ids = ", ".join(str(e["id"]).strip() for e in ext_list)
+                diags.append(
+                    Diagnostic(
+                        "IV_EXT_IFACE_CHECK_MISSING",
+                        Severity.ERROR,
+                        f"Change declares external_interfaces ({missing_ids}); verification_env.external_interface_checks[] must verify each against a real/sandbox environment.",
+                        path=rel,
+                        fix_hint="Add external_interface_checks: [{id, mode, target, used_stubs: false, verdict: 'PASS'}].",
+                    )
+                )
+            else:
+                diags.append(
+                    Diagnostic(
+                        "IV_EXT_IFACE_REAL_ENV_INVALID",
+                        Severity.ERROR,
+                        "verification_env.external_interface_checks must be a list when provided.",
+                        path=rel,
+                    )
+                )
+        else:
+            checks_by_id: dict[str, dict[str, Any]] = {}
+            for idx, chk in enumerate(raw_ext_checks, start=1):
+                if not isinstance(chk, dict):
+                    diags.append(
+                        Diagnostic(
+                            "IV_EXT_IFACE_REAL_ENV_INVALID",
+                            Severity.ERROR,
+                            f"external_interface_checks[{idx}] must be a JSON object.",
+                            path=rel,
+                        )
+                    )
+                    continue
+                eid = str(chk.get("id") or "").strip()
+                label = f"external_interface_checks[{eid or idx}]"
+                if not eid:
+                    diags.append(
+                        Diagnostic(
+                            "IV_EXT_IFACE_REAL_ENV_INVALID",
+                            Severity.ERROR,
+                            f"external_interface_checks[{idx}] requires non-empty id.",
+                            path=rel,
+                        )
+                    )
+                else:
+                    checks_by_id[eid] = chk
+                diags.extend(
+                    _validate_env_mode_and_stub_flag(
+                        chk.get("mode"),
+                        chk.get("used_stubs"),
+                        label=label,
+                        rel=rel,
+                        invalid_code="IV_EXT_IFACE_REAL_ENV_INVALID",
+                        stub_flag_code="IV_EXT_IFACE_REAL_ENV_INVALID",
+                    )
+                )
+                ctarget = str(chk.get("target") or "").strip()
+                if not ctarget or _ENV_PLACEHOLDER_RE.search(ctarget):
+                    diags.append(
+                        Diagnostic(
+                            "IV_EXT_IFACE_REAL_ENV_INVALID",
+                            Severity.ERROR,
+                            f"{label}.target must record a concrete real/sandbox endpoint without placeholders.",
+                            path=rel,
+                        )
+                    )
+                if str(chk.get("verdict") or "").strip().upper() != "PASS":
+                    diags.append(
+                        Diagnostic(
+                            "IV_EXT_IFACE_CHECK_FAILED",
+                            Severity.ERROR,
+                            f"{label}.verdict is {chk.get('verdict')!r} (expected 'PASS').",
+                            path=rel,
+                        )
+                    )
+            if strict:
+                for ext in ext_list:
+                    eid = str(ext["id"]).strip()
+                    if eid not in checks_by_id:
+                        diags.append(
+                            Diagnostic(
+                                "IV_EXT_IFACE_CHECK_MISSING",
+                                Severity.ERROR,
+                                f"verification_env.external_interface_checks[] is missing entry for declared external interface {eid!r}.",
+                                path=rel,
+                                fix_hint=f"Verify {eid!r} against a real/sandbox endpoint and record its check entry.",
+                            )
+                        )
     return diags

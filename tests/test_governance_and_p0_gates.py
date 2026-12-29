@@ -155,7 +155,7 @@ def test_stage08_09_diff_pinning_cross_check_and_delta_approval(tmp_path: Path) 
             "test_runs": [{"name": "pytest", "status": "FAIL"}],
         },
     )
-    ctx09 = RunContext(root=tmp_path, change_id=cid, stage_id="09-independent-verify")
+    ctx09 = RunContext(root=tmp_path, change_id=cid, stage_id="09-independent-verify", track="micro")
     r09 = run_single_gate("independent-verification", ctx09)
     assert r09.status == GateStatus.FAIL
     codes09 = {d.code for d in r09.diagnostics}

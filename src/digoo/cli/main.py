@@ -290,6 +290,11 @@ def _cmd_ir(args: argparse.Namespace) -> int:
         _emit({"rendered": written}, as_json=True)
         return 0
 
+    if sub == "scaffold":
+        res = ir_store.scaffold_project_artifacts(root, stage=args.stage)
+        _emit(res, as_json=True)
+        return 0
+
     return 2
 
 
@@ -407,34 +412,26 @@ def _cmd_ci_check(args: argparse.Namespace) -> int:
                     if d.severity == Severity.ERROR
                 )
             if "09-independent-verify" in (lane.get("completed_steps") or []) or cdoc.get("status") == "ACCEPTED":
-                iv_path = root / "changes" / cid / "evidence" / "independent-verification.json"
-                bv_path = root / "changes" / cid / "evidence" / "builder-verification.json"
-                if not iv_path.is_file():
-                    errors.append(f"Missing Stage 09 evidence: {iv_path.name}")
-                else:
-                    iv = json.loads(iv_path.read_text(encoding="utf-8"))
-                    if str(iv.get("verdict") or "").upper() != "PASS":
-                        errors.append(f"Stage 09 verdict is {iv.get('verdict')!r}, expected PASS")
-                    reviewer = str(iv.get("reviewer_identity") or "").strip()
-                    builder = str(iv.get("builder_identity") or "").strip()
-                    if not reviewer:
-                        errors.append("Stage 09 evidence missing reviewer_identity")
-                    elif builder and reviewer.lower() == builder.lower():
-                        errors.append(f"Stage 09 self-review detected ({reviewer!r} == {builder!r})")
-                    if bv_path.is_file():
-                        bv = json.loads(bv_path.read_text(encoding="utf-8"))
-                        bv_builder = str(bv.get("builder_identity") or "").strip()
-                        if bv_builder and reviewer and reviewer.lower() == bv_builder.lower():
-                            errors.append(f"Stage 09 reviewer ({reviewer!r}) matches Stage 08 builder ({bv_builder!r})")
-                        bv_hash = str(bv.get("diff_sha256") or "").strip()
-                        iv_hash = str(iv.get("diff_sha256") or "").strip()
-                        if bv_hash and iv_hash != bv_hash:
-                            errors.append("Stage 09 diff_sha256 does not match Stage 08 diff_sha256")
-                    if base_ref:
-                        live = compute_diff_snapshot(root, base_ref=base_ref, change_id=cid)
-                        iv_hash = str(iv.get("diff_sha256") or "").strip()
-                        if live["changed_files"] and iv_hash and iv_hash != live["diff_sha256"]:
-                            errors.append("Stage 09 diff_sha256 does not match live diff snapshot")
+                ctrack = str(cdoc.get("track") or "full")
+                has_ui = ir_store.change_has_frontend_ui(root, cid)
+                has_api = ir_store.change_has_api(root, cid)
+                ci_opts = {"base_ref": base_ref} if base_ref else {}
+                ctx09 = RunContext(
+                    root=root,
+                    change_id=cid,
+                    stage_id="09-independent-verify",
+                    track=ctrack,
+                    has_frontend_ui=has_ui,
+                    options=ci_opts,
+                )
+                gates_to_run = ["independent-verification", "test-evidence-integrity"]
+                if has_ui:
+                    gates_to_run.extend(["ui-wiring", "visual-advisory"])
+                if has_api:
+                    gates_to_run.extend(["backend-wiring", "field-consistency-code"])
+                for gid in gates_to_run:
+                    rep = run_single_gate(gid, ctx09)
+                    errors.extend(d.message for d in rep.diagnostics if d.severity == Severity.ERROR)
 
             overlaps = check_slice_overlap(root, focus_change_id=cid)
             if overlaps and args.strict_overlap:
@@ -650,6 +647,8 @@ def build_parser() -> argparse.ArgumentParser:
     ir_q.add_argument("--change-id", default="")
     ir_r = sp_ir.add_parser("render")
     ir_r.add_argument("--change-id", default="")
+    ir_sc = sp_ir.add_parser("scaffold", help="Create non-destructive starter IR templates for Stages 02-04")
+    ir_sc.add_argument("--stage", default="all", help="02 | 03 | 04 | all")
 
     p_chk = sub.add_parser("check", help="Run declarative stage gates or individual gates in-process")
     p_chk.add_argument("--root", default=None)

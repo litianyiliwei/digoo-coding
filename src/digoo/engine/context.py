@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from digoo.gates.verify import REAL_ENV_MODES, validate_verification_env
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, state_store
 
@@ -294,7 +295,7 @@ def build_stage_context(
             else ""
         )
         has_ch_ext = bool(isinstance(ch_doc, dict) and ch_doc.get("external_interfaces"))
-        need_s07_ext_check = has_ch_ext or b_ext_status not in ("CONFIRMED", "NONE")
+        need_s07_ext_check = has_ch_ext or b_ext_status == "DEFERRED_TO_STAGE_07"
         if need_s07_ext_check:
             ch_ext_errs = ir_store.validate_external_interfaces_review(
                 ch_doc.get("external_interfaces_review") if isinstance(ch_doc, dict) else None,
@@ -310,6 +311,53 @@ def build_stage_context(
                     "(`status='CONFIRMED'` with `summary`, `materials[]`, and `questions_asked[]`; "
                     "or `status='NONE'` with explicit `reason` if this Change has no external integrations)."
                 )
+
+    if stage.code == "09" and change_id and track_id in ("full", "standard"):
+        iv_path = base / "changes" / change_id / "evidence" / "independent-verification.json"
+        iv_doc: dict[str, Any] = {}
+        if iv_path.is_file():
+            try:
+                loaded_iv = json.loads(iv_path.read_text(encoding="utf-8"))
+                if isinstance(loaded_iv, dict):
+                    iv_doc = loaded_iv
+            except Exception:
+                iv_doc = {}
+        ch_path = ir_store.change_ir_path(base, change_id)
+        ext_ifaces: list[dict[str, Any]] = []
+        if ch_path.is_file():
+            try:
+                loaded_ch = json.loads(ch_path.read_text(encoding="utf-8"))
+                if isinstance(loaded_ch, dict):
+                    ext_ifaces = [e for e in (loaded_ch.get("external_interfaces") or []) if isinstance(e, dict)]
+            except Exception:
+                ext_ifaces = []
+        if validate_verification_env(
+            iv_doc,
+            track=track_id,
+            rel=f"changes/{change_id}/evidence/independent-verification.json",
+            external_interfaces=ext_ifaces,
+        ):
+            modes_str = "|".join(sorted(REAL_ENV_MODES))
+            ext_ids = [
+                f"{e.get('id')} ({e.get('provider')})" if e.get("provider") else str(e.get("id"))
+                for e in ext_ifaces
+                if e.get("id")
+            ]
+            ext_hint = (
+                f" plus `external_interface_checks[]` covering declared `external_interfaces[]` ({', '.join(ext_ids)})"
+                if ext_ids
+                else ""
+            )
+            bundle["preflight_warning"] = (
+                "Stage 09 requires real-environment verification (NO stub/mock/fake/in-memory verification, "
+                "NO `NOT_APPLICABLE` bypass on `full`/`standard`): run against a real environment (and re-run "
+                "`smoke_cmd`/`e2e_cmd` when configured in `quality-gates.json`) and record `verification_env` "
+                f"(`mode`: `{modes_str}`, `used_stubs: false`, concrete `target`, optional `verified_services[]`{ext_hint}) "
+                f"in `changes/{change_id}/evidence/independent-verification.json`. "
+                "If any external configuration is missing (URLs, sandbox credentials/env vars, test accounts, callbacks), "
+                "STOP immediately, communicate the missing items to the user, and ask the user to provide them — "
+                "never guess values, never fall back to stubs/mocks, and never record raw secrets in evidence JSON."
+            )
 
     if extract_ids:
         bundle["ir_slice"] = ir_store.query_ir_by_ids(base, extract_ids, change_id=change_id)

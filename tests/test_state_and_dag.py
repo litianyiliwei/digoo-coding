@@ -124,6 +124,12 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
             "reviewer_identity": "verifier-agent",
             "verdict": "PASS",
             "test_runs": [{"name": "vitest-component", "status": "PASS"}],
+            "verification_env": {
+                "mode": "local-live",
+                "used_stubs": False,
+                "target": "http://127.0.0.1:8000",
+                "verified_services": ["orders-api", "orders-web"],
+            },
             "journey_checks": [
                 {
                     "journey_id": "JRN-001",
