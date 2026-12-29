@@ -361,6 +361,20 @@
           "when": "has_frontend_ui",
           "kind": "contract",
           "description": "PAGE index, bidirectional requirements coverage, and 6-dimension Requirements-UI Consistency Check"
+        },
+        {
+          "path": "changes/<change-id>/design/prototype.html",
+          "required": false,
+          "when": "has_frontend_ui",
+          "kind": "contract",
+          "description": "Stage 06 single-file HTML prototype (when single page / <500 lines)"
+        },
+        {
+          "path": "changes/<change-id>/design/prototype/",
+          "required": false,
+          "when": "has_frontend_ui",
+          "kind": "contract",
+          "description": "Stage 06 multi-file HTML prototype directory (index.html, styles.css, PAGE-00N-*.html) — preferred for multi-page or >500-line prototypes"
         }
       ],
       "gates": [
@@ -369,7 +383,7 @@
       "guidance": [
         "Check whether this Change involves frontend page development (clarified in Stage 05 requirements): if yes, execute Stage 06; otherwise Stage 06 completes/skips directly to Stage 07.",
         "Explicitly ask the user whether the prototype is user-provided (`user-provided`) or generated (`generated`); if generated, continue asking whether to use an MCP tool (and which MCP server) or HTML generation, then record mode + generator/mcp_server + concrete `reference` (local path, URL, or design frame ID) via `digoo workflow set-design-source`.",
-        "Record design source provenance, concrete prototype reference, and 6-dimension consistency verdict without requiring screenshots as evidence."
+        "Record design source provenance, concrete prototype reference, and 6-dimension consistency verdict without requiring screenshots as evidence. For multi-page or large (>500-line) HTML prototypes, prefer splitting into one HTML file per page under `changes/<change-id>/design/prototype/` (with shared `styles.css` and `index.html` as `design_source.reference`, plus per-page `pages[].prototype_ref`)."
       ]
     },
     {
@@ -495,6 +509,20 @@
           "required": false,
           "when": "has_frontend_ui",
           "tracks": ["full"]
+        },
+        {
+          "path": "changes/<change-id>/design/prototype.html",
+          "required": false,
+          "when": "has_frontend_ui",
+          "tracks": ["full"],
+          "description": "Stage 06 HTML prototype — authoritative UI/CSS/copy/state source for Stage 08 implementation"
+        },
+        {
+          "path": "changes/<change-id>/design/prototype/",
+          "required": false,
+          "when": "has_frontend_ui",
+          "tracks": ["full"],
+          "description": "Stage 06 multi-file HTML prototype directory — authoritative per-page UI/CSS/copy/state source for Stage 08"
         }
       ],
       "artifacts": [
@@ -531,7 +559,7 @@
       "guidance": [
         "Implement vertically one user_journey (JRN-xxx) at a time: API + component + positive component/e2e behavior test -> green -> next JRN.",
         "Implement strictly within declared Implementation Slice paths (or record justified utility tweaks in footprint-delta.json for Stage 09 review).",
-        "When `has_frontend_ui` is true, read `design_source.reference`, `changes/<change-id>/design/ui-audit.md` (on `full`), and `design.md` `## UI Structure & Prototype Mapping` before implementing pages.",
+        "When `has_frontend_ui` is true, treat Stage 06 prototype HTML (`design_source.reference`, e.g. `changes/<change-id>/design/prototype.html`) as the authoritative input for DOM structure, CSS, copy, and all states (including non-primary/transient states such as loading/parsing/error); use `design.md` only for API/state-machine contracts and `ui-audit.md` for requirements alignment.",
         "Never substitute static gates (ui-wiring/backend-wiring) for component/e2e tests; zero fake handlers, zero placeholder response literals, zero raw DB entities in controller contracts."
       ]
     },
@@ -574,6 +602,20 @@
           "required": false,
           "when": "has_frontend_ui",
           "tracks": ["full"]
+        },
+        {
+          "path": "changes/<change-id>/design/prototype.html",
+          "required": false,
+          "when": "has_frontend_ui",
+          "tracks": ["full"],
+          "description": "Stage 06 HTML prototype — authoritative baseline for Stage 09 visual verification"
+        },
+        {
+          "path": "changes/<change-id>/design/prototype/",
+          "required": false,
+          "when": "has_frontend_ui",
+          "tracks": ["full"],
+          "description": "Stage 06 multi-file HTML prototype directory — authoritative per-page baseline for Stage 09 visual verification"
         },
         {
           "path": "external:real-env-config",
@@ -638,7 +680,7 @@
         "Check existing fixtures/seed scripts and Stage 07/08 test samples first; if necessary real-environment test data is missing or unusable (test account/role refs, pre-seeded entity IDs, upload/media samples, or sandbox test parameters), STOP and ask the user to provide desensitized test data (plus isolation/cleanup policy for write side effects). Optionally record test_data_status / test_data_sources[] in verification_env; never fake payloads or commit real sensitive data.",
         "Independently re-run quality-tests (producing independent-test-receipt.json, with smoke_status cross-checked against independent-verification.json when smoke_cmd is configured), verify diff SHA-256, anti-substitution test receipts, shared-contract Tolerant Reader / Fail-Fast boundaries, and UI/backend wiring.",
         "When `has_frontend_ui` is true, trace every declared user_journey (JRN-xxx) from render guard -> click handler -> API sequence -> navigation timing -> terminal state in `journey_checks[]` citing real component/e2e test files.",
-        "On `full` track with `has_frontend_ui: true`, verify every PAGE-00N against `design_source.reference` and record `changes/<change-id>/evidence/visual-check.json` with zero unresolved drift (strict blocking gate)."
+        "On `full` track with `has_frontend_ui: true`, verify every PAGE-00N (including non-primary/transient/error states present in the prototype) directly against Stage 06 prototype HTML (`design_source.reference`) and record `changes/<change-id>/evidence/visual-check.json` with zero unresolved drift (strict blocking gate)."
       ]
     },
     {

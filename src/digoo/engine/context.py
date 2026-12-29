@@ -89,14 +89,18 @@ def build_stage_context(
         cand_paths = [spec.expand_path(inp.path, change_id)] + [
             spec.expand_path(a, change_id) for a in inp.alt_paths
         ]
-        resolved_path = next((p for p in cand_paths if (base / p).is_file()), cand_paths[0])
+        def _path_exists(rel_path: str) -> bool:
+            target = base / rel_path
+            return target.is_dir() if rel_path.endswith("/") else target.is_file()
+
+        resolved_path = next((p for p in cand_paths if _path_exists(p)), cand_paths[0])
         inputs.append(
             {
                 "path": resolved_path,
                 "required": inp.required,
                 "source": inp.source,
                 "when": inp.when,
-                "exists": (base / resolved_path).is_file(),
+                "exists": _path_exists(resolved_path),
             }
         )
     outputs = [
@@ -146,7 +150,7 @@ def build_stage_context(
             for p in cidoc.get("pages") or []:
                 if isinstance(p, dict) and p.get("id"):
                     entry: dict[str, Any] = {"id": str(p["id"])}
-                    for k in ("route", "title", "prototype_ref", "layout_regions", "states", "tokens_ref"):
+                    for k in ("route", "component_path", "title", "prototype_ref", "layout_regions", "states", "tokens_ref"):
                         if p.get(k):
                             entry[k] = p[k]
                     pages_summary.append(entry)
@@ -159,6 +163,85 @@ def build_stage_context(
             bundle["design_source"] = ds
         if pages_summary:
             bundle["pages"] = pages_summary
+
+    if stage.code in ("08", "09") and has_frontend_ui:
+        default_proto = spec.expand_path("changes/<change-id>/design/prototype.html", change_id)
+        default_proto_dir = spec.expand_path("changes/<change-id>/design/prototype/", change_id)
+        if ds:
+            ref = str(ds.get("reference") or "").strip()
+            if ref:
+                if ir_store.is_external_design_ref(ref):
+                    inputs[:] = [
+                        item
+                        for item in inputs
+                        if not (item.get("path") in (default_proto, default_proto_dir) and not item.get("exists"))
+                    ]
+                    inputs.append(
+                        {
+                            "path": ref,
+                            "required": True,
+                            "source": "external",
+                            "when": "has_frontend_ui",
+                            "exists": None,
+                            "description": "Stage 06 authoritative UI prototype reference",
+                        }
+                    )
+                else:
+                    local_path = ref.split("#", 1)[0].split("?", 1)[0]
+                    target = base / local_path
+                    exists_local = target.is_dir() if local_path.endswith("/") else target.is_file()
+                    matched = next((item for item in inputs if item.get("path") == local_path), None)
+                    desc = (
+                        f"Stage 06 authoritative UI prototype ({ref})"
+                        if ref != local_path
+                        else "Stage 06 authoritative UI prototype"
+                    )
+                    if matched is not None:
+                        matched["required"] = True
+                        matched["exists"] = exists_local
+                        matched["description"] = desc
+                    else:
+                        inputs.append(
+                            {
+                                "path": local_path,
+                                "required": True,
+                                "source": "design_source",
+                                "when": "has_frontend_ui",
+                                "exists": exists_local,
+                                "description": desc,
+                            }
+                        )
+                    # Hide unused optional single/multi-file placeholder entries that do not exist on disk
+                    inputs[:] = [
+                        item
+                        for item in inputs
+                        if not (
+                            item.get("path") in (default_proto, default_proto_dir)
+                            and item.get("path") != local_path
+                            and not item.get("exists")
+                        )
+                    ]
+
+        # Surface unique per-page local prototype HTML files (e.g. design/prototype/PAGE-003-upload.html)
+        seen_paths = {str(item.get("path") or "") for item in inputs}
+        for p in pages_summary:
+            pref = str(p.get("prototype_ref") or "").strip()
+            if not pref or ir_store.is_external_design_ref(pref):
+                continue
+            p_local = pref.split("#", 1)[0].split("?", 1)[0]
+            if not p_local or p_local in seen_paths:
+                continue
+            seen_paths.add(p_local)
+            inputs.append(
+                {
+                    "path": p_local,
+                    "required": True,
+                    "source": "page_prototype",
+                    "when": "has_frontend_ui",
+                    "exists": (base / p_local).is_file(),
+                    "description": f"Stage 06 prototype HTML for {p['id']}",
+                }
+            )
 
     if stage.code == "02":
         dom_path = ir_store.domain_ir_path(base)

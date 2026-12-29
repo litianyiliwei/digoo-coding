@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.6.2 — 2026-12-29
+
+### Changed
+
+- **Stage 06 Prototype HTML as Authoritative Stage 08/09 Input (`workflow.spec.json`, `context.py`)** — Declared optional `changes/<change-id>/design/prototype.html` (single-file) and `changes/<change-id>/design/prototype/` (multi-file directory: `index.html`, `styles.css`, `PAGE-00N-*.html`) as Stage 06 contract artifacts and Stage 08/09 inputs on `full` track so `guard.py` freezes prototype files after Stage 06 approval; updated `build_stage_context()` in `context.py` to support directory `is_dir()` checks, include `component_path` in `pages[]`, inject `design_source.reference` and unique local `pages[].prototype_ref` paths directly into Stage 08/09 `inputs[]`, and hide nonexistent default placeholders.
+- **Skills, Rules & Tests** — Updated `architect-analyst/SKILL.md`, `builder/SKILL.md`, `independent-verifier/SKILL.md`, `rules_zh.md`, and `rules_en.md` to establish Stage 06 prototype HTML (preferring one HTML file per page + shared `styles.css` + `index.html` for multi-page or >500-line prototypes) as the authoritative UI source of truth for Stages 08 & 09; added multi-file input & guard-freeze tests in `tests/test_ui_fidelity.py` (`63 passed`, `25` registered gates, `io_closure: OK`).
+
 ## 4.6.1 — 2026-12-29
 
 ### Added
