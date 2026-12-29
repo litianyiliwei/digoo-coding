@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.6.1 — 2026-12-29
+
+### Added
+
+- **Stage 09 Real-Environment Test Data Guidance & Checks (`external:real-env-test-data`, `test_data_status`, `test_data_sources[]`)** — Added optional `external:real-env-test-data` input to Stage 09 in `workflow.spec.json`; extended `validate_verification_env()` in `verify.py` to block fail-closed (`IV_TEST_DATA_PENDING`) when `verification_env.test_data_status` is `MISSING`/`PENDING`/`WAITING_USER`/`PENDING_USER`/`UNAVAILABLE` and validate optional `test_data_sources[]` entries (rejecting placeholders and stub/mock markers); rendered `Test Data` in Stage 09/10 handoff reports (`handoff.py`); expanded Stage 09 `preflight_warning` (`context.py`), `independent-verifier/SKILL.md`, `rules_zh.md`, `rules_en.md`, and `tests/test_stage09_real_env_verification.py` (`62 passed`, `25` registered gates, `io_closure: OK`).
+
 ## 4.6.0 — 2026-12-29
 
 ### Added

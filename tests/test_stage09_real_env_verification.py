@@ -236,8 +236,9 @@ def test_stage09_external_interface_real_env_checks_and_pass(tmp_path: Path) -> 
     assert "real-environment verification" in warn_text
     assert "EXT-PAY (Stripe)" in warn_text and "EXT-SMS (AliSMS)" in warn_text
     assert "ask the user to provide" in warn_text
+    assert "test_data_status" in warn_text
 
-    # Explicit external_config_status=PENDING_USER blocks Stage 09 fail-closed
+    # Explicit external_config_status=PENDING_USER and test_data_status=WAITING_USER block Stage 09 fail-closed
     write_json(
         tmp_path / f"changes/{cid}/evidence/independent-verification.json",
         {
@@ -250,10 +251,18 @@ def test_stage09_external_interface_real_env_checks_and_pass(tmp_path: Path) -> 
                 "used_stubs": False,
                 "target": "https://staging.example.com",
                 "external_config_status": "PENDING_USER",
+                "test_data_status": "WAITING_USER",
+                "test_data_sources": [{"name": "mock-orders", "mode": "mock"}, "TODO"],
             },
         },
     )
-    assert "IV_EXTERNAL_CONFIG_PENDING" in {d.code for d in run_single_gate("independent-verification", ctx09).diagnostics}
+    pending_codes = {d.code for d in run_single_gate("independent-verification", ctx09).diagnostics}
+    assert {
+        "IV_EXTERNAL_CONFIG_PENDING",
+        "IV_TEST_DATA_PENDING",
+        "IV_STUB_VERIFICATION_FORBIDDEN",
+        "IV_VERIFICATION_ENV_INVALID",
+    } <= pending_codes
 
     # Valid complete real-env verification passes cleanly & clears preflight_warning & renders handoff
     write_json(
@@ -268,6 +277,8 @@ def test_stage09_external_interface_real_env_checks_and_pass(tmp_path: Path) -> 
                 "used_stubs": False,
                 "target": "https://staging.example.com",
                 "verified_services": ["orders-api", "postgres-staging"],
+                "test_data_status": "USER_PROVIDED",
+                "test_data_sources": ["fixtures/desensitized-orders.json"],
                 "external_interface_checks": [
                     {
                         "id": "EXT-PAY",
@@ -295,6 +306,7 @@ def test_stage09_external_interface_real_env_checks_and_pass(tmp_path: Path) -> 
     md_text = md_path.read_text(encoding="utf-8")
     assert "## Real-Environment Verification" in md_text
     assert "https://staging.example.com" in md_text
+    assert "USER_PROVIDED" in md_text and "fixtures/desensitized-orders.json" in md_text
     assert "EXT-PAY" in md_text and "EXT-SMS" in md_text
 
 

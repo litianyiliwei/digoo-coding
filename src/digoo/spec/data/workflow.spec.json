@@ -580,6 +580,12 @@
           "source": "external",
           "required": false,
           "description": "User-provided real-environment configuration when needed (endpoints, sandbox credentials/env var names, test accounts, callbacks; never commit raw secrets into evidence JSON)"
+        },
+        {
+          "path": "external:real-env-test-data",
+          "source": "external",
+          "required": false,
+          "description": "User-provided desensitized real-environment test data when existing fixtures/seeds are insufficient (test account refs, sample IDs, upload files, sandbox parameters, isolation/cleanup policy)"
         }
       ],
       "artifacts": [
@@ -629,6 +635,7 @@
         "MUST execute in an independent read-only Reviewer/Verifier session (reviewer identity != builder identity).",
         "Stage 09 MUST verify against a real environment (NO stub/mock/fake/in-memory verification, NO NOT_APPLICABLE bypass on full/standard): record verification_env ({mode: real|local-live|staging|sandbox|production-canary, used_stubs: false, target: '<real-env-target>', verified_services[]}) and external_interface_checks[] covering every declared external_interfaces[] entry; micro track stays lightweight when verification_env is omitted but still forbids any stub/mock markers.",
         "If external configuration is required and missing (environment URLs, sandbox/API credentials, env vars, test accounts, certificates, or callbacks), STOP immediately, clearly list the missing items (service, key/env var name, environment, purpose), communicate with the user, and ask the user to provide them; never guess/fabricate config, never fall back to stubs/mocks, and never write raw secrets into evidence JSON (record env var names or redacted references only).",
+        "Check existing fixtures/seed scripts and Stage 07/08 test samples first; if necessary real-environment test data is missing or unusable (test account/role refs, pre-seeded entity IDs, upload/media samples, or sandbox test parameters), STOP and ask the user to provide desensitized test data (plus isolation/cleanup policy for write side effects). Optionally record test_data_status / test_data_sources[] in verification_env; never fake payloads or commit real sensitive data.",
         "Independently re-run quality-tests (producing independent-test-receipt.json, with smoke_status cross-checked against independent-verification.json when smoke_cmd is configured), verify diff SHA-256, anti-substitution test receipts, shared-contract Tolerant Reader / Fail-Fast boundaries, and UI/backend wiring.",
         "When `has_frontend_ui` is true, trace every declared user_journey (JRN-xxx) from render guard -> click handler -> API sequence -> navigation timing -> terminal state in `journey_checks[]` citing real component/e2e test files.",
         "On `full` track with `has_frontend_ui: true`, verify every PAGE-00N against `design_source.reference` and record `changes/<change-id>/evidence/visual-check.json` with zero unresolved drift (strict blocking gate)."

@@ -594,6 +594,77 @@ def validate_verification_env(
             )
         )
 
+    # Optional explicit test data readiness marker — block if waiting on user-provided real-env test data
+    td_status = str(env.get("test_data_status") or "").strip().upper()
+    if td_status and td_status in ("MISSING", "PENDING", "WAITING_USER", "PENDING_USER", "UNAVAILABLE"):
+        diags.append(
+            Diagnostic(
+                "IV_TEST_DATA_PENDING",
+                Severity.ERROR,
+                f"verification_env.test_data_status={env.get('test_data_status')!r}; Stage 09 is blocked waiting for user-provided real-environment test data.",
+                path=rel,
+                fix_hint=(
+                    "First check existing fixtures/seed scripts; if real-environment test data is missing (test accounts, sample IDs, "
+                    "upload files, sandbox parameters, or isolation/cleanup policy), stop and ask the user to provide desensitized test data. "
+                    "Never fabricate data, fall back to stubs/mocks, or write sensitive secrets into evidence JSON."
+                ),
+            )
+        )
+
+    # Validate optional test_data_sources[]
+    if "test_data_sources" in env and env["test_data_sources"] is not None:
+        tds = env["test_data_sources"]
+        if not isinstance(tds, list):
+            diags.append(
+                Diagnostic(
+                    "IV_VERIFICATION_ENV_INVALID",
+                    Severity.ERROR,
+                    "verification_env.test_data_sources must be a list when provided.",
+                    path=rel,
+                )
+            )
+        else:
+            for idx, item in enumerate(tds, start=1):
+                if isinstance(item, str):
+                    if not item.strip() or _ENV_PLACEHOLDER_RE.search(item):
+                        diags.append(
+                            Diagnostic(
+                                "IV_VERIFICATION_ENV_INVALID",
+                                Severity.ERROR,
+                                f"verification_env.test_data_sources[{idx}] must be a non-empty source reference without placeholders.",
+                                path=rel,
+                            )
+                        )
+                elif isinstance(item, dict):
+                    label = str(item.get("name") or item.get("source") or item.get("ref") or "").strip()
+                    if not label or _ENV_PLACEHOLDER_RE.search(label):
+                        diags.append(
+                            Diagnostic(
+                                "IV_VERIFICATION_ENV_INVALID",
+                                Severity.ERROR,
+                                f"verification_env.test_data_sources[{idx}] requires non-empty name/source/ref without placeholders.",
+                                path=rel,
+                            )
+                        )
+                    if item.get("used_stubs") is True or str(item.get("mode") or "").strip().lower() in FORBIDDEN_ENV_MODES:
+                        diags.append(
+                            Diagnostic(
+                                "IV_STUB_VERIFICATION_FORBIDDEN",
+                                Severity.ERROR,
+                                f"verification_env.test_data_sources[{label or idx}] reports stub/mock data; forbidden in Stage 09.",
+                                path=rel,
+                            )
+                        )
+                else:
+                    diags.append(
+                        Diagnostic(
+                            "IV_VERIFICATION_ENV_INVALID",
+                            Severity.ERROR,
+                            f"verification_env.test_data_sources[{idx}] must be a string or object.",
+                            path=rel,
+                        )
+                    )
+
     diags.extend(
         _validate_env_mode_and_stub_flag(
             env.get("mode"),

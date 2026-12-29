@@ -356,7 +356,10 @@ def build_stage_context(
                 f"in `changes/{change_id}/evidence/independent-verification.json`. "
                 "If any external configuration is missing (URLs, sandbox credentials/env vars, test accounts, callbacks), "
                 "STOP immediately, communicate the missing items to the user, and ask the user to provide them — "
-                "never guess values, never fall back to stubs/mocks, and never record raw secrets in evidence JSON."
+                "never guess values, never fall back to stubs/mocks, and never record raw secrets in evidence JSON. "
+                "Also check existing fixtures/seed scripts first; if real-environment test data is missing (sample IDs, "
+                "account/role refs, upload files, sandbox parameters, or cleanup/isolation rules), ask the user to provide "
+                "desensitized test data (optional `test_data_status` / `test_data_sources[]`)."
             )
 
     if extract_ids:

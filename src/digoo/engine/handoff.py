@@ -408,6 +408,16 @@ def _render_change_transparency_sections(root: Path, stage_id: str, change_id: s
                 ])
                 if svc_labels:
                     sections.append(f"- **Verified Services**: {', '.join(svc_labels)}")
+                td_sources = venv.get("test_data_sources") or []
+                td_labels = [
+                    str(s.get("name") or s.get("source") or s.get("ref") or "") if isinstance(s, dict) else str(s)
+                    for s in td_sources
+                ]
+                td_labels = [x for x in td_labels if x.strip()]
+                if td_labels or venv.get("test_data_status"):
+                    td_st = f"`{venv.get('test_data_status')}`" if venv.get("test_data_status") else "`PROVIDED`"
+                    td_detail = f" — {', '.join(td_labels)}" if td_labels else ""
+                    sections.append(f"- **Test Data**: {td_st}{td_detail}")
                 ext_chks = [x for x in (venv.get("external_interface_checks") or []) if isinstance(x, dict)]
                 if ext_chks:
                     sections.extend([
