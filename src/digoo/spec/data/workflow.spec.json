@@ -186,6 +186,11 @@
           "description": "Direct user alignment and confirmation on technology stack choices, constraints, and trade-offs"
         },
         {
+          "path": "external:development-mode-confirmation",
+          "source": "external",
+          "description": "User confirmation of greenfield vs existing-codebase development (if existing, inspect and understand existing code before designing)"
+        },
+        {
           "path": "external:external-interface-materials",
           "source": "external",
           "required": false,
@@ -197,7 +202,7 @@
           "path": "docs/architecture/baseline-manifest.json",
           "required": true,
           "kind": "contract",
-          "description": "Frozen baseline manifest recording confirmed tech_stack_selection, external_interfaces_review, stacks, and constraint hashes (frozen after Stage 03 approval; mutate only via amend-baseline)"
+          "description": "Frozen baseline manifest recording confirmed development_mode (with codebase_understanding when existing), tech_stack_selection, external_interfaces_review, stacks, and constraint hashes (frozen after Stage 03 approval; mutate only via amend-baseline)"
         },
         {
           "path": "docs/architecture/architecture.md",
@@ -233,6 +238,7 @@
         { "gate_id": "ir-governance", "when": "has_governance_ir" }
       ],
       "guidance": [
+        "Explicitly ask the user whether this project is greenfield development (`greenfield`) or built on existing code (`existing`), and record real Q&A in docs/architecture/baseline-manifest.json development_mode (status='CONFIRMED', mode, summary, questions_asked[]). If mode='existing', inspect and understand the existing codebase (architecture, modules, entrypoints, conventions, constraints) BEFORE designing, and record codebase_understanding (status='COMPLETED', reviewed_paths[], summary, optional key_findings[]/constraints[]).",
         "Before asking the user, first inspect existing repository stack/manifests and docs/project/toolchain-report.md (record in tech_stack_selection.existing_stack[]).",
         "Communicate with the user to align on undecided technology stack selections, trade-offs, and constraints (language/framework, database/storage, UI library, auth/deployment, testing stack); never choose unconfirmed stacks silently. Record confirmed decisions and Q&A in docs/architecture/baseline-manifest.json tech_stack_selection (status='CONFIRMED').",
         "Check for existing external/third-party interface docs, SDKs, or specs and confirm with the user in baseline-manifest.json external_interfaces_review (status='CONFIRMED' with materials[] and Q&A, status='NONE' with reason, or status='DEFERRED_TO_STAGE_07' with reason if detailed interface materials will be confirmed in Stage 07).",
@@ -403,6 +409,11 @@
           "tracks": ["full", "standard"]
         },
         {
+          "path": "external:development-mode-confirmation",
+          "source": "external",
+          "description": "User confirmation of greenfield vs existing-codebase development for this Change (if existing, inspect and understand relevant existing code before detailed design)"
+        },
+        {
           "path": "external:external-interface-materials",
           "source": "external",
           "required": false,
@@ -415,7 +426,7 @@
           "required": true,
           "ir_backed": true,
           "kind": "ir",
-          "description": "Frozen Change IR with ui_actions, field_mappings, implementation slice, and test_cases"
+          "description": "Frozen Change IR with development_mode (plus codebase_understanding when existing), ui_actions, field_mappings, implementation slice, and test_cases"
         },
         {
           "path": "changes/<change-id>/design.md",
@@ -450,6 +461,7 @@
         { "gate_id": "slice-overlap", "advisory": true }
       ],
       "guidance": [
+        "Explicitly ask the user whether this Change is greenfield development (`greenfield`) or built on existing code (`existing`), and record real Q&A in .digoo/ir/changes/<change-id>.json development_mode (status='CONFIRMED', mode, summary, questions_asked[]). If mode='existing', inspect and understand the relevant existing code (files, modules, call chains, contracts, conventions, constraints) BEFORE authoring detailed design, and record codebase_understanding (status='COMPLETED', reviewed_paths[], summary, optional key_findings[]/constraints[]).",
         "If this Change integrates external/third-party interfaces (or Stage 03 set external_interfaces_review.status='DEFERRED_TO_STAGE_07'), first inspect existing interface docs/SDKs/configs and communicate with the user to confirm interface docs, auth/credentials, sandbox availability, rate limits/error codes, and callbacks; record external_interfaces_review (status='CONFIRMED' with materials[] & Q&A, or status='NONE' with reason) plus external_interfaces[] (id, provider, verification_strategy).",
         "Define field-level OpenAPI 2xx schemas, declare closed-set `enum` values explicitly in OpenAPI (annotate dynamic dictionary/config sources instead of bare guesses), set explicit `style` and `explode` on every query array parameter (e.g. `style: \"form\"`, `explode: true`), and document Fail-Fast HTTP 400 behavior for unknown query keys and invalid enum values on live internal APIs.",
         "Bind every UI control + page-init lifecycle in IR ui_actions (use operation_sequence[] for single-click multi-API orchestration, plus pre_state/post_state/navigates_to), and declare Implementation Slice (owned/integration paths). Unpack dense filter bars / multi-option controls into `pages[].controls[]` (exempt from `max_ui_actions` budget) with `binds_query_param`, `options_enum`, `dom_marker`, and `action_id` instead of bundling dozens of controls into one coarse action label; list intentionally non-UI query params in `pages[].non_ui_params[]`.",

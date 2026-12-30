@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from conftest import sample_baseline_manifest, sample_change_ir, sample_domain_ir, sample_roadmap_ir, write_json, write_text
+from conftest import sample_baseline_manifest, sample_change_ir, sample_development_mode, sample_domain_ir, sample_roadmap_ir, write_json, write_text
 
 from digoo.cli.init_cmd import init_project
 from digoo.cli.main import main as cli_main
@@ -81,6 +81,7 @@ def test_micro_scaffold_and_context_stay_lightweight(tmp_path: Path) -> None:
             "has_api": False,
             "target_platforms": ["backend"],
             "acceptance_criteria": [{"id": "AC-001", "description": "Bug fixed."}],
+            "development_mode": sample_development_mode("existing", reviewed_paths=["src/fix.py"]),
             "slice": {"owned": ["src/fix.py"], "integration": []},
             "test_cases": [{"id": "TC-001", "ac_ids": ["AC-001"], "level": "unit", "summary": "Regression test"}],
         }

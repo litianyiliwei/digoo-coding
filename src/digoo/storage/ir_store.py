@@ -29,6 +29,7 @@ BOUNDARY_MODES = frozenset({"TOLERANT_READER", "FAIL_FAST"})
 LAYOUT_STRATEGIES = frozenset({"footprint", "module-packages", "none"})
 PROTOTYPE_SOURCES = frozenset({"user-provided", "generated"})
 PROTOTYPE_GENERATORS = frozenset({"mcp", "html"})
+DEVELOPMENT_MODES = frozenset({"greenfield", "existing"})
 DISCOVERY_STATUSES = frozenset({"CONFIRMED"})
 RESEARCH_STATUSES = frozenset({"COMPLETED", "NOT_APPLICABLE"})
 EXT_IFACE_REVIEW_STAGE03_STATUSES = frozenset({"CONFIRMED", "NONE", "DEFERRED_TO_STAGE_07"})
@@ -536,6 +537,184 @@ def validate_competitor_research(
                             path=rel,
                         )
                     )
+
+    return diags
+
+
+def validate_development_mode(
+    dev_mode: Any,
+    *,
+    rel: str,
+    required: bool = False,
+) -> list[Diagnostic]:
+    """Validate Stage 03 / Stage 07 greenfield vs existing-code confirmation and understanding record."""
+    fix_hint = (
+        "Ask the user whether this is greenfield development ('greenfield') or based on existing code ('existing'), "
+        "and record development_mode={mode: 'greenfield'|'existing', status: 'CONFIRMED', summary: '...', "
+        "questions_asked: [{question: '...', answer: '...', source: 'user'}]}. "
+        "When mode='existing', first inspect and understand the existing code and include "
+        "codebase_understanding={status: 'COMPLETED', reviewed_paths: [...], summary: '...', "
+        "key_findings: [...], constraints: [...]}."
+    )
+    if dev_mode is None:
+        if required:
+            return [
+                Diagnostic(
+                    "DEV_MODE_MISSING",
+                    Severity.ERROR,
+                    f"Missing development_mode in {rel}; ask whether this is greenfield or based on existing code before designing.",
+                    path=rel,
+                    fix_hint=fix_hint,
+                )
+            ]
+        return []
+    if not isinstance(dev_mode, dict):
+        return [
+            Diagnostic(
+                "DEV_MODE_FORMAT",
+                Severity.ERROR,
+                f"development_mode must be a JSON object in {rel}.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        ]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(dev_mode)
+    if hit:
+        diags.append(
+            Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in development_mode", path=rel)
+        )
+
+    mode = str(dev_mode.get("mode") or "").strip().lower()
+    if mode not in DEVELOPMENT_MODES:
+        diags.append(
+            Diagnostic(
+                "DEV_MODE_VALUE_INVALID",
+                Severity.ERROR,
+                f"development_mode.mode must be 'greenfield' or 'existing' (got {dev_mode.get('mode')!r}).",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+
+    status = str(dev_mode.get("status") or "").strip().upper()
+    if status not in DISCOVERY_STATUSES:
+        diags.append(
+            Diagnostic(
+                "DEV_MODE_UNCONFIRMED",
+                Severity.ERROR,
+                f"development_mode.status must be 'CONFIRMED' after asking the user (got {dev_mode.get('status')!r}).",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+
+    if not str(dev_mode.get("summary") or "").strip():
+        diags.append(
+            Diagnostic(
+                "DEV_MODE_SUMMARY_MISSING",
+                Severity.ERROR,
+                "development_mode.summary must summarize the confirmed development mode decision.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+
+    questions = dev_mode.get("questions_asked")
+    if not isinstance(questions, list) or not questions:
+        diags.append(
+            Diagnostic(
+                "DEV_MODE_QUESTIONS_EMPTY",
+                Severity.ERROR,
+                "development_mode.questions_asked must record at least one question and user answer confirming greenfield vs existing code.",
+                path=rel,
+                fix_hint=fix_hint,
+            )
+        )
+    else:
+        for idx, q in enumerate(questions, start=1):
+            if (
+                not isinstance(q, dict)
+                or not str(q.get("question") or "").strip()
+                or not str(q.get("answer") or "").strip()
+            ):
+                diags.append(
+                    Diagnostic(
+                        "DEV_MODE_QUESTION_INVALID",
+                        Severity.ERROR,
+                        f"development_mode.questions_asked[{idx}] requires non-empty question and answer.",
+                        path=rel,
+                    )
+                )
+
+    if mode == "existing":
+        cu = dev_mode.get("codebase_understanding")
+        if cu is None:
+            diags.append(
+                Diagnostic(
+                    "CODEBASE_UNDERSTANDING_MISSING",
+                    Severity.ERROR,
+                    f"development_mode.codebase_understanding is required in {rel} when mode='existing'; inspect and understand the existing code before designing.",
+                    path=rel,
+                    fix_hint=fix_hint,
+                )
+            )
+        elif not isinstance(cu, dict):
+            diags.append(
+                Diagnostic(
+                    "CODEBASE_UNDERSTANDING_FORMAT",
+                    Severity.ERROR,
+                    "development_mode.codebase_understanding must be a JSON object.",
+                    path=rel,
+                    fix_hint=fix_hint,
+                )
+            )
+        else:
+            cu_status = str(cu.get("status") or "").strip().upper()
+            if cu_status != "COMPLETED":
+                diags.append(
+                    Diagnostic(
+                        "CODEBASE_UNDERSTANDING_INCOMPLETE",
+                        Severity.ERROR,
+                        f"development_mode.codebase_understanding.status must be 'COMPLETED' (got {cu.get('status')!r}).",
+                        path=rel,
+                        fix_hint=fix_hint,
+                    )
+                )
+            rpaths = cu.get("reviewed_paths")
+            if not isinstance(rpaths, list) or not rpaths or not all(isinstance(x, str) and x.strip() for x in rpaths):
+                diags.append(
+                    Diagnostic(
+                        "CODEBASE_UNDERSTANDING_PATHS_EMPTY",
+                        Severity.ERROR,
+                        "development_mode.codebase_understanding.reviewed_paths must list at least one inspected path/module.",
+                        path=rel,
+                        fix_hint=fix_hint,
+                    )
+                )
+            if not str(cu.get("summary") or "").strip():
+                diags.append(
+                    Diagnostic(
+                        "CODEBASE_UNDERSTANDING_SUMMARY_MISSING",
+                        Severity.ERROR,
+                        "development_mode.codebase_understanding.summary must summarize what was understood from the existing code.",
+                        path=rel,
+                        fix_hint=fix_hint,
+                    )
+                )
+            for list_key in ("key_findings", "constraints", "entry_points", "affected_modules", "risks"):
+                if list_key in cu and cu[list_key] is not None:
+                    val = cu[list_key]
+                    if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
+                        diags.append(
+                            Diagnostic(
+                                "CODEBASE_UNDERSTANDING_FIELD_INVALID",
+                                Severity.ERROR,
+                                f"development_mode.codebase_understanding.{list_key} must be a list of non-empty strings when provided.",
+                                path=rel,
+                            )
+                        )
 
     return diags
 
@@ -1902,6 +2081,11 @@ def validate_change_ir(
             doc.get("competitor_research"), rel=rel, required=req_discovery_required
         )
     )
+    diags.extend(
+        validate_development_mode(
+            doc.get("development_mode"), rel=rel, required=(phase == "design")
+        )
+    )
 
     # Requirements MUST explicitly declare whether this Change involves frontend page development
     # via `has_frontend_ui` (bool) and/or `target_platforms` (non-empty list of valid platforms).
@@ -2662,6 +2846,47 @@ def render_markdown_views(root: Path, *, change_id: str | None = None, respect_g
             f"- **Owned Paths**: {', '.join(sl.get('owned') or []) or '-'}",
             f"- **Integration Paths**: {', '.join(sl.get('integration') or []) or '-'}",
         ]
+        if isinstance(ch.get("development_mode"), dict):
+            dm = ch["development_mode"]
+            des_lines.extend([
+                "",
+                "## Development Mode",
+                "",
+                f"- **Mode**: `{str(dm.get('mode') or '').lower() or '-'}` (`{dm.get('status', 'UNKNOWN')}`)",
+            ])
+            if dm.get("summary"):
+                des_lines.append(f"- **Summary**: {dm['summary']}")
+            dqs = [q for q in (dm.get("questions_asked") or []) if isinstance(q, dict)]
+            if dqs:
+                des_lines.extend(["", "| Question | Answer | Source |", "|---|---|---|"])
+                for q in dqs:
+                    des_lines.append(
+                        f"| {q.get('question', '')} | {q.get('answer', '')} | `{q.get('source', 'user')}` |"
+                    )
+            cu = dm.get("codebase_understanding")
+            if isinstance(cu, dict):
+                des_lines.extend([
+                    "",
+                    "### Existing Codebase Understanding",
+                    "",
+                    f"- **Status**: `{cu.get('status', 'UNKNOWN')}`",
+                ])
+                if cu.get("reviewed_paths"):
+                    des_lines.append(
+                        f"- **Reviewed Paths**: {', '.join(str(x) for x in cu['reviewed_paths'])}"
+                    )
+                if cu.get("summary"):
+                    des_lines.append(f"- **Summary**: {cu['summary']}")
+                for label, key in (
+                    ("Entry Points", "entry_points"),
+                    ("Affected Modules", "affected_modules"),
+                    ("Key Findings", "key_findings"),
+                    ("Constraints", "constraints"),
+                    ("Risks", "risks"),
+                ):
+                    vals = [str(x) for x in (cu.get(key) or []) if str(x).strip()]
+                    if vals:
+                        des_lines.append(f"- **{label}**: {'; '.join(vals)}")
         if isinstance(ch.get("design_source"), dict):
             ds = ch["design_source"]
             ds_desc = str(ds.get("mode") or "")
@@ -2927,6 +3152,12 @@ def scaffold_sample_change_ir(root: Path, change_id: str, *, track: str = "full"
             "field_mappings": [],
             "slice": {"owned": [], "integration": []},
             "test_cases": [],
+            "development_mode": {
+                "mode": "",
+                "status": "DRAFT",
+                "summary": "",
+                "questions_asked": [],
+            },
         }
         # Micro track skips Stage 05 and goes straight to Stage 07; omit Stage 05 discovery/research stubs
         # so the low-ceremony track does not fail design-phase validation.
@@ -3011,6 +3242,12 @@ def scaffold_project_artifacts(root: Path, *, stage: str = "all") -> dict[str, l
             "docs/architecture/baseline-manifest.json",
             {
                 "status": "DRAFT",
+                "development_mode": {
+                    "mode": "",
+                    "status": "DRAFT",
+                    "summary": "",
+                    "questions_asked": [],
+                },
                 "tech_stack_selection": {
                     "status": "DRAFT",
                     "existing_stack": [],

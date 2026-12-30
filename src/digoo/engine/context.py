@@ -425,6 +425,11 @@ def build_stage_context(
                     mdoc = loaded
             except Exception:
                 mdoc = None
+        dm_errs = ir_store.validate_development_mode(
+            mdoc.get("development_mode") if isinstance(mdoc, dict) else None,
+            rel="docs/architecture/baseline-manifest.json",
+            required=True,
+        )
         ts_errs = ir_store.validate_tech_stack_selection(
             mdoc.get("tech_stack_selection") if isinstance(mdoc, dict) else None,
             rel="docs/architecture/baseline-manifest.json",
@@ -437,6 +442,13 @@ def build_stage_context(
             allow_defer=True,
         )
         s03_warnings: list[str] = []
+        if dm_errs:
+            s03_warnings.append(
+                "ask the user whether this project is greenfield (`greenfield`) or built on existing code (`existing`) "
+                "and record `development_mode` in baseline-manifest.json (`mode`, `status='CONFIRMED'`, `summary`, "
+                "`questions_asked[]`); if `mode='existing'`, inspect and understand the existing codebase FIRST and record "
+                "`codebase_understanding` (`status='COMPLETED'`, `reviewed_paths[]`, `summary`)"
+            )
         if ts_errs:
             s03_warnings.append(
                 "align on technology stack selection with the user before freezing baseline-manifest.json: "
@@ -532,6 +544,19 @@ def build_stage_context(
         )
         has_ch_ext = bool(isinstance(ch_doc, dict) and ch_doc.get("external_interfaces"))
         need_s07_ext_check = has_ch_ext or b_ext_status == "DEFERRED_TO_STAGE_07"
+        s07_warnings: list[str] = []
+        dm_errs = ir_store.validate_development_mode(
+            ch_doc.get("development_mode") if isinstance(ch_doc, dict) else None,
+            rel=f"{ir_store.IR_CHANGES_DIR_REL}/{change_id}.json",
+            required=True,
+        )
+        if dm_errs:
+            s07_warnings.append(
+                "ask the user whether this Change is greenfield (`greenfield`) or built on existing code (`existing`) "
+                "and record `development_mode` in Change IR (`mode`, `status='CONFIRMED'`, `summary`, "
+                "`questions_asked[]`); if `mode='existing'`, inspect and understand the relevant existing code FIRST "
+                "and record `codebase_understanding` (`status='COMPLETED'`, `reviewed_paths[]`, `summary`)"
+            )
         if need_s07_ext_check:
             ch_ext_errs = ir_store.validate_external_interfaces_review(
                 ch_doc.get("external_interfaces_review") if isinstance(ch_doc, dict) else None,
@@ -540,13 +565,15 @@ def build_stage_context(
                 allow_defer=False,
             )
             if ch_ext_errs:
-                bundle["preflight_warning"] = (
-                    "Stage 07 requires confirming external/third-party interface materials with the user "
+                s07_warnings.append(
+                    "confirm external/third-party interface materials with the user "
                     "(first check existing interface docs/SDKs/configs and record `existing_materials[]`), "
                     "then record `external_interfaces_review` in Change IR "
                     "(`status='CONFIRMED'` with `summary`, `materials[]`, and `questions_asked[]`; "
-                    "or `status='NONE'` with explicit `reason` if this Change has no external integrations)."
+                    "or `status='NONE'` with explicit `reason` if this Change has no external integrations)"
                 )
+        if s07_warnings:
+            bundle["preflight_warning"] = "Stage 07 requires: " + "; AND ".join(s07_warnings) + "."
 
     if stage.code == "09" and change_id and track_id in ("full", "standard"):
         iv_path = base / "changes" / change_id / "evidence" / "independent-verification.json"

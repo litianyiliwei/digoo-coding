@@ -81,9 +81,42 @@ def sample_domain_ir() -> dict[str, Any]:
     }
 
 
+def sample_development_mode(
+    mode: str = "greenfield",
+    *,
+    reviewed_paths: list[str] | None = None,
+) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "mode": mode,
+        "status": "CONFIRMED",
+        "summary": (
+            "Confirmed development on existing codebase after inspecting relevant modules."
+            if mode == "existing"
+            else "Confirmed greenfield development with no existing business code to preserve."
+        ),
+        "questions_asked": [
+            {
+                "question": "Is this greenfield development or based on existing code?",
+                "answer": "Based on existing code." if mode == "existing" else "Greenfield development.",
+                "source": "user",
+            }
+        ],
+    }
+    if mode == "existing":
+        doc["codebase_understanding"] = {
+            "status": "COMPLETED",
+            "reviewed_paths": reviewed_paths or ["src/orders/", "src/router.ts"],
+            "summary": "Reviewed existing module boundaries, routing, and data access conventions.",
+            "key_findings": ["Orders service follows repository pattern"],
+            "constraints": ["Preserve existing API response shape"],
+        }
+    return doc
+
+
 def sample_baseline_manifest(status: str = "DRAFT") -> dict[str, Any]:
     return {
         "status": status,
+        "development_mode": sample_development_mode("greenfield"),
         "tech_stack_selection": {
             "status": "CONFIRMED",
             "existing_stack": ["Python 3.11"],
@@ -149,6 +182,7 @@ def sample_change_ir(
         "has_frontend_ui": has_ui,
         "has_api": has_api,
         "target_platforms": ["web", "backend"] if has_ui else ["backend"],
+        "development_mode": sample_development_mode("greenfield"),
         "baseline_impact": {"classification": "NO_IMPACT", "notes": "Uses existing DO-001"},
         "data_object_refs": ["DO-001"],
         "business_rule_refs": ["BR-001"],

@@ -357,10 +357,32 @@ def _render_external_interfaces_review_section(doc: dict[str, Any]) -> list[str]
     return lines
 
 
+def _render_development_mode_section(doc: dict[str, Any]) -> list[str]:
+    """Render concise development mode & existing codebase understanding summary for Stages 03 and 07."""
+    dm = doc.get("development_mode")
+    if not isinstance(dm, dict):
+        return []
+    mode = str(dm.get("mode") or "UNKNOWN").lower()
+    qcount = len([q for q in (dm.get("questions_asked") or []) if isinstance(q, dict)])
+    lines = [
+        "## Development Mode",
+        "",
+        f"- **Mode**: `{mode}` (`{dm.get('status', 'UNKNOWN')}`, {qcount} Q&A recorded) — {dm.get('summary', '-')}",
+    ]
+    cu = dm.get("codebase_understanding")
+    if isinstance(cu, dict):
+        rpaths = ", ".join(str(x) for x in (cu.get("reviewed_paths") or []) if str(x).strip()) or "-"
+        lines.append(
+            f"- **Codebase Understanding**: `{cu.get('status', 'UNKNOWN')}` (reviewed: {rpaths}) — {cu.get('summary', '-')}"
+        )
+    lines.append("")
+    return lines
+
+
 def _render_tech_stack_transparency_section(mdoc: dict[str, Any]) -> list[str]:
-    """Render concise Stage 03 tech stack & external interface confirmation summary for reviewers."""
+    """Render concise Stage 03 development mode, tech stack & external interface confirmation summary for reviewers."""
     ts = mdoc.get("tech_stack_selection")
-    lines: list[str] = []
+    lines: list[str] = _render_development_mode_section(mdoc)
     if isinstance(ts, dict):
         qcount = len([q for q in (ts.get("questions_asked") or []) if isinstance(q, dict)])
         lines.extend([
@@ -422,6 +444,7 @@ def _render_change_transparency_sections(root: Path, stage_id: str, change_id: s
 
     sections: list[str] = []
     if stage_id == "07-detailed-design":
+        sections.extend(_render_development_mode_section(ch))
         sections.extend(_render_external_interfaces_review_section(ch))
 
     uxds = [u for u in (ch.get("ux_deviations") or []) if isinstance(u, dict)]

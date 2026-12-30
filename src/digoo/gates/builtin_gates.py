@@ -136,6 +136,13 @@ def gate_architecture_baseline(ctx: RunContext) -> list[Diagnostic]:
         )
         return diags
     diags.extend(
+        ir_store.validate_development_mode(
+            mdoc.get("development_mode"),
+            rel="docs/architecture/baseline-manifest.json",
+            required=True,
+        )
+    )
+    diags.extend(
         ir_store.validate_tech_stack_selection(
             mdoc.get("tech_stack_selection"),
             rel="docs/architecture/baseline-manifest.json",

@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.8.0 — 2026-12-30
+
+### Added
+
+- **Stage 03 & Stage 07 Development Mode Confirmation & Existing Codebase Understanding Gate (`development_mode`)** — Added `external:development-mode-confirmation` inputs, guidance, and strict `validate_development_mode()` enforcement in Stage 03 (`docs/architecture/baseline-manifest.json` via `architecture-baseline`) and Stage 07 (`.digoo/ir/changes/<change-id>.json` via `validate_change_ir(..., phase="design")`, covering `full`/`standard`/`micro`): requires explicitly asking the user whether development is `greenfield` or `existing` with confirmed Q&A (`questions_asked[]`); when `mode == "existing"`, requires `codebase_understanding` (`status: "COMPLETED"`, non-empty `reviewed_paths[]`, and `summary`) before designing (`ir_store.py`, `builtin_gates.py`, `workflow.spec.json`).
+- **Preflight Warnings, Rendering, Scaffolding & Assets** — Surfaced `development_mode` preflight warnings in `context.py` (merging cleanly with deferred Stage 07 `external_interfaces_review` warnings), rendered `## Development Mode` / `### Existing Codebase Understanding` in `design.md` (`ir_store.py`) and Stage 03/07 handoff reports (`handoff.py`), added starter `development_mode` blocks to `scaffold_project_artifacts(stage="03")` and `scaffold_sample_change_ir()`, and updated `architect-analyst/SKILL.md`, `rules_zh.md`, and `rules_en.md`.
+- **Tests** — Added `tests/test_development_mode.py` and updated shared fixtures in `tests/conftest.py` and `tests/test_stage_optimizations.py` (`112 passed`, `25` registered gates, `io_closure: OK`).
+
 ## 4.7.0 — 2026-12-30
 
 ### Security & Fixed
