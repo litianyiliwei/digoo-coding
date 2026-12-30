@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from digoo.domain import Diagnostic, Severity
-from digoo.storage import ir_store, state_store
+from digoo.storage import exceptions_store, ir_store, state_store
 
 GOVERNED_PREFIXES = (".digoo/", "changes/", "docs/")
 
@@ -124,6 +124,24 @@ def git_changed_files(root: Path, *, base_ref: str | None = None) -> list[str] |
     return sorted(files)
 
 
+NON_GIT_SKIP_DIRS = frozenset({".git", ".digoo", "changes", "docs", "node_modules", "__pycache__", "dist", "build", ".venv", "venv"})
+
+
+def _non_git_source_files(root: Path) -> list[str]:
+    out: list[str] = []
+    for p in root.rglob("*"):
+        if not p.is_file():
+            continue
+        rel_parts = p.relative_to(root).parts
+        if any(part in NON_GIT_SKIP_DIRS for part in rel_parts):
+            continue
+        rel = p.relative_to(root).as_posix()
+        if rel in ("AGENTS.md", ".gitignore"):
+            continue
+        out.append(rel)
+    return sorted(out)
+
+
 def compute_diff_snapshot(
     root: Path,
     *,
@@ -131,12 +149,27 @@ def compute_diff_snapshot(
     base_ref: str | None = None,
     change_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compute a deterministic snapshot of changed code files for Stage 08 -> 09 pinning."""
+    """Compute a deterministic snapshot of changed code files for Stage 08 -> 09 pinning.
+
+    Outside Git, falls back to hashing the full source tree (excluding governed/cache dirs)
+    so `diff_sha256` still detects code modifications instead of collapsing to an empty hash.
+    """
     base = Path(root).resolve()
     eff_base = _effective_base_ref(base, change_id, base_ref)
     head_commit = git_head_commit(base)
 
-    files = changed_files if changed_files is not None else (git_changed_files(base, base_ref=eff_base) or [])
+    snapshot_mode = "git"
+    if changed_files is not None:
+        files = changed_files
+        snapshot_mode = "explicit"
+    else:
+        git_files = git_changed_files(base, base_ref=eff_base)
+        if git_files is not None:
+            files = git_files
+        else:
+            files = _non_git_source_files(base)
+            snapshot_mode = "directory-fallback"
+
     code_files = [
         rel
         for rel in sorted(set(files))
@@ -153,6 +186,7 @@ def compute_diff_snapshot(
             h.update(b"<DELETED>")
         h.update(b"\n")
     return {
+        "snapshot_mode": snapshot_mode,
         "base_commit": eff_base or head_commit,
         "head_commit": head_commit,
         "changed_files": code_files,
@@ -170,7 +204,7 @@ def check_scope_bloat(changed_code_files: list[str], max_changed_files: int) -> 
     return [
         Diagnostic(
             "FOOTPRINT_SCOPE_BLOAT",
-            Severity.WARN,
+            Severity.INFO,
             f"Change modifies {count} code file(s), exceeding track scope guideline ({max_changed_files}).",
             fix_hint="Split large Changes vertically by user_journey (JRN-xxx) so AI/human review stays focused on flow closure.",
         )
@@ -195,52 +229,34 @@ def check_change_footprint(
     allowed = list(sl.get("owned") or []) + list(sl.get("integration") or [])
 
     diags: list[Diagnostic] = []
-    # Include footprint-delta.json paths; Stage 09 requires reviewer approval on every delta
-    delta_path = Path(root) / "changes" / change_id / "evidence" / "footprint-delta.json"
-    if delta_path.is_file():
-        try:
-            delta = json.loads(delta_path.read_text(encoding="utf-8"))
-            for item in delta.get("approved_paths") or []:
-                if isinstance(item, dict) and item.get("path"):
-                    if require_delta_approval and not str(item.get("reviewer") or "").strip():
-                        diags.append(
-                            Diagnostic(
-                                "FOOTPRINT_DELTA_UNAPPROVED",
-                                Severity.ERROR,
-                                f"footprint-delta path {item['path']!r} is missing reviewer approval.",
-                                path=f"changes/{change_id}/evidence/footprint-delta.json",
-                            )
-                        )
-                    allowed.append(str(item["path"]))
-                elif isinstance(item, str):
-                    if require_delta_approval:
-                        diags.append(
-                            Diagnostic(
-                                "FOOTPRINT_DELTA_UNAPPROVED",
-                                Severity.ERROR,
-                                f"footprint-delta entry {item!r} must be an object with reviewer & reason in Stage 09.",
-                                path=f"changes/{change_id}/evidence/footprint-delta.json",
-                            )
-                        )
-                    allowed.append(item)
-        except Exception as exc:
+    # Include unified exceptions.json and legacy footprint-delta.json paths
+    all_ex, ex_diags = exceptions_store.load_all_exceptions(root, change_id)
+    diags.extend(d for d in ex_diags if d.code.startswith(("EXCEPTION_", "FOOTPRINT_DELTA_")))
+    for item in all_ex:
+        if item["kind"] != "footprint_delta" or not item["path"]:
+            continue
+        if require_delta_approval and (item["status"] != "APPROVED" or not item["approved_by"]):
+            code = "FOOTPRINT_DELTA_UNAPPROVED" if item["source"] == "footprint-delta.json" else "EXCEPTION_UNAPPROVED"
             diags.append(
                 Diagnostic(
-                    "FOOTPRINT_DELTA_PARSE",
+                    code,
                     Severity.ERROR,
-                    f"Invalid footprint-delta.json: {exc}",
-                    path=f"changes/{change_id}/evidence/footprint-delta.json",
+                    f"{item['source']} path {item['path']!r} is missing reviewer approval (status={item['status']!r}).",
+                    path=item["rel"],
                 )
             )
+        allowed.append(item["path"])
 
     if not allowed:
         diags.append(Diagnostic("FOOTPRINT_SLICE_EMPTY", Severity.ERROR, "Change IR declares no slice.owned paths"))
         return diags
 
     eff_base = _effective_base_ref(root, change_id, base_ref)
-    files = changed_files if changed_files is not None else git_changed_files(root, base_ref=eff_base)
-    if files is None:
-        return diags
+    if changed_files is not None:
+        files = changed_files
+    else:
+        git_files = git_changed_files(root, base_ref=eff_base)
+        files = git_files if git_files is not None else _non_git_source_files(Path(root).resolve())
 
     code_files: list[str] = []
     for rel in files:

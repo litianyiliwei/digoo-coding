@@ -1,6 +1,7 @@
 """Tests for v4.4.0 prototype fidelity closure (Stage 06 -> 07 -> 08 -> 09)."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -96,7 +97,7 @@ def test_design_source_requires_existing_reference_or_external_uri(tmp_path: Pat
     assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
 
     # External URI passes without local existence check
-    dag.set_design_source(tmp_path, cid, mode="user-provided", reference="https://www.figma.com/design/abc")
+    dag.set_design_source(tmp_path, cid, mode="user-provided", reference="https://design.example.com/abc")
     assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
 
 
@@ -111,7 +112,7 @@ def test_stage08_09_context_and_design_md_carry_prototype_mapping(tmp_path: Path
         generator="html",
         reference=f"changes/{cid}/design/prototype.html",
     )
-    ir_store.render_markdown_views(tmp_path, change_id=cid)
+    ir_store.render_markdown_views(tmp_path, change_id=cid, respect_guard=False)
 
     # design.md includes UI Structure & Prototype Mapping
     design_md = (tmp_path / f"changes/{cid}/design.md").read_text(encoding="utf-8")
@@ -243,6 +244,10 @@ def test_multifile_prototype_directory_inputs_and_freeze(tmp_path: Path) -> None
 def test_stage09_visual_check_strict_on_full_and_advisory_on_standard(tmp_path: Path) -> None:
     cid = "ui-fidelity"
     _setup_full_ui_change(tmp_path, cid)
+    ch_path = ir_store.change_ir_path(tmp_path, cid)
+    ch_doc = json.loads(ch_path.read_text(encoding="utf-8"))
+    ch_doc["design_source"] = {"mode": "user-provided", "reference": "mcp://ui-fidelity"}
+    write_json(ch_path, ch_doc)
     vis_path = tmp_path / f"changes/{cid}/evidence/visual-check.json"
 
     ctx_full = RunContext(root=tmp_path, change_id=cid, stage_id="09-independent-verify", track="full", has_frontend_ui=True)
@@ -285,8 +290,8 @@ def test_stage09_visual_check_strict_on_full_and_advisory_on_standard(tmp_path: 
     assert r_unwaived.status == GateStatus.FAIL
     assert {d.code for d in r_unwaived.diagnostics} == {"VISUAL_CHECK_DRIFT"}
 
-    # Standard track with same mismatch -> WARN (non-blocking)
-    r_std_warn = run_single_gate("visual-advisory", ctx_std)
+    # Standard track with same mismatch -> WARN (non-blocking when run as advisory)
+    r_std_warn = run_single_gate("visual-advisory", ctx_std, advisory=True)
     assert r_std_warn.status == GateStatus.WARN and r_std_warn.passed
 
     # Full track: all pages PASS + WAIVED with reason -> PASS

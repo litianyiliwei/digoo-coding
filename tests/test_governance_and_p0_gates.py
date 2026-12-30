@@ -268,8 +268,8 @@ def test_stage06_frontend_ui_prototype_source_inquiry_and_gate(tmp_path: Path) -
     # 4. All three valid decisions pass cleanly (with required reference and existing local path)
     assert cli_main([
         "workflow", "--root", str(tmp_path), "set-design-source",
-        "--change-id", cid, "--mode", "generated", "--generator", "mcp", "--mcp-server", "figma",
-        "--reference", "figma://file/proto-ui",
+        "--change-id", cid, "--mode", "generated", "--generator", "mcp", "--mcp-server", "proto-mcp",
+        "--reference", "mcp://file/proto-ui",
     ]) == 0
     assert "preflight_warning" not in ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)
     assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
@@ -277,10 +277,10 @@ def test_stage06_frontend_ui_prototype_source_inquiry_and_gate(tmp_path: Path) -
     write_text(tmp_path / "changes/proto-ui/design/mock.html", "<html><body>mock</body></html>\n")
     dag.set_design_source(tmp_path, cid, mode="generated", generator="html", reference="changes/proto-ui/design/mock.html")
     assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
-    ir_store.render_markdown_views(tmp_path, change_id=cid)
+    ir_store.render_markdown_views(tmp_path, change_id=cid, respect_guard=False)
     assert "generated (html)" in (tmp_path / f"changes/{cid}/design.md").read_text(encoding="utf-8")
 
-    dag.set_design_source(tmp_path, cid, mode="user-provided", reference="figma://file/abc")
+    dag.set_design_source(tmp_path, cid, mode="user-provided", reference="mcp://file/abc")
     assert run_single_gate("ui-design-audit", ctx06).status == GateStatus.PASS
 
     # 5. Stage 05 requirements MUST explicitly declare frontend UI involvement (fail closed if omitted or contradictory)

@@ -168,6 +168,7 @@ def test_playwright_attachments_parsing_and_browser_replay_gate(tmp_path: Path) 
         {
             "change_id": cid,
             "has_frontend_ui": True,
+            "design_source": {"mode": "user-provided", "reference": "mcp://replay-ui"},
             "browser_replay_required": True,
             "pages": [{"id": "PAGE-001", "route": "/upload"}],
             "ui_actions": [

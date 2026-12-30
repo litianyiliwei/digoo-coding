@@ -7,6 +7,7 @@ JUnit XML reports, and writes an engine-signed execution receipt pinned to `diff
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -17,10 +18,13 @@ from typing import Any
 
 from digoo.analyzers.footprint import compute_diff_snapshot
 from digoo.domain import Diagnostic, Severity
+from digoo.storage import paths as storage_paths
 from digoo.storage.state_store import atomic_write_json
 
 STACK_KINDS = frozenset({"frontend", "backend", "shared", "fullstack", "service", "cli"})
 SMOKE_MODES = frozenset({"health-only", "journey"})
+FAIL_FAST_LAYERS = frozenset({"typecheck", "lint"})
+FAILURE_TAIL_LINES = 25
 FRONTEND_HINT_TOKENS = frozenset({"web", "frontend", "fe", "h5", "ui", "client", "mini-program"})
 REAL_ENV_MODES = frozenset({"real", "local-live", "staging", "sandbox", "production-canary"})
 FORBIDDEN_ENV_MODES = frozenset(
@@ -39,9 +43,9 @@ COMMAND_LAYERS: tuple[tuple[str, str, str], ...] = (
 
 
 def receipt_path(root: Path, change_id: str, stage_id: str | None = None) -> Path:
-    """Return engine-generated test execution receipt path for a Change stage."""
+    """Return engine-generated test execution receipt path under protected `.digoo/state/receipts/`."""
     fname = "independent-test-receipt.json" if stage_id == "09-independent-verify" else "test-execution-receipt.json"
-    return Path(root) / "changes" / change_id / "evidence" / fname
+    return Path(root) / ".digoo" / "state" / "receipts" / change_id / fname
 
 
 def load_quality_gates_meta(root: Path) -> dict[str, Any]:
@@ -99,7 +103,11 @@ def _is_frontend_stack(stack: dict[str, Any]) -> bool:
 
 
 def _parse_test_report(report_file: Path) -> dict[str, Any] | None:
-    """Best-effort pure-stdlib parser for Vitest JSON, Playwright JSON, or JUnit XML."""
+    """Pure-stdlib parser for Vitest JSON, Playwright JSON, or JUnit XML.
+
+    Strictly counts only genuinely passing tests (excluding skipped/pending/todo/failed).
+    Does not truncate passing test titles so large suites remain fully cross-checkable.
+    """
     if not report_file.is_file():
         return None
     suffix = report_file.suffix.lower()
@@ -109,16 +117,42 @@ def _parse_test_report(report_file: Path) -> dict[str, Any] | None:
             root = tree.getroot()
             suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
             total = 0
+            passed = 0
             failed = 0
+            skipped = 0
             titles: list[str] = []
             for suite in suites:
-                total += int(suite.attrib.get("tests") or 0)
-                failed += int(suite.attrib.get("failures") or 0) + int(suite.attrib.get("errors") or 0)
-                for tc in suite.findall("testcase"):
-                    name = tc.attrib.get("name") or ""
-                    if name:
-                        titles.append(name)
-            return {"format": "junit", "total": total, "passed": max(0, total - failed), "failed": failed, "tests": titles[:200]}
+                testcases = suite.findall("testcase")
+                if testcases:
+                    for tc in testcases:
+                        total += 1
+                        has_fail = (tc.find("failure") is not None) or (tc.find("error") is not None)
+                        has_skip = tc.find("skipped") is not None
+                        if has_fail:
+                            failed += 1
+                        elif has_skip:
+                            skipped += 1
+                        else:
+                            passed += 1
+                            name = tc.attrib.get("name") or ""
+                            if name:
+                                titles.append(name)
+                else:
+                    s_total = int(suite.attrib.get("tests") or 0)
+                    s_failed = int(suite.attrib.get("failures") or 0) + int(suite.attrib.get("errors") or 0)
+                    s_skipped = int(suite.attrib.get("skipped") or 0)
+                    total += s_total
+                    failed += s_failed
+                    skipped += s_skipped
+                    passed += max(0, s_total - s_failed - s_skipped)
+            return {
+                "format": "junit",
+                "total": total,
+                "passed": passed,
+                "failed": failed,
+                "skipped": skipped,
+                "tests": titles,
+            }
 
         if suffix == ".json":
             doc = json.loads(report_file.read_text(encoding="utf-8", errors="replace"))
@@ -129,16 +163,29 @@ def _parse_test_report(report_file: Path) -> dict[str, Any] | None:
                 total = int(doc.get("numTotalTests") or 0)
                 passed = int(doc.get("numPassedTests") or 0)
                 failed = int(doc.get("numFailedTests") or 0)
+                skipped = int(doc.get("numPendingTests") or 0) + int(doc.get("numTodoTests") or 0)
                 tests: list[str] = []
                 for tr in doc.get("testResults") or []:
                     if not isinstance(tr, dict):
                         continue
                     for ar in tr.get("assertionResults") or []:
-                        if isinstance(ar, dict) and ar.get("fullName"):
+                        if not isinstance(ar, dict):
+                            continue
+                        status = str(ar.get("status") or "").strip().lower()
+                        if status != "passed":
+                            continue
+                        if ar.get("fullName"):
                             tests.append(str(ar["fullName"]))
-                        elif isinstance(ar, dict) and ar.get("title"):
+                        elif ar.get("title"):
                             tests.append(str(ar["title"]))
-                return {"format": "vitest", "total": total, "passed": passed, "failed": failed, "tests": tests[:200]}
+                return {
+                    "format": "vitest",
+                    "total": total,
+                    "passed": passed,
+                    "failed": failed,
+                    "skipped": skipped,
+                    "tests": tests,
+                }
             # Playwright JSON format
             if "stats" in doc and "suites" in doc:
                 stats = doc.get("stats") or {}
@@ -156,14 +203,25 @@ def _parse_test_report(report_file: Path) -> dict[str, Any] | None:
                         for sp in s.get("specs") or []:
                             if not isinstance(sp, dict):
                                 continue
-                            if sp.get("title"):
-                                tests.append(str(sp["title"]))
+                            spec_passed = False
                             for t_entry in sp.get("tests") or []:
                                 if not isinstance(t_entry, dict):
                                     continue
-                                for res in t_entry.get("results") or []:
-                                    if not isinstance(res, dict):
-                                        continue
+                                t_status = str(t_entry.get("status") or "").strip().lower()
+                                results = [r for r in (t_entry.get("results") or []) if isinstance(r, dict)]
+                                has_passed_result = any(
+                                    str(r.get("status") or "").strip().lower() == "passed" for r in results
+                                )
+                                has_skip_or_fail = (
+                                    t_status in ("skipped", "unexpected", "failed", "timedout")
+                                    or (
+                                        results
+                                        and not has_passed_result
+                                    )
+                                )
+                                if (t_status == "expected" or (not t_status and has_passed_result)) and not has_skip_or_fail:
+                                    spec_passed = True
+                                for res in results:
                                     for att in res.get("attachments") or []:
                                         if isinstance(att, dict) and att.get("path"):
                                             attachments.append(
@@ -173,10 +231,19 @@ def _parse_test_report(report_file: Path) -> dict[str, Any] | None:
                                                     "path": str(att["path"]),
                                                 }
                                             )
+                            if spec_passed and sp.get("title"):
+                                tests.append(str(sp["title"]))
                         _walk_suites(s.get("suites") or [])
 
                 _walk_suites(doc.get("suites") or [])
-                out_pw: dict[str, Any] = {"format": "playwright", "total": total, "passed": passed, "failed": failed, "tests": tests[:200]}
+                out_pw: dict[str, Any] = {
+                    "format": "playwright",
+                    "total": total,
+                    "passed": passed,
+                    "failed": failed,
+                    "skipped": skipped,
+                    "tests": tests,
+                }
                 if attachments:
                     out_pw["attachments"] = attachments[:50]
                 return out_pw
@@ -194,6 +261,237 @@ def _resolve_report_path(root: Path, cwd: Path, raw_path: str) -> Path:
     return root / p
 
 
+def _declared_command_keys(stacks: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    keys: list[tuple[str, str]] = []
+    for st in stacks:
+        sid = str(st.get("id") or "stack")
+        for key, _, _ in COMMAND_LAYERS:
+            if str(st.get(key) or "").strip():
+                keys.append((sid, key))
+    return keys
+
+
+def _can_reuse_receipt(
+    rp: Path,
+    *,
+    stage_id: str | None,
+    live_diff_sha: str,
+    live_changed: bool,
+    live_qg_sha: str,
+    has_smoke_cmd: bool,
+    expected_cmds: list[tuple[str, str]],
+) -> dict[str, Any] | None:
+    if not rp.is_file() or not expected_cmds:
+        return None
+    try:
+        rec = json.loads(rp.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(rec, dict):
+        return None
+    if rec.get("engine_signed") is not True:
+        return None
+    if str(rec.get("overall_status") or "").upper() != "PASS":
+        return None
+    rec_stage = str(rec.get("stage_id") or "").strip()
+    if stage_id and rec_stage != stage_id:
+        return None
+    rec_diff = str(rec.get("diff_sha256") or "").strip()
+    if live_changed:
+        if rec_diff != live_diff_sha:
+            return None
+    elif rec_diff != live_diff_sha:
+        return None
+    rec_qg = str(rec.get("quality_gates_sha256") or "").strip()
+    if not rec_qg or rec_qg != live_qg_sha:
+        return None
+    raw_cmds = rec.get("commands")
+    if not isinstance(raw_cmds, list) or not raw_cmds:
+        return None
+    passed_map: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in raw_cmds:
+        if not isinstance(entry, dict):
+            return None
+        if str(entry.get("status") or "").upper() != "PASS":
+            return None
+        rep = entry.get("report")
+        if isinstance(rep, dict):
+            if int(rep.get("failed") or 0) > 0 or int(rep.get("total") or 0) <= 0:
+                return None
+        passed_map[(str(entry.get("stack") or ""), str(entry.get("key") or ""))] = entry
+    if not all(k in passed_map for k in expected_cmds):
+        return None
+    if has_smoke_cmd and str(rec.get("smoke_status") or "").upper() != "PASS":
+        return None
+    return rec
+
+
+def _has_quality_gates_waiver(root: Path) -> bool:
+    """Require an approved waiver recorded in protected state or event log (never a raw self-waiver in baseline-manifest.json)."""
+    base = Path(root)
+    state_path = base / ".digoo" / "state" / "project.json"
+    if state_path.is_file():
+        try:
+            proj = json.loads(state_path.read_text(encoding="utf-8"))
+        except Exception:
+            proj = None
+        if isinstance(proj, dict):
+            waiver = (proj.get("baseline") or {}).get("quality_gates_waiver")
+            if isinstance(waiver, dict):
+                if (
+                    str(waiver.get("approver") or "").strip()
+                    and str(waiver.get("reason") or "").strip()
+                    and str(waiver.get("status") or "APPROVED").strip().upper() == "APPROVED"
+                ):
+                    return True
+    ev_path = base / ".digoo" / "events" / "project.jsonl"
+    if ev_path.is_file():
+        try:
+            for line in ev_path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                ev = json.loads(line)
+                if (
+                    isinstance(ev, dict)
+                    and ev.get("event") == "quality_gates_waiver_approved"
+                    and str(ev.get("approver") or "").strip()
+                    and str(ev.get("reason") or "").strip()
+                ):
+                    return True
+        except Exception:
+            return False
+    return False
+
+
+def _write_failure_log(
+    root: Path,
+    *,
+    change_id: str | None,
+    stage_id: str | None,
+    stack_id: str,
+    layer: str,
+    cmd: str,
+    output: str,
+) -> str:
+    if not change_id:
+        return ""
+    safe_stage = re.sub(r"[^A-Za-z0-9_.-]+", "_", stage_id or "stage")
+    safe_stack = re.sub(r"[^A-Za-z0-9_.-]+", "_", stack_id or "stack")
+    safe_layer = re.sub(r"[^A-Za-z0-9_.-]+", "_", layer or "layer")
+    rel = f"changes/{change_id}/evidence/logs/{safe_stage}-{safe_stack}-{safe_layer}.log"
+    log_path = root / rel
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text(f"$ {cmd}\n\n{output}", encoding="utf-8")
+    return rel
+
+
+def collect_passed_report_tests(receipt: dict[str, Any]) -> dict[str, list[str]]:
+    """Map executed layer -> list of passing test titles/fullNames parsed from receipt reports."""
+    by_layer: dict[str, list[str]] = {}
+    for cmd_rec in receipt.get("commands") or []:
+        if not isinstance(cmd_rec, dict):
+            continue
+        if str(cmd_rec.get("status") or "").upper() != "PASS":
+            continue
+        layer = str(cmd_rec.get("layer") or "").strip().lower()
+        rep = cmd_rec.get("report")
+        if not isinstance(rep, dict):
+            continue
+        raw_tests = rep.get("tests") or []
+        if isinstance(raw_tests, list) and raw_tests:
+            by_layer.setdefault(layer, []).extend(str(t) for t in raw_tests if str(t).strip())
+    return by_layer
+
+
+def derive_tc_results_from_receipt(
+    root: Path,
+    change_id: str,
+    receipt: dict[str, Any],
+    *,
+    existing_results: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Build or enrich `tc_results[]` from Change IR `test_cases[]` and engine receipt reports."""
+    ir_path = Path(root) / ".digoo" / "ir" / "changes" / f"{change_id}.json"
+    if not ir_path.is_file():
+        return list(existing_results or [])
+    try:
+        ch = json.loads(ir_path.read_text(encoding="utf-8"))
+    except Exception:
+        return list(existing_results or [])
+    if not isinstance(ch, dict):
+        return list(existing_results or [])
+
+    existing_by_tc = {
+        str(r.get("tc_id") or "").strip(): dict(r)
+        for r in (existing_results or [])
+        if isinstance(r, dict) and r.get("tc_id")
+    }
+    passed_by_layer = collect_passed_report_tests(receipt)
+    all_test_files: list[Path] = []
+    skip_dirs = {".git", "node_modules", ".digoo", "dist", "build", "__pycache__", ".venv", "venv"}
+    test_file_re = re.compile(r"(?:\.(?:spec|test)\.[A-Za-z0-9]+$|_test\.[A-Za-z0-9]+$|Test\.(?:java|kt|py)$|^test_.*\.py$)")
+    for p in Path(root).rglob("*"):
+        if not p.is_file():
+            continue
+        if any(part in skip_dirs for part in p.parts):
+            continue
+        if test_file_re.search(p.name):
+            all_test_files.append(p)
+
+    derived: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for tc in ch.get("test_cases") or []:
+        if not isinstance(tc, dict) or not tc.get("id"):
+            continue
+        tc_id = str(tc["id"]).strip()
+        seen.add(tc_id)
+        decl_lvl = str(tc.get("level") or "unit").strip().lower()
+        if tc_id in existing_by_tc:
+            entry = existing_by_tc[tc_id]
+            entry.setdefault("declared_level", decl_lvl)
+            entry.setdefault("executed_level", decl_lvl)
+            derived.append(entry)
+            continue
+        if decl_lvl not in ("component", "e2e"):
+            continue
+
+        matched_title = ""
+        matched_layer = ""
+        for cand_layer in ([decl_lvl, "e2e"] if decl_lvl == "component" else ["e2e"]):
+            hit = next((t for t in passed_by_layer.get(cand_layer, []) if tc_id in t), None)
+            if hit:
+                matched_title = hit
+                matched_layer = cand_layer
+                break
+
+        matched_file = ""
+        for tf in all_test_files:
+            try:
+                content = tf.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                continue
+            if tc_id in content:
+                matched_file = tf.relative_to(Path(root)).as_posix()
+                break
+
+        if matched_title or matched_file:
+            derived.append(
+                {
+                    "tc_id": tc_id,
+                    "declared_level": decl_lvl,
+                    "executed_level": matched_layer or decl_lvl,
+                    "test_file": matched_file,
+                    "test_title": matched_title,
+                    "status": "PASS" if matched_title else "PENDING",
+                }
+            )
+    for tc_id, entry in existing_by_tc.items():
+        if tc_id not in seen:
+            derived.append(entry)
+    return derived
+
+
 def run_quality_gates_config(
     root: Path,
     *,
@@ -203,14 +501,32 @@ def run_quality_gates_config(
     track: str = "full",
     changed_files: list[str] | None = None,
     base_ref: str | None = None,
+    rerun: bool = False,
 ) -> list[Diagnostic]:
     """Run stack quality commands declared in `docs/architecture/quality-gates.json` and emit an engine receipt.
 
-    When `quality-gates.json` is absent, returns empty diagnostics (explicitly opt-in for early repos).
+    - On `full`/`standard` tracks (Stage 08/09), missing `quality-gates.json` fails closed unless
+      `docs/architecture/baseline-manifest.json` records a non-empty `quality_gates_waiver`.
+    - When `change_id` is provided and `rerun=False`, reuses an existing PASS receipt for the same
+      `stage_id`, `diff_sha256`, and `quality_gates_sha256` to avoid double-running heavy test suites.
     """
     base = Path(root).resolve()
     qg_path = base / "docs" / "architecture" / "quality-gates.json"
     if not qg_path.is_file():
+        if (
+            track in ("full", "standard")
+            and stage_id in ("08-implementation", "09-independent-verify")
+            and not _has_quality_gates_waiver(base)
+        ):
+            return [
+                Diagnostic(
+                    "QG_CONFIG_MISSING",
+                    Severity.ERROR,
+                    f"Missing docs/architecture/quality-gates.json on track={track!r}; Stage 08/09 cannot skip automated test execution silently.",
+                    path="docs/architecture/quality-gates.json",
+                    fix_hint="Configure docs/architecture/quality-gates.json (stacks[].test_cmd / component_test_cmd / e2e_cmd) or record an approved quality_gates_waiver via dag.approve_quality_gates_waiver().",
+                )
+            ]
         return []
     try:
         cfg = json.loads(qg_path.read_text(encoding="utf-8"))
@@ -224,6 +540,17 @@ def run_quality_gates_config(
     diags: list[Diagnostic] = []
     # Enforce frontend behavior test command on full/standard UI Changes
     valid_stacks = [s for s in stacks if isinstance(s, dict)]
+    expected_cmds = _declared_command_keys(valid_stacks)
+    if not valid_stacks or not expected_cmds:
+        return [
+            Diagnostic(
+                "QG_EMPTY_COMMANDS",
+                Severity.ERROR,
+                "quality-gates.json declares no executable stack commands (cannot produce zero-execution PASS).",
+                path="docs/architecture/quality-gates.json",
+                fix_hint="Add at least one stack entry with test_cmd, component_test_cmd, or e2e_cmd.",
+            )
+        ]
     has_any_fe_behavior = any(
         str(s.get("component_test_cmd") or "").strip() or str(s.get("e2e_cmd") or "").strip()
         for s in valid_stacks
@@ -238,6 +565,33 @@ def run_quality_gates_config(
                 fix_hint="Add `component_test_cmd` (e.g. Vitest + Testing Library / @vue/test-utils) and/or `e2e_cmd` (Playwright/Cypress) to the frontend stack.",
             )
         )
+        return diags
+
+    live_qg_sha = storage_paths.sha256_file(qg_path)
+    meta = load_quality_gates_meta(base)
+    snap: dict[str, Any] | None = None
+    if change_id:
+        snap = compute_diff_snapshot(base, changed_files=changed_files, base_ref=base_ref, change_id=change_id)
+        if not rerun:
+            rp = receipt_path(base, change_id, stage_id)
+            reused = _can_reuse_receipt(
+                rp,
+                stage_id=stage_id,
+                live_diff_sha=snap["diff_sha256"],
+                live_changed=bool(snap["changed_files"]),
+                live_qg_sha=live_qg_sha,
+                has_smoke_cmd=bool(meta["has_smoke_cmd"]),
+                expected_cmds=expected_cmds,
+            )
+            if reused is not None:
+                return [
+                    Diagnostic(
+                        "QUALITY_TESTS_REUSED",
+                        Severity.INFO,
+                        f"Reused matching PASS receipt {rp.relative_to(base).as_posix()} (diff_sha256={snap['diff_sha256'][:12] or 'clean'}).",
+                        path=rp.relative_to(base).as_posix(),
+                    )
+                ]
 
     command_records: list[dict[str, Any]] = []
     layer_counts: dict[str, int] = {
@@ -256,10 +610,26 @@ def run_quality_gates_config(
         cwd = base / str(stack.get("path") or ".")
         timeout = int(stack.get("timeout_seconds") or 300)
         is_fe = _is_frontend_stack(stack)
+        stack_halted_reason = ""
 
         for key, layer, report_key in COMMAND_LAYERS:
             cmd = str(stack.get(key) or "").strip()
             if not cmd:
+                continue
+            if stack_halted_reason:
+                command_records.append(
+                    {
+                        "stack": sid,
+                        "is_frontend": is_fe,
+                        "key": key,
+                        "layer": layer,
+                        "cmd": cmd,
+                        "exit_code": None,
+                        "status": "SKIPPED_FAIL_FAST",
+                        "duration_ms": 0.0,
+                        "tail": f"Skipped because {stack_halted_reason} failed",
+                    }
+                )
                 continue
             if layer == "smoke":
                 smoke_executed = True
@@ -280,6 +650,8 @@ def run_quality_gates_config(
                 elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 if layer == "smoke":
                     smoke_failed = True
+                if layer in FAIL_FAST_LAYERS:
+                    stack_halted_reason = key
                 diags.append(
                     Diagnostic(
                         "TOOLCHAIN_TIMEOUT",
@@ -303,16 +675,31 @@ def run_quality_gates_config(
                 continue
 
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            tail = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()[-3:]
+            combined_out = ((proc.stdout or "") + ("\n" if proc.stdout and proc.stderr else "") + (proc.stderr or "")).strip()
+            tail = combined_out.splitlines()[-FAILURE_TAIL_LINES:]
             status = "PASS" if proc.returncode == 0 else "FAIL"
+            log_rel = ""
             if proc.returncode != 0:
                 if layer == "smoke":
                     smoke_failed = True
+                if layer in FAIL_FAST_LAYERS:
+                    stack_halted_reason = key
+                log_rel = _write_failure_log(
+                    base,
+                    change_id=change_id,
+                    stage_id=stage_id,
+                    stack_id=sid,
+                    layer=layer,
+                    cmd=cmd,
+                    output=combined_out,
+                )
+                log_hint = f" (full log: {log_rel})" if log_rel else ""
                 diags.append(
                     Diagnostic(
                         "TOOLCHAIN_CMD_FAILED",
                         Severity.ERROR,
-                        f"Stack {sid} {key} exited {proc.returncode}: {' | '.join(tail)}",
+                        f"Stack {sid} {key} exited {proc.returncode}{log_hint}: {' | '.join(tail)}",
+                        path=log_rel or None,
                         fix_hint=f"Re-run `{cmd}` in `{cwd}` and fix failures.",
                     )
                 )
@@ -328,6 +715,8 @@ def run_quality_gates_config(
                 "duration_ms": elapsed_ms,
                 "tail": " | ".join(tail),
             }
+            if log_rel:
+                rec["log_path"] = log_rel
             if report_key:
                 raw_rp = str(stack.get(report_key) or "").strip()
                 if raw_rp:
@@ -336,25 +725,61 @@ def run_quality_gates_config(
                     if parsed is not None:
                         rec["report"] = parsed
                         layer_counts[layer] += int(parsed.get("passed") or 0)
-            if "report" not in rec and status == "PASS":
+                        rep_failed = int(parsed.get("failed") or 0)
+                        rep_total = int(parsed.get("total") or 0)
+                        if rep_failed > 0:
+                            rec["status"] = "FAIL"
+                            if layer == "smoke":
+                                smoke_failed = True
+                            diags.append(
+                                Diagnostic(
+                                    "TOOLCHAIN_REPORT_FAILED",
+                                    Severity.ERROR,
+                                    f"Stack {sid} {key} report ({raw_rp}) recorded {rep_failed} failed test(s).",
+                                    path=raw_rp,
+                                )
+                            )
+                        elif rep_total <= 0:
+                            rec["status"] = "FAIL"
+                            if layer == "smoke":
+                                smoke_failed = True
+                            diags.append(
+                                Diagnostic(
+                                    "TOOLCHAIN_REPORT_EMPTY",
+                                    Severity.ERROR,
+                                    f"Stack {sid} {key} report ({raw_rp}) executed 0 tests (zero-execution PASS forbidden).",
+                                    path=raw_rp,
+                                )
+                            )
+            if "report" not in rec and rec["status"] == "PASS":
                 layer_counts[layer] += 1
             command_records.append(rec)
 
     if change_id:
-        snap = compute_diff_snapshot(base, changed_files=changed_files, base_ref=base_ref, change_id=change_id)
+        if snap is None:
+            snap = compute_diff_snapshot(base, changed_files=changed_files, base_ref=base_ref, change_id=change_id)
         smoke_status = "NOT_CONFIGURED"
         if smoke_executed:
             smoke_status = "FAIL" if smoke_failed else "PASS"
         has_err = any(d.severity == Severity.ERROR for d in diags)
+        from digoo import __version__
+        from digoo.spec import load_workflow_spec
+
+        spec = load_workflow_spec()
         receipt = {
-            "schema_version": "1.0",
+            "schema_version": "1.2",
+            "engine_signed": True,
+            "engine_version": __version__,
+            "spec_sha256": spec.raw_sha256,
+            "engine_pid": os.getpid(),
             "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
             "stage_id": stage_id or "",
             "change_id": change_id,
             "diff_sha256": snap["diff_sha256"],
+            "quality_gates_sha256": live_qg_sha,
             "overall_status": "FAIL" if has_err else "PASS",
             "smoke_status": smoke_status,
-            "smoke_mode": load_quality_gates_meta(base)["smoke_mode"],
+            "smoke_mode": meta["smoke_mode"],
             "layer_counts": layer_counts,
             "commands": command_records,
         }

@@ -301,17 +301,23 @@ def validate_requirements_discovery(
             )
         )
 
+    has_existing_mats = isinstance(discovery.get("existing_materials"), list) and any(
+        isinstance(x, str) and x.strip() for x in discovery["existing_materials"]
+    )
+    has_summary = bool(str(discovery.get("summary") or "").strip())
     questions = discovery.get("questions_asked")
     if not isinstance(questions, list) or not questions:
-        diags.append(
-            Diagnostic(
-                "IR_DISCOVERY_QUESTIONS_EMPTY",
-                Severity.ERROR,
-                "requirements_discovery.questions_asked must record at least one concrete question and user answer.",
-                path=rel,
-                fix_hint=fix_hint,
+        # Allow zero questions when existing organized materials + summary confirm requirements (no forced fake Q&A)
+        if not (has_existing_mats and has_summary):
+            diags.append(
+                Diagnostic(
+                    "IR_DISCOVERY_QUESTIONS_EMPTY",
+                    Severity.ERROR,
+                    "requirements_discovery.questions_asked must record at least one concrete question and user answer (unless existing_materials[] and summary confirm already-complete requirements).",
+                    path=rel,
+                    fix_hint=fix_hint,
+                )
             )
-        )
     else:
         for idx, q in enumerate(questions, start=1):
             if not isinstance(q, dict):
@@ -346,6 +352,20 @@ def validate_requirements_discovery(
                         path=rel,
                     )
                 )
+
+    has_existing_mats = isinstance(discovery.get("existing_materials"), list) and any(
+        isinstance(x, str) and x.strip() for x in discovery["existing_materials"]
+    )
+    has_no_mat_reason = bool(str(discovery.get("no_existing_materials_reason") or "").strip())
+    if status in DISCOVERY_STATUSES and not has_existing_mats and not has_no_mat_reason:
+        diags.append(
+            Diagnostic(
+                "IR_DISCOVERY_MATERIALS_UNRECORDED",
+                Severity.INFO,
+                "Record reviewed existing materials in requirements_discovery.existing_materials[] (or set no_existing_materials_reason).",
+                path=rel,
+            )
+        )
 
     return diags
 
@@ -615,17 +635,22 @@ def validate_tech_stack_selection(
                     )
                 )
 
+    has_existing_stack = isinstance(selection.get("existing_stack"), list) and any(
+        isinstance(x, str) and x.strip() for x in selection["existing_stack"]
+    )
+    has_sel_summary = bool(str(selection.get("summary") or "").strip())
     questions = selection.get("questions_asked")
     if not isinstance(questions, list) or not questions:
-        diags.append(
-            Diagnostic(
-                "ARCH_TECH_STACK_QUESTIONS_EMPTY",
-                Severity.ERROR,
-                "tech_stack_selection.questions_asked must record at least one tech stack question and user answer.",
-                path=rel,
-                fix_hint=fix_hint,
+        if not (has_existing_stack and has_sel_summary):
+            diags.append(
+                Diagnostic(
+                    "ARCH_TECH_STACK_QUESTIONS_EMPTY",
+                    Severity.ERROR,
+                    "tech_stack_selection.questions_asked must record at least one tech stack question and user answer (unless existing_stack[] and summary confirm the stack).",
+                    path=rel,
+                    fix_hint=fix_hint,
+                )
             )
-        )
     else:
         for idx, q in enumerate(questions, start=1):
             if (
@@ -881,6 +906,29 @@ def validate_domain_ir(root: Path) -> list[Diagnostic]:
                     Diagnostic("IR_NODE_ROLE_REF", Severity.ERROR, f"Node {nid} references unknown role {role!r}", path=rel)
                 )
 
+    for fl in flows:
+        if not isinstance(fl, dict):
+            continue
+        for node in fl.get("nodes") or []:
+            if not isinstance(node, dict):
+                continue
+            nid = str(node.get("id") or "?")
+            raw_next = node.get("next")
+            if raw_next is None or raw_next == "":
+                continue
+            next_list = raw_next if isinstance(raw_next, list) else [raw_next]
+            for nxt in next_list:
+                nxt_s = str(nxt or "").strip()
+                if nxt_s and nxt_s not in node_ids:
+                    diags.append(
+                        Diagnostic(
+                            "IR_NODE_NEXT_REF",
+                            Severity.ERROR,
+                            f"Node {nid} next points to unknown node {nxt_s!r}",
+                            path=rel,
+                        )
+                    )
+
     do_ids: set[str] = set()
     for do in doc.get("data_objects") or []:
         if not isinstance(do, dict):
@@ -894,6 +942,15 @@ def validate_domain_ir(root: Path) -> list[Diagnostic]:
             diags.append(
                 Diagnostic("IR_DO_POLICY", Severity.ERROR, f"{did} has invalid evolution_policy {policy!r}", path=rel)
             )
+        if not str(do.get("owner") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "IR_DO_OWNER_MISSING",
+                    Severity.ERROR,
+                    f"Data object {did} must declare a non-empty owner service/module.",
+                    path=rel,
+                )
+            )
         if not do.get("fields"):
             diags.append(Diagnostic("IR_DO_FIELDS", Severity.ERROR, f"{did} must declare non-empty fields", path=rel))
 
@@ -905,6 +962,15 @@ def validate_domain_ir(root: Path) -> list[Diagnostic]:
         if not bid or bid in br_ids:
             diags.append(Diagnostic("IR_BR_ID", Severity.ERROR, f"Invalid/duplicate BR id: {bid!r}", path=rel))
         br_ids.add(bid)
+        if not str(br.get("statement") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "IR_BR_STATEMENT_MISSING",
+                    Severity.ERROR,
+                    f"Business rule {bid} requires a non-empty statement.",
+                    path=rel,
+                )
+            )
         for ref_do in br.get("data_objects") or []:
             if ref_do not in do_ids:
                 diags.append(
@@ -979,6 +1045,16 @@ def validate_roadmap_ir(root: Path) -> list[Diagnostic]:
             continue
         if cid in deps_map:
             diags.append(Diagnostic("IR_CHANGE_DUP", Severity.ERROR, f"Duplicate Change ID in roadmap: {cid}", path=rel))
+        track_raw = ch.get("track")
+        if track_raw is not None and str(track_raw).strip().lower() not in ("full", "standard", "micro"):
+            diags.append(
+                Diagnostic(
+                    "IR_ROADMAP_TRACK_INVALID",
+                    Severity.ERROR,
+                    f"Change {cid!r} has invalid track {track_raw!r} (expected full, standard, or micro).",
+                    path=rel,
+                )
+            )
         deps_map[cid] = [str(d) for d in (ch.get("dependencies") or [])]
 
     for cid, deps in deps_map.items():
@@ -1099,7 +1175,7 @@ def validate_governance_ir(root: Path) -> list[Diagnostic]:
     return diags
 
 
-_EXTERNAL_REF_PREFIXES = ("figma:", "mcp:", "sketch:", "mastergo:", "pixso:", "lanhu:", "stitch:", "url:")
+_EXTERNAL_REF_PREFIXES = ("mcp:", "sketch:", "mastergo:", "pixso:", "lanhu:", "stitch:", "url:")
 
 
 def is_external_design_ref(reference: str) -> bool:
@@ -1214,7 +1290,7 @@ def validate_design_source(
                     Severity.ERROR,
                     f"design_source.reference local path does not exist: {ref!r}.",
                     path=rel,
-                    fix_hint="Verify the prototype file exists in the repository or use an external URI (e.g. https://, figma://, mcp://).",
+                    fix_hint="Verify the prototype file exists in the repository or use an external URI (e.g. https://, mcp://).",
                 )
             )
     return diags
@@ -1268,7 +1344,7 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
                             path=rel,
                         )
                     )
-        for list_key in ("layout_regions", "states"):
+        for list_key in ("layout_regions", "states", "non_ui_params"):
             if list_key in p and p[list_key] is not None:
                 val = p[list_key]
                 if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
@@ -1280,6 +1356,17 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
                             path=rel,
                         )
                     )
+        if "controls" in p and p["controls"] is not None:
+            raw_controls = p["controls"]
+            if not isinstance(raw_controls, list):
+                diags.append(
+                    Diagnostic(
+                        "IR_CONTROL_INVALID",
+                        Severity.ERROR,
+                        f"page {pid} field 'controls' must be a list of control objects.",
+                        path=rel,
+                    )
+                )
     actions = [a for a in (doc.get("ui_actions") or []) if isinstance(a, dict)]
     if not pages:
         diags.append(Diagnostic("IR_PAGES_EMPTY", Severity.ERROR, "Frontend UI Change must declare pages[]", path=rel))
@@ -1353,6 +1440,108 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
                         fix_hint=f"Declare operationId `{op_id}` in OpenAPI or fix ui_actions[].operation_id/operation_sequence.",
                     )
                 )
+
+    # Validate structured page controls[] (independent of max_ui_actions budget)
+    seen_control_ids: set[str] = set()
+    actions_with_controls: set[str] = set()
+    for p in pages:
+        pid = str(p["id"]).strip()
+        raw_controls = p.get("controls")
+        if not isinstance(raw_controls, list):
+            continue
+        for idx, ctrl in enumerate(raw_controls, start=1):
+            if not isinstance(ctrl, dict):
+                diags.append(
+                    Diagnostic(
+                        "IR_CONTROL_INVALID",
+                        Severity.ERROR,
+                        f"page {pid} controls[{idx}] must be a JSON object.",
+                        path=rel,
+                    )
+                )
+                continue
+            ctrl_id = str(ctrl.get("id") or "").strip()
+            ctrl_label = str(ctrl.get("label") or "").strip()
+            if not ctrl_id or not ctrl_label:
+                diags.append(
+                    Diagnostic(
+                        "IR_CONTROL_INVALID",
+                        Severity.ERROR,
+                        f"page {pid} controls[{idx}] requires non-empty 'id' and 'label'.",
+                        path=rel,
+                    )
+                )
+                continue
+            if ctrl_id in seen_control_ids:
+                diags.append(
+                    Diagnostic(
+                        "IR_CONTROL_DUP",
+                        Severity.ERROR,
+                        f"Duplicate control id across pages: {ctrl_id!r}",
+                        path=rel,
+                    )
+                )
+            seen_control_ids.add(ctrl_id)
+            for str_key in ("region", "kind", "binds_query_param", "dom_marker", "prototype_ref", "action_id"):
+                if str_key in ctrl and ctrl[str_key] is not None:
+                    val = ctrl[str_key]
+                    if not isinstance(val, str) or not val.strip():
+                        diags.append(
+                            Diagnostic(
+                                "IR_CONTROL_INVALID",
+                                Severity.ERROR,
+                                f"page {pid} control {ctrl_id!r} field '{str_key}' must be a non-empty string when provided.",
+                                path=rel,
+                            )
+                        )
+            if "options_enum" in ctrl and ctrl["options_enum"] is not None:
+                enums = ctrl["options_enum"]
+                if not isinstance(enums, list) or not enums or not all(
+                    isinstance(x, (str, int, float)) and str(x).strip() for x in enums
+                ):
+                    diags.append(
+                        Diagnostic(
+                            "IR_CONTROL_INVALID",
+                            Severity.ERROR,
+                            f"page {pid} control {ctrl_id!r} field 'options_enum' must be a non-empty list of scalar values.",
+                            path=rel,
+                        )
+                    )
+            act_ref = str(ctrl.get("action_id") or "").strip()
+            if act_ref:
+                if act_ref not in seen_actions:
+                    diags.append(
+                        Diagnostic(
+                            "IR_CONTROL_ACTION_REF",
+                            Severity.ERROR,
+                            f"page {pid} control {ctrl_id!r} references unknown ui_action id {act_ref!r}.",
+                            path=rel,
+                        )
+                    )
+                else:
+                    actions_with_controls.add(act_ref)
+
+    # Warn on coarse multi-control actions that merge 3+ slash-separated items without unpacking into pages[].controls[]
+    for a in actions:
+        if str(a.get("element_type") or "").lower() == "lifecycle":
+            continue
+        aid = str(a.get("id") or "").strip()
+        label = str(a.get("label") or "").strip()
+        parts = [seg.strip() for seg in label.split("/") if seg.strip()]
+        has_sub = isinstance(a.get("sub_controls"), list) and len(a["sub_controls"]) > 0
+        if len(parts) >= 3 and aid not in actions_with_controls and not has_sub:
+            diags.append(
+                Diagnostic(
+                    "IR_UI_ACTION_COARSE",
+                    Severity.INFO,
+                    f"ui_action {aid or '?'} bundles {len(parts)} controls in label {label!r} without structured pages[].controls[] entries.",
+                    path=rel,
+                    fix_hint=(
+                        f"Unpack each control into pages[].controls[] referencing action_id='{aid}' "
+                        "(controls[] is exempt from max_ui_actions budget) so gates can verify individual controls."
+                    ),
+                )
+            )
 
     for pid in sorted(page_ids - lifecycle_pages):
         diags.append(
@@ -1837,6 +2026,15 @@ def validate_change_ir(
         aid = str(ac.get("id") or "") if isinstance(ac, dict) else ""
         if not aid or aid in ac_ids:
             diags.append(Diagnostic("IR_AC_ID", Severity.ERROR, f"Invalid/duplicate AC id: {aid!r}", path=rel))
+        if isinstance(ac, dict) and aid and not str(ac.get("description") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "IR_AC_DESC_MISSING",
+                    Severity.ERROR,
+                    f"Acceptance criterion {aid!r} must include a non-empty description.",
+                    path=rel,
+                )
+            )
         ac_ids.add(aid)
 
     # Cross-check referenced DO/BR IDs against domain IR when present.
@@ -1860,7 +2058,7 @@ def validate_change_ir(
             diags.append(
                 Diagnostic(
                     "IR_DOMAIN_UNREADABLE",
-                    Severity.WARN,
+                    Severity.ERROR,
                     f"Cannot cross-check DO/BR references because {IR_DOMAIN_REL} is invalid: {exc}",
                     path=rel,
                 )
@@ -1941,12 +2139,13 @@ def validate_change_ir(
             if not isinstance(ext, dict):
                 continue
             eid = str(ext.get("id") or "").strip()
-            if not eid or not str(ext.get("provider") or "").strip() or not str(ext.get("test_double") or "").strip():
+            vstrat = str(ext.get("verification_strategy") or ext.get("test_double") or "").strip()
+            if not eid or not str(ext.get("provider") or "").strip() or not vstrat:
                 diags.append(
                     Diagnostic(
                         "IR_EXT_IFACE_INCOMPLETE",
                         Severity.ERROR,
-                        f"external_interfaces[{eid or '?'}] requires non-empty id, provider, and test_double",
+                        f"external_interfaces[{eid or '?'}] requires non-empty id, provider, and verification_strategy (or legacy test_double)",
                         path=rel,
                     )
                 )
@@ -1978,6 +2177,38 @@ def validate_change_ir(
                         path=rel,
                     )
                 )
+            elif str(w.get("rule") or "").strip() == "*":
+                diags.append(
+                    Diagnostic(
+                        "IR_STATIC_WAIVER_WILDCARD",
+                        Severity.ERROR,
+                        "static_waivers cannot use wildcard rule '*'; specify exact rule IDs.",
+                        path=rel,
+                    )
+                )
+
+        # Reverse check: test_cases[].ac_ids must reference declared acceptance_criteria IDs
+        declared_ac_ids = {
+            str(a.get("id") or "").strip()
+            for a in (doc.get("acceptance_criteria") or [])
+            if isinstance(a, dict) and str(a.get("id") or "").strip()
+        }
+        if declared_ac_ids:
+            for tc in doc.get("test_cases") or []:
+                if not isinstance(tc, dict):
+                    continue
+                tcid = str(tc.get("id") or "?")
+                for ref_ac in tc.get("ac_ids") or []:
+                    ref_s = str(ref_ac or "").strip()
+                    if ref_s and ref_s not in declared_ac_ids:
+                        diags.append(
+                            Diagnostic(
+                                "IR_TC_AC_REF",
+                                Severity.ERROR,
+                                f"Test case {tcid} references unknown acceptance criterion {ref_s!r}",
+                                path=rel,
+                            )
+                        )
 
         # Governance frozen HARD constraint binding check
         gov = load_governance_ir(root)
@@ -2236,8 +2467,20 @@ def _render_discovery_and_research_lines(doc: dict[str, Any]) -> list[str]:
     return lines
 
 
-def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[str]:
-    """Deterministically render human-readable Markdown views from Canonical IR."""
+def _can_write_rendered_view(root: Path, rel: str, *, respect_guard: bool) -> bool:
+    if not respect_guard:
+        return True
+    from digoo.engine import guard
+
+    return guard.evaluate_write(Path(root), rel).allowed
+
+
+def render_markdown_views(root: Path, *, change_id: str | None = None, respect_guard: bool = True) -> list[str]:
+    """Deterministically render human-readable Markdown views from Canonical IR.
+
+    When `respect_guard=True` (default), every rendered view passes `guard.evaluate_write`
+    so neither explicit nor bulk renders can write future-stage views or overwrite frozen views.
+    """
     written: list[str] = []
 
     if domain_ir_path(root).is_file():
@@ -2297,10 +2540,11 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
                     f"- **Sign-off Roles**: {', '.join(ap.get('signoff_roles') or []) or '-'}",
                 ]
             )
-        out_req = Path(root) / "docs" / "product" / "requirements.md"
-        out_req.parent.mkdir(parents=True, exist_ok=True)
-        out_req.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        written.append("docs/product/requirements.md")
+        if _can_write_rendered_view(root, "docs/product/requirements.md", respect_guard=respect_guard):
+            out_req = Path(root) / "docs" / "product" / "requirements.md"
+            out_req.parent.mkdir(parents=True, exist_ok=True)
+            out_req.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            written.append("docs/product/requirements.md")
 
     if roadmap_ir_path(root).is_file():
         rm = _load_json_dict(roadmap_ir_path(root))
@@ -2324,10 +2568,11 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
                 f"| `{ch.get('id')}` | {ch.get('milestone', '-')} | `{ch.get('track', 'full')}` | "
                 f"`{rm_ui}` | {deps} | {ch.get('title', '')} |"
             )
-        out_rm = Path(root) / "docs" / "product" / "roadmap.md"
-        out_rm.parent.mkdir(parents=True, exist_ok=True)
-        out_rm.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        written.append("docs/product/roadmap.md")
+        if _can_write_rendered_view(root, "docs/product/roadmap.md", respect_guard=respect_guard):
+            out_rm = Path(root) / "docs" / "product" / "roadmap.md"
+            out_rm.parent.mkdir(parents=True, exist_ok=True)
+            out_rm.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            written.append("docs/product/roadmap.md")
 
     if governance_ir_path(root).is_file():
         gov = _load_json_dict(governance_ir_path(root))
@@ -2363,10 +2608,11 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
         glines.extend(["", "## Lessons Learned", ""])
         for les in gov.get("lessons") or []:
             glines.append(f"- **`{les.get('id', '')}`** (`{les.get('stage', '*')}`): {les.get('summary', '')}")
-        out_gov = Path(root) / "docs" / "architecture" / "governance.md"
-        out_gov.parent.mkdir(parents=True, exist_ok=True)
-        out_gov.write_text("\n".join(glines) + "\n", encoding="utf-8")
-        written.append("docs/architecture/governance.md")
+        if _can_write_rendered_view(root, "docs/architecture/governance.md", respect_guard=respect_guard):
+            out_gov = Path(root) / "docs" / "architecture" / "governance.md"
+            out_gov.parent.mkdir(parents=True, exist_ok=True)
+            out_gov.write_text("\n".join(glines) + "\n", encoding="utf-8")
+            written.append("docs/architecture/governance.md")
 
     cids = [change_id] if change_id else [p.stem for p in sorted((Path(root) / IR_CHANGES_DIR_REL).glob("*.json"))] if (Path(root) / IR_CHANGES_DIR_REL).is_dir() else []
     for cid in cids:
@@ -2397,10 +2643,12 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
         for ac in ch.get("acceptance_criteria") or []:
             prop_lines.append(f"- **`{ac.get('id')}`**: {ac.get('description', '')}")
         prop_lines.extend(_render_discovery_and_research_lines(ch))
-        prop_path = Path(root) / "changes" / cid / "proposal.md"
-        prop_path.parent.mkdir(parents=True, exist_ok=True)
-        prop_path.write_text("\n".join(prop_lines) + "\n", encoding="utf-8")
-        written.append(f"changes/{cid}/proposal.md")
+        prop_rel = f"changes/{cid}/proposal.md"
+        if _can_write_rendered_view(root, prop_rel, respect_guard=respect_guard):
+            prop_path = Path(root) / prop_rel
+            prop_path.parent.mkdir(parents=True, exist_ok=True)
+            prop_path.write_text("\n".join(prop_lines) + "\n", encoding="utf-8")
+            written.append(prop_rel)
 
         # Render design.md
         sl = ch.get("slice") or {}
@@ -2439,6 +2687,28 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
                     f"| `{p.get('id', '')}` | `{p.get('route') or '-'}` | `{p.get('component_path') or '-'}` | {p.get('title') or '-'} | "
                     f"`{p.get('prototype_ref') or '-'}` | {regions} | {states} | `{p.get('tokens_ref') or '-'}` |"
                 )
+            control_rows: list[str] = []
+            for p in pages_list:
+                pid = str(p.get("id") or "")
+                for ctrl in p.get("controls") or []:
+                    if not isinstance(ctrl, dict):
+                        continue
+                    enums = ", ".join(str(x) for x in (ctrl.get("options_enum") or [])) or "-"
+                    control_rows.append(
+                        f"| `{ctrl.get('id', '')}` | `{pid}` | `{ctrl.get('region') or '-'}` | "
+                        f"`{ctrl.get('kind') or '-'}` | {ctrl.get('label') or '-'} | "
+                        f"`{ctrl.get('binds_query_param') or '-'}` | {enums} | "
+                        f"`{ctrl.get('action_id') or '-'}` | `{ctrl.get('dom_marker') or '-'}` |"
+                    )
+            if control_rows:
+                des_lines.extend([
+                    "",
+                    "### Page Controls Inventory",
+                    "",
+                    "| ID | Page | Region | Kind | Label | Query Param | Enum Options | Action | DOM Marker |",
+                    "|---|---|---|---|---|---|---|---|---|",
+                    *control_rows,
+                ])
         des_lines.extend([
             "",
             "## UI Actions",
@@ -2547,11 +2817,12 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
                                 f"| {m.get('name', '')} | {m.get('reference', '')} | {m.get('auth_or_env', '-') or '-'} |"
                             )
             if ch.get("external_interfaces"):
-                des_lines.extend(["", "| ID | Provider | Contract | Sandbox | Test Double |", "|---|---|---|---|---|"])
+                des_lines.extend(["", "| ID | Provider | Contract | Sandbox | Verification Strategy |", "|---|---|---|---|---|"])
                 for ext in ch["external_interfaces"]:
+                    vstrat = str(ext.get("verification_strategy") or ext.get("test_double") or "")
                     des_lines.append(
                         f"| `{ext.get('id', '')}` | {ext.get('provider', '')} | {ext.get('contract_url', '-')} | "
-                        f"{ext.get('sandbox', '-')} | {ext.get('test_double', '')} |"
+                        f"{ext.get('sandbox', '-')} | {vstrat} |"
                     )
         if ch.get("constraint_bindings"):
             des_lines.extend(["", "## Constraint Bindings", "", "| Constraint ID | Status | Evidence |", "|---|---|---|"])
@@ -2559,18 +2830,19 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
                 des_lines.append(
                     f"| `{cb.get('constraint_id', '')}` | `{cb.get('status', '')}` | {cb.get('evidence', '')} |"
                 )
-        des_path = Path(root) / "changes" / cid / "design.md"
-        des_path.parent.mkdir(parents=True, exist_ok=True)
-        des_path.write_text("\n".join(des_lines) + "\n", encoding="utf-8")
-        written.append(f"changes/{cid}/design.md")
+        des_rel = f"changes/{cid}/design.md"
+        des_path = Path(root) / des_rel
+        # All render entries (bulk and explicit) respect guard so frozen design.md
+        # and future-stage design.md cannot be overwritten outside Stage 07.
+        if _can_write_rendered_view(root, des_rel, respect_guard=respect_guard):
+            des_path.parent.mkdir(parents=True, exist_ok=True)
+            des_path.write_text("\n".join(des_lines) + "\n", encoding="utf-8")
+            written.append(des_rel)
 
         # Auto-derive traceability.md matrix (AC -> DO -> UI Actions -> API Ops -> Test Cases)
         acs = [a for a in (ch.get("acceptance_criteria") or []) if isinstance(a, dict) and a.get("id")]
         if acs or ch.get("test_cases") or ch.get("ui_actions"):
-            fallback_dos = ", ".join(ch.get("data_object_refs") or []) or "-"
             all_actions = [a for a in (ch.get("ui_actions") or []) if isinstance(a, dict)]
-            fallback_ui_ops = sorted({op for a in all_actions for op in action_operations(a)})
-            fallback_ui_ids = sorted({str(a.get("id")) for a in all_actions if a.get("id")})
             tr_lines = [
                 f"# Traceability Matrix: `{cid}`",
                 "",
@@ -2582,19 +2854,13 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
             tcs = [t for t in (ch.get("test_cases") or []) if isinstance(t, dict)]
             for ac in acs:
                 aid = str(ac["id"])
-                # Prefer explicit per-AC links; fall back to action-level ac_ids, then change-level refs
-                ac_dos = ", ".join(ac.get("data_object_refs") or []) or fallback_dos
+                # Report only genuine per-AC links; unlinked columns show `-` instead of misleading fallbacks.
+                ac_dos = ", ".join(ac.get("data_object_refs") or []) or "-"
                 linked_actions = [a for a in all_actions if aid in (a.get("ac_ids") or [])]
                 explicit_ui_ids = [str(x) for x in (ac.get("ui_action_ids") or []) if x]
                 explicit_ops = [str(x) for x in (ac.get("operation_ids") or []) if x]
-                if explicit_ui_ids or linked_actions:
-                    ui_ids = sorted(set(explicit_ui_ids) | {str(a.get("id")) for a in linked_actions if a.get("id")})
-                else:
-                    ui_ids = fallback_ui_ids
-                if explicit_ops or linked_actions:
-                    ui_ops = sorted(set(explicit_ops) | {op for a in linked_actions for op in action_operations(a)})
-                else:
-                    ui_ops = fallback_ui_ops
+                ui_ids = sorted(set(explicit_ui_ids) | {str(a.get("id")) for a in linked_actions if a.get("id")})
+                ui_ops = sorted(set(explicit_ops) | {op for a in linked_actions for op in action_operations(a)})
                 matched_tcs = [str(t.get("id")) for t in tcs if aid in (t.get("ac_ids") or []) and t.get("id")]
                 tr_lines.append(
                     f"| `{aid}` | {ac_dos} | {', '.join(ui_ids) or '-'} | "
@@ -2625,10 +2891,12 @@ def render_markdown_views(root: Path, *, change_id: str | None = None) -> list[s
                         f"{len(steps)} | {', '.join(trig_ids) or '-'} | {' -> '.join(api_seq) or '-'} | "
                         f"`{j.get('expected_terminal_state', '-')}` | {', '.join(str(x) for x in (j.get('verified_by_tc_ids') or [])) or '-'} |"
                     )
-            tr_path = Path(root) / "changes" / cid / "traceability.md"
-            tr_path.parent.mkdir(parents=True, exist_ok=True)
-            tr_path.write_text("\n".join(tr_lines) + "\n", encoding="utf-8")
-            written.append(f"changes/{cid}/traceability.md")
+            tr_rel = f"changes/{cid}/traceability.md"
+            if _can_write_rendered_view(root, tr_rel, respect_guard=respect_guard):
+                tr_path = Path(root) / tr_rel
+                tr_path.parent.mkdir(parents=True, exist_ok=True)
+                tr_path.write_text("\n".join(tr_lines) + "\n", encoding="utf-8")
+                written.append(tr_rel)
 
     return written
 

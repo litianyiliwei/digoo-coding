@@ -31,7 +31,7 @@ from digoo.analyzers.base import (
 )
 from digoo.analyzers.openapi import ENVELOPE_FIELDS, QUERY_ENVELOPE_PARAMS, find_openapi_file, validate_openapi_contract
 from digoo.domain import Diagnostic, RunContext, Severity
-from digoo.storage import ir_store
+from digoo.storage import exceptions_store, ir_store
 
 FRONTEND_EXTS = frozenset({".vue", ".tsx", ".jsx", ".ts", ".js"})
 BACKEND_EXTS = frozenset({".java", ".kt", ".py", ".go", ".ts"})
@@ -101,7 +101,35 @@ def _load_change_doc(root: Path, change_id: str | None) -> dict[str, Any]:
         return {}
 
 
-def _load_static_waivers(ch_doc: dict[str, Any]) -> list[dict[str, str]]:
+def _load_static_waivers(
+    ch_doc: dict[str, Any],
+    *,
+    root: Path | None = None,
+    change_id: str | None = None,
+) -> list[dict[str, str]]:
+    """Load APPROVED static-analyzer waivers from unified `exceptions.json` and legacy waiver sources.
+
+    REQUESTED (unapproved) waivers never suppress static-analysis findings.
+    """
+    if root is not None and change_id:
+        entries, _ = exceptions_store.load_all_exceptions(root, change_id, ch_doc=ch_doc)
+        return [
+            {
+                "rule": e["rule"],
+                "path": e["path"],
+                "reason": e["reason"],
+                "approver": e["approved_by"],
+            }
+            for e in entries
+            if (
+                e["kind"] == "static_waiver"
+                and e["rule"]
+                and e["path"]
+                and e["reason"]
+                and e["status"] == "APPROVED"
+                and e["approved_by"]
+            )
+        ]
     out: list[dict[str, str]] = []
     for w in ch_doc.get("static_waivers") or []:
         if not isinstance(w, dict):
@@ -109,8 +137,9 @@ def _load_static_waivers(ch_doc: dict[str, Any]) -> list[dict[str, str]]:
         rule = str(w.get("rule") or "").strip()
         path = str(w.get("path") or "").strip().replace("\\", "/")
         reason = str(w.get("reason") or "").strip()
-        approver = str(w.get("approver") or "").strip()
-        if rule and path and reason and approver:
+        approver = str(w.get("approver") or w.get("reviewer") or "").strip()
+        status = str(w.get("status") or "").strip().upper()
+        if rule and path and reason and approver and status == "APPROVED":
             out.append({"rule": rule, "path": path, "reason": reason, "approver": approver})
     return out
 
@@ -136,7 +165,8 @@ def _is_waived(waivers: list[dict[str, str]], code: str, rel_path: str) -> bool:
     code_up = code.upper()
     for w in waivers:
         wr = w["rule"].upper()
-        if wr == "*" or wr == code_up:
+        # Wildcard rule "*" is forbidden so waivers must explicitly name the rule ID.
+        if wr == code_up:
             if not rel_path or _matches_glob(rel_path, w["path"]):
                 return True
     return False
@@ -448,6 +478,184 @@ def _check_orchestration_chain(
     return diags
 
 
+def _extract_marker_needle(marker: str) -> str:
+    """Extract comparable needle from `dom_marker` (e.g. `data-testid="foo"` -> `foo`)."""
+    m = marker.strip()
+    attr_m = re.match(r"""^[\w:-]+\s*=\s*["']([^"']+)["']$""", m)
+    return attr_m.group(1).strip() if attr_m else m
+
+
+def _check_page_controls_and_query_params(
+    root: Path,
+    change_id: str,
+    ch: dict[str, Any],
+    pages: list[dict[str, Any]],
+    actions: list[dict[str, Any]],
+    page_comp_map: dict[str, Path],
+    raw_by_path: dict[Path, str],
+    cleaned_by_path: dict[Path, str],
+    waivers: list[dict[str, str]],
+) -> list[Diagnostic]:
+    """Verify declared `pages[].controls[]` bind in page component templates and cover OpenAPI query params."""
+    diags: list[Diagnostic] = []
+    # Collect approved ux_deviations[].waived_params[] (only entries with approved_by)
+    waived_params: set[str] = set()
+    for uxd in ch.get("ux_deviations") or []:
+        if not isinstance(uxd, dict) or not str(uxd.get("approved_by") or "").strip():
+            continue
+        for wp in uxd.get("waived_params") or []:
+            if str(wp).strip():
+                waived_params.add(str(wp).strip())
+
+    # Load OpenAPI query params per operationId when present
+    op_query_params: dict[str, set[str]] = {}
+    oa = find_openapi_file(root, change_id)
+    if oa is not None:
+        _, ops = validate_openapi_contract(oa)
+        for op_id, meta in ops.items():
+            qset = (meta.get("query") or set()) - QUERY_ENVELOPE_PARAMS - ENVELOPE_FIELDS
+            if qset:
+                op_query_params[op_id] = qset
+
+    actions_by_page: dict[str, list[dict[str, Any]]] = {}
+    for act in actions:
+        pid = str(act.get("page_id") or "").strip()
+        if pid:
+            actions_by_page.setdefault(pid, []).append(act)
+
+    for page in pages:
+        pid = str(page.get("id") or "").strip()
+        if not pid:
+            continue
+        comp_file = page_comp_map.get(pid)
+        comp_rel = comp_file.relative_to(root).as_posix() if comp_file is not None else ""
+        comp_raw = ""
+        comp_clean = ""
+        comp_tpl = ""
+        scope_corpus = ""
+        if comp_file is not None:
+            comp_raw = raw_by_path.get(comp_file) or comp_file.read_text(encoding="utf-8", errors="replace")
+            comp_clean = cleaned_by_path.get(comp_file) or strip_c_like_comments(comp_raw)
+            if comp_file.suffix.lower() == ".vue":
+                tpl, _, _ = extract_vue_script_and_template(comp_raw)
+                comp_tpl = tpl if tpl else comp_raw
+            else:
+                comp_tpl = comp_raw
+            helper_parts: list[str] = []
+            for hf in _resolve_local_imports(root, comp_file, comp_clean):
+                hclean = cleaned_by_path.get(hf)
+                if hclean is None:
+                    hclean = strip_c_like_comments(hf.read_text(encoding="utf-8", errors="replace"))
+                helper_parts.append(hclean)
+            scope_corpus = comp_clean + ("\n" + "\n".join(helper_parts) if helper_parts else "")
+
+        raw_controls = page.get("controls")
+        has_controls = isinstance(raw_controls, list) and len(raw_controls) > 0
+        controls = [c for c in (raw_controls or []) if isinstance(c, dict)]
+        declared_params: set[str] = {
+            str(x).strip() for x in (page.get("non_ui_params") or []) if str(x).strip()
+        } | waived_params
+
+        if comp_file is not None:
+            for ctrl in controls:
+                cid_label = str(ctrl.get("id") or ctrl.get("label") or "control").strip()
+                marker = str(ctrl.get("dom_marker") or "").strip()
+                qparam = str(ctrl.get("binds_query_param") or "").strip()
+                clabel = str(ctrl.get("label") or "").strip()
+                if qparam:
+                    declared_params.add(qparam)
+
+                if marker and not _is_waived(waivers, "UI_CONTROL_MARKER_MISSING", comp_rel):
+                    needle = _extract_marker_needle(marker)
+                    if needle and needle not in comp_tpl:
+                        diags.append(
+                            Diagnostic(
+                                "UI_CONTROL_MARKER_MISSING",
+                                Severity.ERROR,
+                                f"Page {pid} control {cid_label!r} dom_marker {marker!r} not found in template of {comp_rel}.",
+                                path=comp_rel,
+                                fix_hint=f"Render the control with `{marker}` in `{comp_rel}` template.",
+                            )
+                        )
+                if qparam and not _is_waived(waivers, "UI_CONTROL_PARAM_UNBOUND", comp_rel):
+                    # Strictly check the page component itself (never helper_text / API client wrappers)
+                    if not re.search(rf"\b{re.escape(qparam)}\b", comp_clean):
+                        diags.append(
+                            Diagnostic(
+                                "UI_CONTROL_PARAM_UNBOUND",
+                                Severity.ERROR,
+                                f"Page {pid} control {cid_label!r} query param {qparam!r} is not bound inside page component {comp_rel} (API wrapper files do not count).",
+                                path=comp_rel,
+                                fix_hint=f"Add a real filter/input control binding `{qparam}` directly in `{comp_rel}`.",
+                            )
+                        )
+                if not marker and not qparam and clabel and not _is_waived(waivers, "UI_CONTROL_LABEL_NOT_FOUND", comp_rel):
+                    if clabel not in comp_tpl:
+                        diags.append(
+                            Diagnostic(
+                                "UI_CONTROL_LABEL_NOT_FOUND",
+                                Severity.INFO,
+                                f"Page {pid} control {cid_label!r} label {clabel!r} not visibly found in template of {comp_rel}.",
+                                path=comp_rel,
+                                fix_hint="Add `dom_marker` or `binds_query_param` on the control, or verify it renders in the component template.",
+                            )
+                        )
+
+                raw_enums = ctrl.get("options_enum")
+                if isinstance(raw_enums, list) and raw_enums and not _is_waived(waivers, "UI_CONTROL_ENUM_MISSING", comp_rel):
+                    missing_opts = [
+                        str(opt)
+                        for opt in raw_enums
+                        if str(opt).strip() and not re.search(rf"\b{re.escape(str(opt).strip())}\b", scope_corpus)
+                    ]
+                    if missing_opts:
+                        diags.append(
+                            Diagnostic(
+                                "UI_CONTROL_ENUM_MISSING",
+                                Severity.ERROR,
+                                f"Page {pid} control {cid_label!r} is missing enum option(s) in {comp_rel} (and its 1-hop imports): {', '.join(missing_opts)}.",
+                                path=comp_rel,
+                                fix_hint=f"Render all declared options_enum values ({', '.join(str(x) for x in raw_enums)}) or record an approved ux_deviations[] entry.",
+                            )
+                        )
+        else:
+            for ctrl in controls:
+                qparam = str(ctrl.get("binds_query_param") or "").strip()
+                if qparam:
+                    declared_params.add(qparam)
+
+        # OpenAPI business query params -> frontend page control coverage check
+        if op_query_params:
+            page_ops: set[str] = set()
+            for act in actions_by_page.get(pid, []):
+                page_ops.update(ir_store.action_operations(act))
+            required_params = sorted({qp for op_id in page_ops for qp in op_query_params.get(op_id, set())})
+            for qp in required_params:
+                if qp in declared_params or _is_waived(waivers, "UI_QUERY_PARAM_UNCONTROLLED", comp_rel or pid):
+                    continue
+                if has_controls:
+                    diags.append(
+                        Diagnostic(
+                            "UI_QUERY_PARAM_UNCONTROLLED",
+                            Severity.ERROR,
+                            f"Page {pid} calls operation with OpenAPI query param {qp!r}, which is missing from pages[].controls[] and non_ui_params[].",
+                            path=f".digoo/ir/changes/{change_id}.json",
+                            fix_hint=f"Add a control with binds_query_param='{qp}' to page {pid} controls[], or list '{qp}' in non_ui_params[] / approved ux_deviations[].waived_params[].",
+                        )
+                    )
+                elif comp_file is not None and not re.search(rf"\b{re.escape(qp)}\b", comp_clean):
+                    diags.append(
+                        Diagnostic(
+                            "UI_QUERY_PARAM_UNCONTROLLED",
+                            Severity.INFO,
+                            f"Page {pid} calls operation with OpenAPI query param {qp!r}, but {comp_rel} does not bind `{qp}` (and no pages[].controls[] inventory is declared).",
+                            path=comp_rel,
+                            fix_hint=f"Bind `{qp}` in `{comp_rel}` and declare pages[].controls[], or list `{qp}` in non_ui_params[].",
+                        )
+                    )
+    return diags
+
+
 class UIWiringAnalyzer:
     name = "ui-wiring"
 
@@ -461,7 +669,7 @@ class UIWiringAnalyzer:
         if not ir_path.is_file():
             return [Diagnostic("UI_WIRING_NO_IR", Severity.ERROR, "Missing Change IR for ui-wiring check")]
         ch = json.loads(ir_path.read_text(encoding="utf-8"))
-        waivers = _load_static_waivers(ch)
+        waivers = _load_static_waivers(ch, root=ctx.root, change_id=ctx.change_id)
         actions = [a for a in (ch.get("ui_actions") or []) if isinstance(a, dict)]
         if not actions:
             return []
@@ -617,6 +825,22 @@ class UIWiringAnalyzer:
                             fix_hint=f"Bind `{fname}` in form v-model/state or API payload/view rendering.",
                         )
                     )
+
+        pages = [p for p in (ch.get("pages") or []) if isinstance(p, dict) and p.get("id")]
+        if pages:
+            diags.extend(
+                _check_page_controls_and_query_params(
+                    ctx.root,
+                    ctx.change_id,
+                    ch,
+                    pages,
+                    actions,
+                    page_comp_map,
+                    raw_by_path,
+                    cleaned_by_path,
+                    waivers,
+                )
+            )
         return diags
 
 
@@ -637,7 +861,7 @@ class BackendWiringAnalyzer:
             return []
 
         ch = _load_change_doc(ctx.root, ctx.change_id)
-        waivers = _load_static_waivers(ch)
+        waivers = _load_static_waivers(ch, root=ctx.root, change_id=ctx.change_id)
         be_roots = ctx.options.get("backend_roots") or ir_store.load_code_layout_roots(ctx.root).get("backend")
         files = _filter_by_slice_or_fallback(ctx.root, ch, iter_source_files(ctx.root, BACKEND_EXTS, src_roots=be_roots))
         diags: list[Diagnostic] = []
@@ -741,7 +965,7 @@ class FieldConsistencyAnalyzer:
         if not ir_path.is_file():
             return [Diagnostic("FIELD_CONSISTENCY_NO_IR", Severity.ERROR, "Missing Change IR for field consistency check")]
         ch = json.loads(ir_path.read_text(encoding="utf-8"))
-        waivers = _load_static_waivers(ch)
+        waivers = _load_static_waivers(ch, root=ctx.root, change_id=ctx.change_id)
         mappings = [m for m in (ch.get("field_mappings") or []) if isinstance(m, dict)]
         by_api = {str(m.get("api_field") or ""): m for m in mappings if m.get("api_field")}
 
@@ -772,11 +996,20 @@ class FieldConsistencyAnalyzer:
         if self.mode == "design":
             return diags
 
-        # Code mode: verify DTO fields exist in backend source and non-derived DB columns appear in SQL/backend
+        # Code mode: verify DTO fields exist in slice DTO/contract backend files (avoiding unrelated repo-wide matches)
         be_roots = ctx.options.get("backend_roots") or ir_store.load_code_layout_roots(ctx.root).get("backend")
-        backend_files = _filter_by_slice_or_fallback(ctx.root, ch, iter_source_files(ctx.root, BACKEND_EXTS, src_roots=be_roots))
+        all_be_files = iter_source_files(ctx.root, BACKEND_EXTS, src_roots=be_roots)
+        sl = ch.get("slice") or {}
+        slice_patterns = [str(p) for p in (list(sl.get("owned") or []) + list(sl.get("integration") or [])) if str(p).strip()]
+        slice_be_files = [
+            p for p in all_be_files if any(_matches_glob(p.relative_to(ctx.root).as_posix(), pat) for pat in slice_patterns)
+        ] if slice_patterns else []
+        backend_files = slice_be_files if slice_be_files else all_be_files
+        dto_name_re = re.compile(r"(?:dto|vo|query|request|response|req|resp|model|schema|payload|params)", re.I)
+        dto_files = [p for p in backend_files if dto_name_re.search(p.stem)]
+        dto_search_files = dto_files if dto_files else backend_files
         sql_files = iter_source_files(ctx.root, SQL_EXTS)
-        backend_text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in backend_files)
+        backend_text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in dto_search_files)
         sql_text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sql_files)
 
         if backend_files:

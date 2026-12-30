@@ -9,15 +9,19 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     env:
       PYTHONPATH: src
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Set up Python
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
       - name: Install pytest
         run: python -m pip install pytest
       - name: Run test suite
@@ -26,3 +30,7 @@ jobs:
         run: python -m digoo spec validate
       - name: Run doctor check
         run: python -m digoo doctor
+      - name: Plugin build & MCP spec SHA smoke check
+        run: |
+          python -m digoo plugin build --target antigravity --out "$RUNNER_TEMP/digoo-plugin-smoke"
+          python -c "import json, pathlib, tempfile; from digoo.mcp.server import DigooMCPServer; from digoo.spec import load_workflow_spec; srv = DigooMCPServer(pathlib.Path(tempfile.mkdtemp())); r = srv.handle_request({'jsonrpc':'2.0','id':1,'method':'initialize','params':{}}); assert r['result']['serverInfo']['spec_sha256'] == load_workflow_spec().raw_sha256"

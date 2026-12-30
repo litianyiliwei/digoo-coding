@@ -128,7 +128,7 @@ def test_cross_lane_baseline_drift_blocked_on_check_entry(tmp_path: Path) -> Non
 
 
 def test_footprint_delta_frozen_after_stage_09(tmp_path: Path) -> None:
-    """P1: footprint-delta.json is editable in Stage 08/09, frozen after Stage 09 completes."""
+    """P1: exceptions.json is editable in Stage 08/09, frozen after Stage 09 completes."""
     cid = "delta-freeze"
     _advance_to_micro_07(tmp_path, cid)
     ch = sample_change_ir(cid, has_frontend_ui=False)
@@ -138,18 +138,21 @@ def test_footprint_delta_frozen_after_stage_09(tmp_path: Path) -> None:
     dag.finish_stage(tmp_path, "07", change_id=cid, summary="ok")
     dag.approve(tmp_path, "07", change_id=cid, approver="alice", transition=True)
 
-    delta_rel = f"changes/{cid}/evidence/footprint-delta.json"
+    delta_rel = f"changes/{cid}/evidence/exceptions.json"
     assert guard.evaluate_write(tmp_path, delta_rel).allowed
 
     write_json(tmp_path / f"changes/{cid}/evidence/builder-verification.json", {"builder_identity": "b1", "verdict": "PASS"})
-    write_json(tmp_path / delta_rel, {"approved_paths": [{"path": "src/util.py", "reason": "helper"}]})
+    write_json(tmp_path / delta_rel, {"exceptions": [{"id": "EXC-1", "kind": "footprint_delta", "path": "src/util.py", "reason": "helper"}]})
     dag.finish_stage(tmp_path, "08", change_id=cid, summary="ok")
     dag.approve(tmp_path, "08", change_id=cid, approver="alice", transition=True)
 
     # Reviewer can still add approval during Stage 09
     assert guard.evaluate_write(tmp_path, delta_rel).allowed
 
-    write_json(tmp_path / delta_rel, {"approved_paths": [{"path": "src/util.py", "reason": "helper", "reviewer": "r2"}]})
+    write_json(
+        tmp_path / delta_rel,
+        {"exceptions": [{"id": "EXC-1", "kind": "footprint_delta", "status": "APPROVED", "path": "src/util.py", "reason": "helper", "approved_by": "r2"}]},
+    )
     write_json(
         tmp_path / f"changes/{cid}/evidence/independent-verification.json",
         {"builder_identity": "b1", "reviewer_identity": "r2", "verdict": "PASS"},

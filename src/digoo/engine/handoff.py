@@ -26,6 +26,39 @@ def handoff_markdown_path(root: Path, stage_id: str, change_id: str | None = Non
     return state_store.evidence_dir(root, change_id) / f"{stage_id}-handoff.md"
 
 
+def _dynamic_stage06_prototype_paths(root: Path, change_id: str | None) -> list[str]:
+    """Return local workspace-relative prototype paths referenced by Change IR `design_source` / `pages[].prototype_ref`."""
+    if not change_id:
+        return []
+    ir_path = ir_store.change_ir_path(root, change_id)
+    if not ir_path.is_file():
+        return []
+    try:
+        ch = json.loads(ir_path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    if not isinstance(ch, dict):
+        return []
+    refs: list[str] = []
+    ds = ch.get("design_source")
+    if isinstance(ds, dict):
+        raw = str(ds.get("reference") or "").strip()
+        if raw and not ir_store.is_external_design_ref(raw):
+            refs.append(raw.split("#", 1)[0].split("?", 1)[0].rstrip("/"))
+    for p in ch.get("pages") or []:
+        if isinstance(p, dict):
+            raw = str(p.get("prototype_ref") or "").strip()
+            if raw and not ir_store.is_external_design_ref(raw):
+                refs.append(raw.split("#", 1)[0].split("?", 1)[0].rstrip("/"))
+    out: list[str] = []
+    seen: set[str] = set()
+    for r in refs:
+        if r and r not in seen:
+            seen.add(r)
+            out.append(r)
+    return out
+
+
 def collect_stage_artifacts(
     root: Path,
     spec: WorkflowSpec,
@@ -34,11 +67,13 @@ def collect_stage_artifacts(
     *,
     active_flags: dict[str, bool] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Collect declared stage outputs with SHA-256 hashes (volatile/mutable marked explicitly)."""
+    """Collect declared stage outputs (files and directories) with SHA-256 hashes."""
     st = spec.stages_by_id[stage_id]
     flags = active_flags or {}
     collected: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
     missing: list[str] = []
+    base = Path(root).resolve()
 
     for art in st.artifacts:
         if art.when and not flags.get(art.when, False):
@@ -46,19 +81,52 @@ def collect_stage_artifacts(
         candidates = [spec.expand_path(art.path, change_id)] + [
             spec.expand_path(a, change_id) for a in art.alt_paths
         ]
-        rel = next((c for c in candidates if (Path(root) / c).is_file()), candidates[0])
-        full = Path(root) / rel
-        if not full.is_file():
+        rel = next(
+            (c for c in candidates if (base / c.rstrip("/")).exists()),
+            candidates[0],
+        )
+        full = base / rel.rstrip("/")
+        if not full.exists():
             if art.required:
                 missing.append(rel)
             continue
+        norm_rel = rel.rstrip("/")
+        if norm_rel in seen_paths:
+            continue
+        seen_paths.add(norm_rel)
+        is_dir = full.is_dir()
         entry: dict[str, Any] = {
-            "path": rel,
+            "path": norm_rel + ("/" if is_dir else ""),
+            "is_dir": is_dir,
             "volatile": art.volatile,
             "mutable_by_design": art.mutable_by_design,
-            "sha256": "" if art.volatile else paths.sha256_file(full),
+            "sha256": "" if art.volatile else paths.sha256_path(full),
         }
         collected.append(entry)
+
+    # Stage 06: also pin custom local design_source.reference / pages[].prototype_ref
+    if stage_id == "06-ui-review" and flags.get("has_frontend_ui", False):
+        for ref_rel in _dynamic_stage06_prototype_paths(base, change_id):
+            if ref_rel in seen_paths:
+                continue
+            try:
+                full, safe_rel = paths.safe_resolve_under(base, ref_rel)
+            except Exception:
+                continue
+            if not full.exists():
+                missing.append(safe_rel)
+                continue
+            seen_paths.add(safe_rel)
+            is_dir = full.is_dir()
+            collected.append(
+                {
+                    "path": safe_rel + ("/" if is_dir else ""),
+                    "is_dir": is_dir,
+                    "volatile": False,
+                    "mutable_by_design": False,
+                    "sha256": paths.sha256_path(full),
+                }
+            )
     return collected, missing
 
 
@@ -70,17 +138,8 @@ def write_stage_evidence(
     *,
     change_id: str | None = None,
 ) -> Path:
-    path = stage_evidence_path(root, stage_id, change_id)
-    doc = {
-        "stage_id": stage_id,
-        "change_id": change_id,
-        "generated_at": state_store.now_iso(),
-        "status": "PASS" if all(r.passed for r in reports) else "FAIL",
-        "checks": [r.to_dict() for r in reports],
-        "artifacts": artifacts,
-    }
-    state_store.atomic_write_json(path, doc)
-    return path
+    """Backward-compatible wrapper: writes the single unified `<stage-id>-review.json` packet."""
+    return write_review_packet(root, stage_id, "", artifacts, reports, change_id=change_id)
 
 
 def write_review_packet(
@@ -92,11 +151,19 @@ def write_review_packet(
     *,
     change_id: str | None = None,
 ) -> Path:
+    from digoo import __version__
+    from digoo.spec import load_workflow_spec
+
     path = review_packet_path(root, stage_id, change_id)
+    spec = load_workflow_spec()
     doc = {
+        "schema_version": "2.0",
+        "engine_version": __version__,
+        "spec_sha256": spec.raw_sha256,
         "stage_id": stage_id,
         "change_id": change_id,
         "created_at": state_store.now_iso(),
+        "status": "PASS" if all(r.passed for r in reports) else "FAIL",
         "summary": summary.strip(),
         "artifacts": artifacts,
         "checks": [r.to_dict() for r in reports],
@@ -116,14 +183,28 @@ def verify_artifact_hashes(root: Path, artifacts: list[dict[str, Any]]) -> list[
         except Exception as exc:
             errors.append(f"Unsafe artifact path {rel!r}: {exc}")
             continue
-        if not full.is_file():
+        if not full.exists():
             errors.append(f"Missing pinned artifact: {rel}")
             continue
         if item.get("volatile") or item.get("mutable_by_design"):
             continue
         expected = str(item.get("sha256") or "")
-        actual = paths.sha256_file(full)
+        actual = paths.sha256_path(full)
         if expected and actual != expected:
+            # Allow baseline-manifest.json when it matches the authoritative FROZEN baseline pin
+            # (freeze_baseline updates status/frozen_at immediately after Stage 03 approval,
+            # and amend-baseline legitimately advances the frozen manifest_sha256).
+            if rel == "docs/architecture/baseline-manifest.json" and state_store.has_state(base):
+                try:
+                    proj = state_store.load_project_state(base)
+                    bl = proj.get("baseline") or {}
+                    if (
+                        str(bl.get("status") or "").upper() == "FROZEN"
+                        and str(bl.get("manifest_sha256") or "").strip() == actual
+                    ):
+                        continue
+                except Exception:
+                    pass
             errors.append(f"Artifact modified after review freeze: {rel} (expected={expected[:12]}, actual={actual[:12]})")
     return errors
 
@@ -140,7 +221,8 @@ def write_handoff_manifest(
     change_id: str | None = None,
 ) -> Path:
     path = handoff_manifest_path(root, from_stage, to_stage, change_id)
-    doc = {
+    pkt = review_packet_path(root, from_stage, change_id)
+    doc: dict[str, Any] = {
         "from_stage": from_stage,
         "to_stage": to_stage,
         "change_id": change_id,
@@ -152,8 +234,13 @@ def write_handoff_manifest(
             "approver": approver,
             "approved_at": state_store.now_iso(),
         },
-        "artifacts": artifacts,
     }
+    if not skipped and pkt.is_file():
+        base = Path(root).resolve()
+        doc["review_packet"] = pkt.relative_to(base).as_posix()
+        doc["review_packet_sha256"] = paths.sha256_file(pkt)
+    else:
+        doc["artifacts"] = artifacts
     state_store.atomic_write_json(path, doc)
     return path
 
@@ -172,6 +259,48 @@ def verify_handoff_manifest(root: Path, path: Path) -> list[str]:
     approval = doc.get("approval") or {}
     if approval.get("status") != "approved" or not str(approval.get("approver") or "").strip():
         return [f"Handoff manifest {path.name} lacks recorded human approval"]
+    pkt_rel = str(doc.get("review_packet") or "").strip()
+    if pkt_rel:
+        base = Path(root).resolve()
+        try:
+            pkt_path, _ = paths.safe_resolve_under(base, pkt_rel)
+        except Exception as exc:
+            return [f"Unsafe review_packet path in {path.name}: {exc}"]
+        if not pkt_path.is_file():
+            return [f"Missing review packet referenced by {path.name}: {pkt_rel}"]
+        expected_sha = str(doc.get("review_packet_sha256") or "").strip()
+        actual_pkt_sha = paths.sha256_file(pkt_path)
+        if expected_sha and actual_pkt_sha != expected_sha:
+            return [f"Review packet tampered after handoff approval: {pkt_rel}"]
+        # Cross-check against protected state approvals_history when pinned
+        from_stage = str(doc.get("from_stage") or "").strip()
+        cid = doc.get("change_id") or None
+        if from_stage and state_store.has_state(base):
+            try:
+                state_doc = (
+                    state_store.load_change_state(base, str(cid))
+                    if cid and state_store.change_state_path(base, str(cid)).is_file()
+                    else state_store.load_project_state(base)
+                )
+                hist = [
+                    a
+                    for a in (state_doc.get("approvals_history") or [])
+                    if isinstance(a, dict) and a.get("step_id") == from_stage and a.get("review_packet_sha256")
+                ]
+                if hist:
+                    pinned_sha = str(hist[-1]["review_packet_sha256"]).strip()
+                    if actual_pkt_sha != pinned_sha:
+                        return [
+                            f"Review packet tampered vs protected state approval pin: {pkt_rel} "
+                            f"(expected={pinned_sha[:12]}, actual={actual_pkt_sha[:12]})"
+                        ]
+            except Exception:
+                pass
+        try:
+            pkt_doc = json.loads(pkt_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return [f"Invalid review packet JSON ({pkt_rel}): {exc}"]
+        return verify_artifact_hashes(root, pkt_doc.get("artifacts") or [])
     return verify_artifact_hashes(root, doc.get("artifacts") or [])
 
 
@@ -340,15 +469,21 @@ def _render_change_transparency_sections(root: Path, stage_id: str, change_id: s
     if stage_id in ("08-implementation", "09-independent-verify", "10-acceptance"):
         counts: dict[str, int] = {"unit": 0, "integration": 0, "component": 0, "e2e": 0, "smoke": 0}
         rec_source = ""
-        for fname in ("independent-test-receipt.json", "test-execution-receipt.json"):
-            rp = base / "changes" / change_id / "evidence" / fname
+        for st_key in ("09-independent-verify", "08-implementation"):
+            rp = base / ".digoo" / "state" / "receipts" / change_id / (
+                "independent-test-receipt.json" if st_key == "09-independent-verify" else "test-execution-receipt.json"
+            )
+            if not rp.is_file():
+                rp = base / "changes" / change_id / "evidence" / (
+                    "independent-test-receipt.json" if st_key == "09-independent-verify" else "test-execution-receipt.json"
+                )
             if rp.is_file():
                 try:
                     rec = json.loads(rp.read_text(encoding="utf-8"))
                     if isinstance(rec, dict) and isinstance(rec.get("layer_counts"), dict):
                         for k in counts:
                             counts[k] = int(rec["layer_counts"].get(k) or 0)
-                        rec_source = fname
+                        rec_source = rp.name
                         break
                 except Exception:
                     pass
@@ -500,11 +635,6 @@ def render_handoff_markdown(
 
     lines.extend(
         [
-            "",
-            "## Reviewer Focus",
-            "",
-            "- Key decisions / trade-offs: _(fill before ending turn)_",
-            "- Known risks or open questions: _(fill before ending turn)_",
             "",
             "## Next Action (After Explicit User Approval)",
             "",

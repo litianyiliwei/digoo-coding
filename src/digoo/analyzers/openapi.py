@@ -465,3 +465,62 @@ def validate_openapi_contract(path: Path) -> tuple[list[Diagnostic], dict[str, d
             operations[op_id] = {"request": req_fields, "query": query_fields, "response": resp_fields}
 
     return diags, operations
+
+
+def extract_operation_query_specs(path: Path) -> dict[str, dict[str, dict[str, Any]]]:
+    """Extract compact per-operation query parameter specs (type, enum, style, explode, required).
+
+    Returns ``{operationId: {param_name: {...}}}`` while skipping pure response envelope keys.
+    Pagination/sort keys from ``QUERY_ENVELOPE_PARAMS`` are annotated with ``envelope: True``.
+    """
+    try:
+        doc = load_openapi_doc(path)
+    except Exception:
+        return {}
+    if str(doc.get("x-api-scope") or "").lower() == "none":
+        return {}
+    paths_obj = doc.get("paths")
+    if not isinstance(paths_obj, dict):
+        return {}
+
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for url_path, path_item in paths_obj.items():
+        if not isinstance(path_item, dict):
+            continue
+        for method, op in path_item.items():
+            if method.lower() not in HTTP_METHODS or not isinstance(op, dict):
+                continue
+            op_id = str(op.get("operationId") or f"{method.upper()} {url_path}")
+            params_map: dict[str, dict[str, Any]] = {}
+            for param in _collect_operation_parameters(doc, path_item, op):
+                pname = str(param.get("name") or "").strip()
+                pin = str(param.get("in") or "").strip().lower()
+                if pin != "query" or not pname or pname in ENVELOPE_FIELDS:
+                    continue
+                pschema_raw = param.get("schema")
+                pschema = _resolve_ref(doc, pschema_raw) if pschema_raw is not None else {}
+                spec_entry: dict[str, Any] = {}
+                ptype = str(pschema.get("type") or "").strip()
+                if ptype:
+                    spec_entry["type"] = ptype
+                if isinstance(pschema.get("enum"), list) and pschema["enum"]:
+                    spec_entry["enum"] = list(pschema["enum"])
+                if ptype == "array":
+                    items_raw = pschema.get("items")
+                    items = _resolve_ref(doc, items_raw) if isinstance(items_raw, dict) else {}
+                    if items.get("type"):
+                        spec_entry["items_type"] = str(items["type"])
+                    if isinstance(items.get("enum"), list) and items["enum"]:
+                        spec_entry["items_enum"] = list(items["enum"])
+                    if param.get("style"):
+                        spec_entry["style"] = str(param["style"])
+                    if isinstance(param.get("explode"), bool):
+                        spec_entry["explode"] = param["explode"]
+                if param.get("required") is True:
+                    spec_entry["required"] = True
+                if pname in QUERY_ENVELOPE_PARAMS:
+                    spec_entry["envelope"] = True
+                params_map[pname] = spec_entry
+            if params_map:
+                out[op_id] = params_map
+    return out

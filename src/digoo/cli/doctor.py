@@ -8,6 +8,7 @@ from typing import Any
 
 from digoo import __version__
 from digoo.analyzers.ast_backend import ast_capabilities
+from digoo.domain import Severity
 from digoo.plugins import status_plugins
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
@@ -77,10 +78,11 @@ def run_doctor(root: Path, *, home_dir: Path | None = None) -> dict[str, Any]:
     # 5. IR health (if present)
     if ir_store.domain_ir_path(base).is_file():
         diags = ir_store.validate_domain_ir(base)
+        has_err = any(d.severity == Severity.ERROR for d in diags)
         checks.append(
             {
                 "id": "ir-domain",
-                "status": "OK" if not diags else "FAIL",
+                "status": "FAIL" if has_err else ("WARN" if diags else "OK"),
                 "detail": "valid" if not diags else f"{len(diags)} issue(s): {diags[0].message}",
             }
         )

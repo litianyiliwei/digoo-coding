@@ -7,14 +7,19 @@ Supports universal enforcement via:
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from digoo.domain import GuardDecision, ProjectRootError
 from digoo.spec import WorkflowSpec, load_workflow_spec
-from digoo.storage import paths, state_store
+from digoo.storage import ir_store, paths, state_store
 
-PROTECTED_STATE_PREFIXES = (".digoo/state", ".digoo/events")
+PROTECTED_STATE_PREFIXES = (".digoo/state", ".digoo/events", ".digoo/evidence")
+_TEST_FILE_PATH_RE = re.compile(
+    r"(?:^|/)(?:__tests__|tests?|e2e|specs?)/|(?:\.(?:spec|test)\.[A-Za-z0-9]+$|_test\.[A-Za-z0-9]+$|Test\.(?:java|kt|py)$|^test_.*\.py$)"
+)
+_GOVERNED_NON_SOURCE_PREFIXES = (".digoo/", "changes/", "docs/")
 WRITE_TOOLS = frozenset(
     {
         "Write",
@@ -38,7 +43,45 @@ def _matches_pattern(rel: str, pattern: str) -> bool:
     return rel == pattern
 
 
-def _stage_artifact_paths(spec: WorkflowSpec, stage_id: str, change_id: str | None) -> tuple[set[str], set[str]]:
+def _dynamic_stage06_paths(root: Path | None, change_id: str | None) -> set[str]:
+    if root is None or not change_id:
+        return set()
+    ir_path = ir_store.change_ir_path(root, change_id)
+    if not ir_path.is_file():
+        return set()
+    try:
+        ch = json.loads(ir_path.read_text(encoding="utf-8"))
+    except Exception:
+        return set()
+    if not isinstance(ch, dict):
+        return set()
+    out: set[str] = set()
+    ds = ch.get("design_source")
+    if isinstance(ds, dict):
+        raw = str(ds.get("reference") or "").strip()
+        if raw and not ir_store.is_external_design_ref(raw):
+            clean = raw.split("#", 1)[0].split("?", 1)[0].rstrip("/")
+            if clean:
+                full = Path(root) / clean
+                out.add(clean + ("/" if full.is_dir() else ""))
+    for p in ch.get("pages") or []:
+        if isinstance(p, dict):
+            raw = str(p.get("prototype_ref") or "").strip()
+            if raw and not ir_store.is_external_design_ref(raw):
+                clean = raw.split("#", 1)[0].split("?", 1)[0].rstrip("/")
+                if clean:
+                    full = Path(root) / clean
+                    out.add(clean + ("/" if full.is_dir() else ""))
+    return out
+
+
+def _stage_artifact_paths(
+    spec: WorkflowSpec,
+    stage_id: str,
+    change_id: str | None,
+    *,
+    root: Path | None = None,
+) -> tuple[set[str], set[str]]:
     """Return `(all_paths, mutable_or_volatile_paths)` from typed ArtifactSpec entries."""
     st = spec.stages_by_id.get(stage_id)
     if st is None:
@@ -51,6 +94,8 @@ def _stage_artifact_paths(spec: WorkflowSpec, stage_id: str, change_id: str | No
             all_paths.add(expanded)
             if art.volatile or art.mutable_by_design:
                 mutable.add(expanded)
+    if stage_id == "06-ui-review":
+        all_paths.update(_dynamic_stage06_paths(root, change_id))
     return all_paths, mutable
 
 
@@ -63,6 +108,8 @@ def _evaluate_lane(
     global_volatile: set[str],
     extra_pending: set[str] | None = None,
     under_amendment: bool = False,
+    amendment_allowed_files: set[str] | None = None,
+    root: Path | None = None,
 ) -> GuardDecision | None:
     """Evaluate a write against a single lane (project or change).
 
@@ -72,7 +119,7 @@ def _evaluate_lane(
     stage_map: dict[str, set[str]] = {}
     mutable_map: dict[str, set[str]] = {}
     for sid in ordered_stages:
-        sp, mp = _stage_artifact_paths(spec, sid, change_id)
+        sp, mp = _stage_artifact_paths(spec, sid, change_id, root=root)
         stage_map[sid] = sp
         mutable_map[sid] = mp
         lane_all.update(sp)
@@ -136,7 +183,8 @@ def _evaluate_lane(
         if sid not in stage_map:
             continue
         if under_amendment and sid in ("02-requirements", "03-architecture"):
-            continue
+            if not amendment_allowed_files or any(_matches_pattern(rel, pat) for pat in amendment_allowed_files):
+                continue
         for p in stage_map[sid]:
             if p in global_volatile or p in mutable_map[sid] or p in shared_with_current_or_future:
                 continue
@@ -188,7 +236,12 @@ def evaluate_write(root: Path, target_path: str | Path) -> GuardDecision:
 
     spec = load_workflow_spec()
     proj_track = spec.track(str(proj.get("track") or "full"))
-    under_amendment = str((proj.get("baseline") or {}).get("status") or "").upper() == "UNDER_AMENDMENT"
+    bl = proj.get("baseline") or {}
+    under_amendment = str(bl.get("status") or "").upper() == "UNDER_AMENDMENT"
+    raw_amend_files = ((bl.get("amendment") or {}).get("allowed_files")) if under_amendment else None
+    amendment_allowed_files = {
+        str(x).strip().replace("\\", "/") for x in (raw_amend_files or []) if str(x).strip()
+    } or None
     global_volatile = {spec.expand_path(v, None) for v in spec.volatile_artifacts}
 
     proj_lane = proj.get("lane") or {}
@@ -207,6 +260,7 @@ def evaluate_write(root: Path, target_path: str | Path) -> GuardDecision:
         spec,
         global_volatile,
         under_amendment=under_amendment,
+        amendment_allowed_files=amendment_allowed_files,
     )
     if proj_dec is not None:
         if proj_dec.allowed:
@@ -226,6 +280,7 @@ def evaluate_write(root: Path, target_path: str | Path) -> GuardDecision:
             spec,
             chg_volatile,
             extra_pending=proj_pending,
+            root=base,
         )
         if c_dec is not None:
             if c_dec.allowed:
@@ -234,6 +289,27 @@ def evaluate_write(root: Path, target_path: str | Path) -> GuardDecision:
 
     if decisions:
         return decisions[0]
+
+    # Stage 09 read-only protection: when an active Change is in Stage 09 (and none are in Stage 08),
+    # block direct writes to business source files (test files and governed artifacts remain allowed).
+    active_steps = {
+        str((cdoc.get("lane") or {}).get("current_step") or "")
+        for cdoc in state_store.load_all_changes(base).values()
+        if str(cdoc.get("status") or "").upper() != "ABANDONED"
+    }
+    if "09-independent-verify" in active_steps and "08-implementation" not in active_steps:
+        is_governed_meta = rel.startswith(_GOVERNED_NON_SOURCE_PREFIXES) or rel in ("AGENTS.md", ".gitignore")
+        is_test_file = bool(_TEST_FILE_PATH_RE.search(rel))
+        if not is_governed_meta and not is_test_file:
+            return GuardDecision(
+                allowed=False,
+                rule="stage09-source-readonly",
+                reason=(
+                    f"'{rel}' is a business source file and cannot be modified during Stage 09 independent verification. "
+                    "Reopen 08-implementation to fix code, then re-run verification."
+                ),
+            )
+
     return GuardDecision(allowed=True, rule="ungoverned-path")
 
 

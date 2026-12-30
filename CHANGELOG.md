@@ -1,5 +1,29 @@
 # Changelog
 
+## 4.7.0 — 2026-12-30
+
+### Security & Fixed
+
+- **Protect `.digoo/evidence/` & Pin Approval Packet SHA (`guard.py`, `dag.py`, `handoff.py`)** — Added `.digoo/evidence` to `PROTECTED_STATE_PREFIXES`; `dag.approve()` pins `review_packet_sha256` inside protected `approvals_history` and `stage_approved` events, and `verify_handoff_manifest()` cross-checks that pin against live packet bytes.
+- **Close `quality_gates_waiver` Self-Waiver & Enforce Baseline SHA Across All Change Stages (`workflow.spec.json`, `verify.py`, `dag.py`, `handoff.py`)** — Removed `volatile: true` from `docs/architecture/baseline-manifest.json`; required explicit approved waiver records in protected `.digoo/state/project.json` or `quality_gates_waiver_approved` events via `dag.approve_quality_gates_waiver()`; moved frozen baseline SHA verification to run at every Change stage entry while allowing legitimate `FROZEN` pin updates in `verify_artifact_hashes()`.
+- **Enforce Stage 09 Anti-Substitution & Strict Test Report Filtering (`builtin_gates.py`, `verify.py`)** — Stopped allowing Stage 09 to skip `tc_results[]` verification when omitted on UI Changes with component/e2e tests; updated `_parse_test_report()` for JUnit XML, Vitest/Jest JSON, and Playwright JSON to strictly exclude `skipped`/`pending`/`todo`/`failed` tests and removed the `[:200]` passing-test title truncation.
+- **Guard `ir render` Against Future/Frozen Overwrites (`ir_store.py`)** — Routed all 6 Markdown views (including `design.md` and `traceability.md`) through `guard.evaluate_write()` for both explicit and bulk renders (`respect_guard=True` by default).
+- **Prevent Cross-Track Deadlocks & Cascade Project `reopen` (`dag.py`)** — Rejected `start_change()` when the project track lacks baseline stages required by the Change track; cascaded project-stage `reopen()` to reset affected Change lanes and emit `change_invalidated_by_project_reopen` events.
+- **Harden Stage 10 Acceptance Audit & Roadmap Sync (`builtin_gates.py`, `dag.py`, `workflow.spec.json`)** — Enforced live `diff_sha256` match against Stage 09 `independent-verification.json`, checked no leftover `UNDER_AMENDMENT`/`REOPENED` baseline state and confirmed a completed amendment updated `manifest_sha256` when `baseline_impact != NO_IMPACT`, auto-backfilled `ACCEPTED` status in `roadmap.json` on Stage 10 approval, and clarified `micro` track ends at Stage 09.
+
+### Changed
+
+- **Waivers Require Explicit `APPROVED` Status (`wiring.py`, `exceptions_store.py`)** — Only `status == "APPROVED"` waivers with non-empty `approved_by` suppress static-analysis findings; removed hardcoded `APPROVED` promotion on legacy Change IR `static_waivers[]` and stopped skipping them in Stage 09 validation.
+- **Tighten `WARN` Gate Passing Semantics (`models.py`, `registry.py`, `builtin_gates.py`, `ir_store.py`, `footprint.py`, `wiring.py`)** — `GateReport.passed` now allows `WARN` only when `advisory=True`; ran `visual-advisory` as advisory on non-`full` tracks (strict on `full`); upgraded `TOOLCHAIN_NO_VERSION`, `IR_DO_OWNER_MISSING`, and `IR_DOMAIN_UNREADABLE` to `ERROR`; downgraded pure guideline hints to `INFO`.
+- **Non-Git Footprint, Entry Checks & Stage 09 Source Read-Only Guard (`footprint.py`, `cli/main.py`, `mcp/server.py`, `guard.py`)** — Reused `_non_git_source_files()` inside `check_change_footprint()` outside Git; wired `dag.check_entry()` into `digoo check stage` and `digoo_check_stage` (with `--preview` / `preview: true` opt-out); blocked writes to business source files while an active Change is in Stage 09 (tests and governed docs remain writable).
+- **MCP/Plugin Version & Spec SHA Pinning (`plugins/builder.py`, `mcp/server.py`, `verify.py`, `handoff.py`)** — Switched generated MCP config to `sys.executable -m digoo mcp`; exposed `spec_version` and `spec_sha256` in MCP `initialize` `serverInfo`, receipts, and review packets.
+- **Spec Slimming, IR Refinements & Micro Safety Floor (`workflow.spec.json`, `workflow_spec.py`, `ir_store.py`, `builtin_gates.py`)** — Removed legacy `footprint-delta.json` / `static-waivers.json` from Stage 08–10 spec contracts (read-only compat remains in `exceptions_store.py`); merged duplicate Stage 07 Change IR input; allowed `existing_materials`/`existing_stack` + `summary` without forced fake `questions_asked`; added `verification_strategy` (compat with `test_double`); required non-empty `acceptance_criteria[].description` and valid `roadmap.changes[].track`; required `test_runs` on `micro` Stage 09 when non-doc code files changed.
+
+### CI & Tests
+
+- Expanded `.github/workflows/ci.yml` to a Python `3.10`–`3.13` matrix with plugin build and MCP `spec_sha256` smoke checks.
+- Added `tests/test_p0_audit_regressions.py`, `tests/test_p1_batch2_hardening.py`, and `tests/test_batch3_consistency_and_ci.py` (`108 passed`, `25` registered gates, `io_closure: OK`).
+
 ## 4.6.3 — 2026-12-29
 
 ### Added

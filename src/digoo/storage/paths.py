@@ -87,6 +87,30 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def sha256_path(path: Path) -> str:
+    """Return deterministic SHA-256 for a file or recursively hashed directory tree."""
+    target = Path(path)
+    if target.is_file():
+        return sha256_file(target)
+    h = hashlib.sha256()
+    if not target.is_dir():
+        h.update(b"<MISSING>")
+        return h.hexdigest()
+    entries = sorted(p for p in target.rglob("*") if p.is_file())
+    if not entries:
+        h.update(b"<EMPTY_DIR>")
+        return h.hexdigest()
+    for p in entries:
+        rel = p.relative_to(target).as_posix()
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        with p.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        h.update(b"\n")
+    return h.hexdigest()
+
+
 def parse_version(version: str) -> tuple[int, ...]:
     match = _VERSION_RE.match(str(version or ""))
     if not match:

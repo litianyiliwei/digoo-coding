@@ -43,8 +43,8 @@ def test_context_filters_inputs_by_track(tmp_path: Path) -> None:
     from digoo.storage import state_store
 
     state_store.create_change_state(tmp_path, "hotfix-a", track="micro")
-    # Current step is 07-detailed-design -> future Stage 08 footprint-delta.json is blocked!
-    d_delta = guard.evaluate_write(tmp_path, "changes/hotfix-a/evidence/footprint-delta.json")
+    # Current step is 07-detailed-design -> future Stage 08 exceptions.json is blocked!
+    d_delta = guard.evaluate_write(tmp_path, "changes/hotfix-a/evidence/exceptions.json")
     assert not d_delta.allowed and d_delta.rule == "future-stage-write"
     # Current step is 07-detailed-design -> openapi.yaml (alt_path) is allowed while open
     assert guard.evaluate_write(tmp_path, "changes/hotfix-a/api/openapi.yaml").allowed

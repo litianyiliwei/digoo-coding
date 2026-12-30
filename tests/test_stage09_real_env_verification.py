@@ -332,6 +332,7 @@ def test_stage09_smoke_receipt_crosscheck_and_ci_check(tmp_path: Path, capsys) -
     ir_store.render_markdown_views(tmp_path, change_id=cid)
     dag.finish_stage(tmp_path, "05", change_id=cid, summary="ok")
     dag.approve(tmp_path, "05", change_id=cid, approver="alice", transition=True)
+    ir_store.render_markdown_views(tmp_path, change_id=cid)
     dag.finish_stage(tmp_path, "07", change_id=cid, summary="ok")
     dag.approve(tmp_path, "07", change_id=cid, approver="alice", transition=True)
     write_json(

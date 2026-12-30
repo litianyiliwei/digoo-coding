@@ -106,6 +106,8 @@ def _cmd_context(args: argparse.Namespace) -> int:
         args.stage,
         change_id=args.change_id or None,
         extract_ids=extract,
+        page_id=args.page_id or None,
+        journey_id=args.journey_id or None,
     )
     if args.json:
         _emit(bundle, as_json=True)
@@ -185,6 +187,22 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
         _emit(snap, as_json=True)
         return 0
 
+    if sub == "prepare-builder-evidence":
+        smoke_ev = None
+        if args.smoke_evidence:
+            smoke_ev = json.loads(args.smoke_evidence)
+            if not isinstance(smoke_ev, dict):
+                raise ValueError("--smoke-evidence must be a JSON object")
+        doc = dag.prepare_builder_evidence(
+            root,
+            args.change_id,
+            builder_identity=args.builder,
+            smoke_evidence=smoke_ev,
+            base_ref=args.base_ref or None,
+        )
+        _emit(doc, as_json=True)
+        return 0
+
     if sub == "transition":
         res = dag.transition_stage(root, args.step, change_id=args.change_id or None)
         _emit(res, as_json=True)
@@ -211,6 +229,8 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
         opts: dict[str, Any] = {}
         if getattr(args, "base_ref", ""):
             opts["base_ref"] = args.base_ref
+        if getattr(args, "rerun", False):
+            opts["rerun"] = True
         res = dag.finish_stage(
             root,
             args.step,
@@ -338,6 +358,24 @@ def _cmd_check(args: argparse.Namespace) -> int:
             has_frontend_ui=ir_store.change_has_frontend_ui(root, cid),
             options=opts,
         )
+        if not getattr(args, "preview", False) and not bool(args.dry_run) and state_store.has_state(root):
+            entry_errors = dag.check_entry(root, stage.id, change_id=cid)
+            if entry_errors:
+                payload = {
+                    "stage_id": stage.id,
+                    "change_id": cid,
+                    "track": track,
+                    "status": "BLOCKED",
+                    "entry_errors": entry_errors,
+                    "checks": [],
+                }
+                if args.json:
+                    _emit(payload, as_json=True)
+                else:
+                    print(f"STAGE_CHECK step={stage.id} track={track} status=BLOCKED")
+                    for err in entry_errors:
+                        print(f"  - [ENTRY_BLOCKED] {err}")
+                return 1
         reports = run_stage_gates(ctx, dry_run=bool(args.dry_run))
         failed = [r for r in reports if not r.passed]
         payload = {
@@ -557,6 +595,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ctx.add_argument("--stage", required=True)
     p_ctx.add_argument("--change-id", default="")
     p_ctx.add_argument("--extract-ids", default="")
+    p_ctx.add_argument("--page-id", default="", help="Optional PAGE-00N filter to keep Stage 07-09 context lean")
+    p_ctx.add_argument("--journey-id", default="", help="Optional JRN-00N filter to scope pages/actions/prototype slice")
     p_ctx.add_argument("--root", default=None)
     p_ctx.add_argument("--json", action="store_true")
 
@@ -597,6 +637,15 @@ def build_parser() -> argparse.ArgumentParser:
     w_dsnap.add_argument("--change-id", default="")
     w_dsnap.add_argument("--base-ref", default="")
 
+    w_pbe = sp_wf.add_parser(
+        "prepare-builder-evidence",
+        help="Auto-populate builder-verification.json from test-execution-receipt.json and live diff_sha256",
+    )
+    w_pbe.add_argument("--change-id", required=True)
+    w_pbe.add_argument("--builder", required=True, help="Builder identity string")
+    w_pbe.add_argument("--smoke-evidence", default="", help="Optional JSON object string for smoke_evidence")
+    w_pbe.add_argument("--base-ref", default="")
+
     w_tx = sp_wf.add_parser("transition", help="Advance a stage previously approved with --no-transition")
     w_tx.add_argument("--step", required=True)
     w_tx.add_argument("--change-id", default="")
@@ -614,6 +663,7 @@ def build_parser() -> argparse.ArgumentParser:
     w_fs.add_argument("--change-id", default="")
     w_fs.add_argument("--summary", required=True)
     w_fs.add_argument("--base-ref", default="")
+    w_fs.add_argument("--rerun", action="store_true", help="Force re-running quality-tests instead of reusing a matching PASS receipt")
 
     w_ap = sp_wf.add_parser("approve")
     w_ap.add_argument("--step", required=True)
@@ -659,6 +709,7 @@ def build_parser() -> argparse.ArgumentParser:
     ck_st.add_argument("--change-id", default="")
     ck_st.add_argument("--dry-run", action="store_true")
     ck_st.add_argument("--skip-tests", action="store_true")
+    ck_st.add_argument("--preview", action="store_true", help="Skip stage entry check (preview gates only)")
     ck_st.add_argument("--base-ref", default="")
     ck_st.add_argument("--json", action="store_true")
     ck_gt = sp_chk.add_parser("gate")

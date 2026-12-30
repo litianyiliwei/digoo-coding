@@ -57,7 +57,9 @@ class GateReport:
 
     @property
     def passed(self) -> bool:
-        return self.status in (GateStatus.PASS, GateStatus.SKIP, GateStatus.WARN, GateStatus.PLANNED)
+        return self.status in (GateStatus.PASS, GateStatus.SKIP, GateStatus.PLANNED) or (
+            self.advisory and self.status == GateStatus.WARN
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {

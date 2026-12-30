@@ -279,7 +279,7 @@ def test_static_waivers_yaml_block_lists_flows_and_per_ac_traceability(tmp_path:
     diags, ops = validate_openapi_contract(oa_yaml)
     assert diags == [] and ops["listItems"]["response"] == {"itemName"}
 
-    # static_waivers suppresses matched finding in BackendWiringAnalyzer
+    # Approved static_waivers suppresses matched finding in BackendWiringAnalyzer
     ir = sample_change_ir("yml-chg", has_frontend_ui=False, has_api=True)
     ir["static_waivers"] = [
         {
@@ -287,6 +287,7 @@ def test_static_waivers_yaml_block_lists_flows_and_per_ac_traceability(tmp_path:
             "path": "backend/ItemController.java",
             "reason": "constant label",
             "approver": "alice",
+            "status": "APPROVED",
         }
     ]
     write_json(ir_store.change_ir_path(tmp_path, "yml-chg"), ir)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.resources
 import json
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -70,8 +71,8 @@ def _mcp_config_payload() -> dict[str, Any]:
     return {
         "mcpServers": {
             "digoo": {
-                "command": "digoo",
-                "args": ["mcp"],
+                "command": sys.executable,
+                "args": ["-m", "digoo", "mcp"],
             }
         }
     }
@@ -93,12 +94,18 @@ def build_target(target: str, dest: Path, *, lang: str = "en", include_mcp: bool
             shutil.copytree(sdir, dest / "skills" / sdir.name)
 
     rules = _render_rules(lang)
+    guard_mode = (
+        "native PreToolUse/beforeWrite hook (`hooks/hooks.json`) + MCP `digoo_write_artifact`"
+        if target in ("claude-code", "cursor")
+        else "MCP `digoo_write_artifact` (no host-native write hook installed for this target)"
+    )
     readme = (
         f"# Digoo v4 Plugin ({target})\n\n"
         f"- Version: `{__version__}`\n"
         f'- Install CLI: `uv tool install "{DEFAULT_INSTALL_SOURCE}@v{__version__}"`\n'
         "- MCP Server: `digoo mcp`\n"
         f"- Stage Guard: `digoo guard --adapter {target if target in ('claude-code', 'cursor', 'antigravity') else 'generic'}`\n"
+        f"- Write Protection: {guard_mode}\n"
     )
     _write_text(dest / "README.md", readme)
 

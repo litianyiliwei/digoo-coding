@@ -44,7 +44,7 @@
     },
     "micro": {
       "title": "Micro / Hotfix Track (3 change stages)",
-      "description": "Low-ceremony track for small bugfixes or focused refactors while preserving Implementation Slice, automated behavioral gates, and independent Stage 09 verification.",
+      "description": "Low-ceremony track for small bugfixes or focused refactors while preserving Implementation Slice, automated quality gates when quality-gates.json is configured, and independent Stage 09 verification (Stage 09 is the terminal acceptance stage for micro; there is no separate Stage 10).",
       "ac_budget": 8,
       "max_pages": 2,
       "max_ui_actions": 8,
@@ -59,14 +59,6 @@
       ]
     }
   },
-  "volatile_artifacts": [
-    ".digoo/state/project.json",
-    ".digoo/state/changes/<change-id>.json",
-    ".digoo/ir/governance.json",
-    "AGENTS.md",
-    "docs/project/toolchain-report.md",
-    "docs/architecture/baseline-manifest.json"
-  ],
   "stages": [
     {
       "id": "01-bootstrap",
@@ -204,9 +196,8 @@
         {
           "path": "docs/architecture/baseline-manifest.json",
           "required": true,
-          "volatile": true,
           "kind": "contract",
-          "description": "Frozen baseline manifest recording confirmed tech_stack_selection, external_interfaces_review, stacks, and constraint hashes"
+          "description": "Frozen baseline manifest recording confirmed tech_stack_selection, external_interfaces_review, stacks, and constraint hashes (frozen after Stage 03 approval; mutate only via amend-baseline)"
         },
         {
           "path": "docs/architecture/architecture.md",
@@ -396,13 +387,7 @@
       "human_approval_required": true,
       "risk_level": "high",
       "inputs": [
-        { "path": ".digoo/ir/changes/<change-id>.json", "tracks": ["full", "standard"] },
-        {
-          "path": ".digoo/ir/changes/<change-id>.json",
-          "source": "init",
-          "tracks": ["micro"],
-          "description": "Starter Change IR scaffolded by `digoo workflow start-change`"
-        },
+        { "path": ".digoo/ir/changes/<change-id>.json" },
         { "path": "AGENTS.md", "tracks": ["micro"] },
         { "path": "docs/architecture/architecture.md", "tracks": ["full", "standard"] },
         {
@@ -465,9 +450,9 @@
         { "gate_id": "slice-overlap", "advisory": true }
       ],
       "guidance": [
-        "If this Change integrates external/third-party interfaces (or Stage 03 set external_interfaces_review.status='DEFERRED_TO_STAGE_07'), first inspect existing interface docs/SDKs/configs and communicate with the user to confirm interface docs, auth/credentials, sandbox availability, rate limits/error codes, and callbacks; record external_interfaces_review (status='CONFIRMED' with materials[] & Q&A, or status='NONE' with reason) plus external_interfaces[] (id, provider, test_double).",
+        "If this Change integrates external/third-party interfaces (or Stage 03 set external_interfaces_review.status='DEFERRED_TO_STAGE_07'), first inspect existing interface docs/SDKs/configs and communicate with the user to confirm interface docs, auth/credentials, sandbox availability, rate limits/error codes, and callbacks; record external_interfaces_review (status='CONFIRMED' with materials[] & Q&A, or status='NONE' with reason) plus external_interfaces[] (id, provider, verification_strategy).",
         "Define field-level OpenAPI 2xx schemas, declare closed-set `enum` values explicitly in OpenAPI (annotate dynamic dictionary/config sources instead of bare guesses), set explicit `style` and `explode` on every query array parameter (e.g. `style: \"form\"`, `explode: true`), and document Fail-Fast HTTP 400 behavior for unknown query keys and invalid enum values on live internal APIs.",
-        "Bind every UI control + page-init lifecycle in IR ui_actions (use operation_sequence[] for single-click multi-API orchestration, plus pre_state/post_state/navigates_to), and declare Implementation Slice (owned/integration paths).",
+        "Bind every UI control + page-init lifecycle in IR ui_actions (use operation_sequence[] for single-click multi-API orchestration, plus pre_state/post_state/navigates_to), and declare Implementation Slice (owned/integration paths). Unpack dense filter bars / multi-option controls into `pages[].controls[]` (exempt from `max_ui_actions` budget) with `binds_query_param`, `options_enum`, `dom_marker`, and `action_id` instead of bundling dozens of controls into one coarse action label; list intentionally non-UI query params in `pages[].non_ui_params[]`.",
         "When has_frontend_ui is true, declare pages[].component_path and user_journeys[] covering positive component/e2e test cases, and never silently split prototype UX into extra clicks (record approved ux_deviations[] instead).",
         "Enumerate all repo-wide writers/readers for any shared DO/DF touched by this Change."
       ]
@@ -534,17 +519,18 @@
           "description": "Automated Builder gate snapshot: verdict, builder_identity, smoke_status, tc_results[], smoke_evidence, and git diff SHA-256"
         },
         {
-          "path": "changes/<change-id>/evidence/test-execution-receipt.json",
-          "required": false,
+          "path": ".digoo/state/receipts/<change-id>/test-execution-receipt.json",
+          "required": true,
+          "when": "has_quality_gates",
           "kind": "evidence",
-          "description": "Engine-generated layered test execution receipt (typecheck, lint, test, component, e2e, smoke) pinned to diff_sha256"
+          "description": "Engine-generated layered test execution receipt stored in protected state dir (typecheck, lint, test, component, e2e, smoke) pinned to diff_sha256"
         },
         {
-          "path": "changes/<change-id>/evidence/footprint-delta.json",
+          "path": "changes/<change-id>/evidence/exceptions.json",
           "required": false,
           "mutable_by_design": true,
           "kind": "evidence",
-          "description": "Optional non-frozen utility path delta declared by Builder for Stage 09 reviewer approval"
+          "description": "Unified Stage 08 exception approval ledger (exceptions[] covering footprint_delta and static_waiver requests) for Stage 09 reviewer sign-off"
         }
       ],
       "gates": [
@@ -559,9 +545,10 @@
       ],
       "guidance": [
         "Implement vertically one user_journey (JRN-xxx) at a time: API + component + positive component/e2e behavior test -> green -> next JRN.",
-        "Implement strictly within declared Implementation Slice paths (or record justified utility tweaks in footprint-delta.json for Stage 09 review).",
-        "When `has_frontend_ui` is true, treat Stage 06 prototype HTML (`design_source.reference`, e.g. `changes/<change-id>/design/prototype.html`) as the authoritative input for DOM structure, CSS, copy, and all states (including non-primary/transient states such as loading/parsing/error); use `design.md` only for API/state-machine contracts and `ui-audit.md` for requirements alignment.",
+        "Implement strictly within declared Implementation Slice paths (or record justified footprint_delta and static_waiver requests in changes/<change-id>/evidence/exceptions.json for Stage 09 reviewer approval).",
+        "When `has_frontend_ui` is true, treat Stage 06 prototype HTML (`design_source.reference` / per-page `pages[].prototype_ref`) as the authoritative source for layout, CSS, copy, and all states (including non-primary/transient states such as loading/parsing/error); to control context length, run `digoo context --stage 08 --change-id <cid> --page-id <PAGE-00N>` (or `--journey-id <JRN-00N>`) so you read only the compact `controls[]`, `api_query_params`, and current page's sliced HTML rather than loading a monolithic prototype file.",
         "When `has_api` is true, keep a single source of truth with OpenAPI (prefer generating client requests/types or configuring one shared HTTP `paramsSerializer` aligned with OpenAPI `style`/`explode`), and reject unknown query keys and invalid enum values with HTTP 400 instead of silently ignoring them via manual request parsing.",
+        "Run `digoo check stage --step 08-implementation --change-id <cid>` to produce test-execution-receipt.json, then `digoo workflow prepare-builder-evidence --change-id <cid> --builder <id>` to auto-populate builder-verification.json from the receipt and live diff_sha256 (`finish-stage` reuses a matching PASS receipt unless `--rerun` is passed).",
         "Never substitute static gates (ui-wiring/backend-wiring) for component/e2e tests; zero fake handlers, zero placeholder response literals, zero raw DB entities in controller contracts."
       ]
     },
@@ -578,7 +565,7 @@
       "inputs": [
         { "path": ".digoo/ir/changes/<change-id>.json" },
         { "path": "changes/<change-id>/evidence/builder-verification.json" },
-        { "path": "changes/<change-id>/evidence/test-execution-receipt.json", "required": false },
+        { "path": ".digoo/state/receipts/<change-id>/test-execution-receipt.json", "required": false, "when": "has_quality_gates" },
         {
           "path": "changes/<change-id>/api/openapi.json",
           "required": false,
@@ -588,7 +575,7 @@
             "changes/<change-id>/api/openapi.yml"
           ]
         },
-        { "path": "changes/<change-id>/evidence/footprint-delta.json", "required": false },
+        { "path": "changes/<change-id>/evidence/exceptions.json", "required": false },
         {
           "path": ".digoo/ir/governance.json",
           "required": false,
@@ -637,13 +624,14 @@
           "path": "changes/<change-id>/evidence/independent-verification.json",
           "required": true,
           "kind": "evidence",
-          "description": "Machine-checkable independent review & real-environment verification verdict (reviewer != builder, diff_sha256 match, test_runs PASS, verification_env with used_stubs=false and no NOT_APPLICABLE bypass on full/standard, external_interface_checks[] for declared external_interfaces[], journey_checks[] for frontend UI)"
+          "description": "Machine-checkable independent review & real-environment verification verdict (reviewer != builder, diff_sha256 match, test_runs PASS, tc_results[] required when frontend UI declares component/e2e test_cases, verification_env with used_stubs=false and no NOT_APPLICABLE bypass on full/standard, external_interface_checks[] for declared external_interfaces[], journey_checks[] for frontend UI)"
         },
         {
-          "path": "changes/<change-id>/evidence/independent-test-receipt.json",
-          "required": false,
+          "path": ".digoo/state/receipts/<change-id>/independent-test-receipt.json",
+          "required": true,
+          "when": "has_quality_gates",
           "kind": "evidence",
-          "description": "Engine-generated independent layered test re-execution receipt pinned to diff_sha256"
+          "description": "Engine-generated independent layered test re-execution receipt stored in protected state dir pinned to diff_sha256"
         },
         {
           "path": "changes/<change-id>/evidence/independent-verification.md",
@@ -659,10 +647,10 @@
           "description": "Per-page prototype fidelity check (strict required gate on `full` track; advisory on `standard`/`micro`)"
         },
         {
-          "path": "changes/<change-id>/evidence/footprint-delta.json",
+          "path": "changes/<change-id>/evidence/exceptions.json",
           "required": false,
           "kind": "evidence",
-          "description": "Reviewer-approved footprint delta frozen at Stage 09 sign-off"
+          "description": "Reviewer-approved unified exception ledger frozen at Stage 09 sign-off"
         }
       ],
       "gates": [
@@ -682,7 +670,7 @@
         "Check existing fixtures/seed scripts and Stage 07/08 test samples first; if necessary real-environment test data is missing or unusable (test account/role refs, pre-seeded entity IDs, upload/media samples, or sandbox test parameters), STOP and ask the user to provide desensitized test data (plus isolation/cleanup policy for write side effects). Optionally record test_data_status / test_data_sources[] in verification_env; never fake payloads or commit real sensitive data.",
         "Independently re-run quality-tests (producing independent-test-receipt.json, with smoke_status cross-checked against independent-verification.json when smoke_cmd is configured), verify diff SHA-256, anti-substitution test receipts, shared-contract Tolerant Reader / Fail-Fast boundaries (including OpenAPI query array `style`/`explode` parity, HTTP 400 on unknown query keys and invalid enum values over real HTTP), and UI/backend wiring.",
         "When `has_frontend_ui` is true, trace every declared user_journey (JRN-xxx) from render guard -> click handler -> API sequence -> navigation timing -> terminal state in `journey_checks[]` citing real component/e2e test files.",
-        "On `full` track with `has_frontend_ui: true`, verify every PAGE-00N (including non-primary/transient/error states present in the prototype) directly against Stage 06 prototype HTML (`design_source.reference`) and record `changes/<change-id>/evidence/visual-check.json` with zero unresolved drift (strict blocking gate)."
+        "On `full` track with `has_frontend_ui: true`, verify every PAGE-00N (including non-primary/transient/error states present in the prototype) directly against Stage 06 prototype HTML (`design_source.reference`) and record `changes/<change-id>/evidence/visual-check.json` with zero unresolved drift (strict blocking gate). When `pages[].controls[]` is declared, attach per-control `checked_pages[].controls[]` and/or Playwright DOM snapshots (`dom_snapshot_path` + optional `prototype_dom_snapshot_path`) for deterministic control/option set comparison instead of prose-only verdicts."
       ]
     },
     {
@@ -696,7 +684,7 @@
       "risk_level": "high",
       "inputs": [
         { "path": "changes/<change-id>/evidence/independent-verification.json" },
-        { "path": "changes/<change-id>/evidence/independent-test-receipt.json", "required": false },
+        { "path": ".digoo/state/receipts/<change-id>/independent-test-receipt.json", "required": false, "when": "has_quality_gates" },
         { "path": "changes/<change-id>/evidence/independent-verification.md" },
         { "path": ".digoo/ir/changes/<change-id>.json" },
         {
@@ -711,7 +699,7 @@
           "when": "has_frontend_ui"
         },
         {
-          "path": "changes/<change-id>/evidence/footprint-delta.json",
+          "path": "changes/<change-id>/evidence/exceptions.json",
           "required": false
         },
         {

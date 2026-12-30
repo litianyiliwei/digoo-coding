@@ -1,11 +1,13 @@
 """Tests for Schema 4.0 split-state, DAG transitions, SHA-256 tamper checks, and adaptive tracks."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
 
 from conftest import sample_baseline_manifest, sample_change_ir, sample_domain_ir, sample_roadmap_ir, write_json, write_text
+from digoo.analyzers.footprint import compute_diff_snapshot
 from digoo.cli.init_cmd import init_project
 from digoo.domain import TransitionError
 from digoo.engine import dag
@@ -28,6 +30,19 @@ def _complete_full_project_stages(root: Path) -> None:
     # Stage 03 — architecture baseline freeze (no UI mode concept)
     write_text(root / "docs/architecture/architecture.md", "# Architecture\nClean modular monolith.\n")
     write_json(root / "docs/architecture/baseline-manifest.json", sample_baseline_manifest())
+    write_json(
+        root / "docs/architecture/quality-gates.json",
+        {
+            "stacks": [
+                {
+                    "id": "web",
+                    "kind": "frontend",
+                    "path": ".",
+                    "component_test_cmd": f'"{sys.executable}" -c "print(\'component ok\')"',
+                }
+            ]
+        },
+    )
     dag.finish_stage(root, "03", summary="Architecture baseline complete")
     dag.approve(root, "03", approver="alice", transition=True)
     dag.freeze_baseline(root)
@@ -60,7 +75,7 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
     assert res05["current_step"] == "06-ui-review"
 
     # Stage 06: frontend UI Change requires prototype source + ui-audit.md
-    dag.set_design_source(tmp_path, "order-crud", mode="user-provided", reference="figma://orders")
+    dag.set_design_source(tmp_path, "order-crud", mode="user-provided", reference="mcp://orders")
     write_text(
         tmp_path / "changes/order-crud/design/ui-audit.md",
         "# UI Audit\n- PAGE-001\n\n## Requirements-UI Consistency Check\nAll 6 dimensions verified.\n",
@@ -70,6 +85,7 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
     assert res06["current_step"] == "07-detailed-design"
 
     # Stage 07
+    ir_store.render_markdown_views(tmp_path, change_id="order-crud")
     dag.finish_stage(tmp_path, "07", change_id="order-crud", summary="Detailed design ready")
     dag.approve(tmp_path, "07", change_id="order-crud", approver="alice", transition=True)
 
@@ -87,11 +103,13 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
         "  await w.find('button').trigger('click');\n"
         "});\n",
     )
+    snap08 = compute_diff_snapshot(tmp_path, change_id="order-crud")
     write_json(
         tmp_path / "changes/order-crud/evidence/builder-verification.json",
         {
             "builder_identity": "builder-bot",
             "verdict": "PASS",
+            "diff_sha256": snap08["diff_sha256"],
             "tc_results": [
                 {
                     "tc_id": "TC-001",
@@ -123,6 +141,7 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
             "builder_identity": "builder-bot",
             "reviewer_identity": "verifier-agent",
             "verdict": "PASS",
+            "diff_sha256": snap08["diff_sha256"],
             "test_runs": [{"name": "vitest-component", "status": "PASS"}],
             "verification_env": {
                 "mode": "local-live",
@@ -138,12 +157,22 @@ def test_full_track_end_to_end_with_auto_ui_routing_and_split_state(tmp_path: Pa
                     "verdict": "PASS",
                 }
             ],
+            "tc_results": [
+                {
+                    "tc_id": "TC-001",
+                    "declared_level": "component",
+                    "executed_level": "component",
+                    "test_file": "src/orders/__tests__/OrderPage.spec.ts",
+                    "test_title": "TC-001 submits order",
+                    "status": "PASS",
+                }
+            ],
         },
     )
     write_json(
         tmp_path / "changes/order-crud/evidence/visual-check.json",
         {
-            "prototype_ref": "figma://orders",
+            "prototype_ref": "mcp://orders",
             "overall_verdict": "PASS",
             "checked_pages": [{"page_id": "PAGE-001", "verdict": "PASS", "mismatches": []}],
         },

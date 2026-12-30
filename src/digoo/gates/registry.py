@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 from digoo.domain import Diagnostic, GateBinding, GateReport, GateStatus, RunContext, Severity
+from digoo.engine import conditions
 from digoo.spec import load_workflow_spec
-from digoo.storage import ir_store
 
 GateFunc = Callable[[RunContext], list[Diagnostic]]
 
@@ -41,20 +41,11 @@ def list_registered_gates() -> list[str]:
 
 
 def _condition_flags(ctx: RunContext) -> dict[str, bool]:
-    has_ui = (
-        ctx.has_frontend_ui
-        if ctx.has_frontend_ui is not None
-        else ir_store.change_has_frontend_ui(ctx.root, ctx.change_id)
+    return conditions.resolve_flags(
+        ctx.root,
+        ctx.change_id,
+        has_frontend_ui=ctx.has_frontend_ui,
     )
-    has_api = ir_store.change_has_api(ctx.root, ctx.change_id)
-    has_qg = (ctx.root / "docs" / "architecture" / "quality-gates.json").is_file()
-    has_gov = ir_store.governance_ir_path(ctx.root).is_file()
-    return {
-        "has_frontend_ui": has_ui,
-        "has_api": has_api,
-        "has_quality_gates": has_qg,
-        "has_governance_ir": has_gov,
-    }
 
 
 def run_single_gate(gate_id: str, ctx: RunContext, *, advisory: bool = False) -> GateReport:
@@ -122,7 +113,7 @@ def run_stage_gates(ctx: RunContext, *, dry_run: bool = False, max_workers: int 
     serial_jobs: list[tuple[int, GateBinding]] = []
 
     for idx, binding in enumerate(stage.gates):
-        if binding.when and not flags.get(binding.when, False):
+        if not conditions.is_active(binding.when, flags):
             ordered_results[idx] = GateReport(
                 gate_id=binding.gate_id,
                 status=GateStatus.SKIP,
@@ -146,14 +137,19 @@ def run_stage_gates(ctx: RunContext, *, dry_run: bool = False, max_workers: int 
 
     # Execute serial gates (e.g. `quality-tests`) BEFORE parallel gates so
     # receipt-producing gates write fresh evidence before `test-evidence-integrity` reads it.
+    def _effective_advisory(b: GateBinding) -> bool:
+        if b.gate_id == "visual-advisory" and ctx.track != "full":
+            return True
+        return b.advisory
+
     for idx, binding in serial_jobs:
-        ordered_results[idx] = run_single_gate(binding.gate_id, ctx, advisory=binding.advisory)
+        ordered_results[idx] = run_single_gate(binding.gate_id, ctx, advisory=_effective_advisory(binding))
 
     if parallel_jobs:
         workers = min(max_workers, len(parallel_jobs))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futs = [
-                (idx, pool.submit(run_single_gate, b.gate_id, ctx, advisory=b.advisory))
+                (idx, pool.submit(run_single_gate, b.gate_id, ctx, advisory=_effective_advisory(b)))
                 for idx, b in parallel_jobs
             ]
             for idx, fut in futs:

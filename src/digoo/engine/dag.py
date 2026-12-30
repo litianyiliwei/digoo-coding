@@ -10,22 +10,13 @@ from typing import Any
 
 from digoo.analyzers.footprint import git_head_commit
 from digoo.domain import GateReport, RunContext, Severity, StateError, TransitionError
-from digoo.engine import handoff
+from digoo.engine import conditions, handoff
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
 
 
 def _active_condition_flags(root: Path, change_id: str | None) -> dict[str, bool]:
-    has_ui = ir_store.change_has_frontend_ui(root, change_id)
-    has_api = ir_store.change_has_api(root, change_id)
-    has_qg = (Path(root) / "docs" / "architecture" / "quality-gates.json").is_file()
-    has_gov = ir_store.governance_ir_path(root).is_file()
-    return {
-        "has_frontend_ui": has_ui,
-        "has_api": has_api,
-        "has_quality_gates": has_qg,
-        "has_governance_ir": has_gov,
-    }
+    return conditions.resolve_flags(root, change_id)
 
 
 def set_design_source(
@@ -39,6 +30,28 @@ def set_design_source(
 ) -> dict[str, Any]:
     """Record Stage 06 prototype decision in Change IR when the Change involves frontend page development."""
     cid = paths.validate_change_id(change_id)
+    if state_store.has_state(root) and state_store.change_state_path(root, cid).is_file():
+        cdoc = state_store.load_change_state(root, cid)
+        if str(cdoc.get("status") or "").upper() != "ACTIVE":
+            raise TransitionError(f"Cannot set design_source on non-ACTIVE Change {cid!r} (status={cdoc.get('status')!r}).")
+        lane = cdoc.get("lane") or {}
+        cur_step = str(lane.get("current_step") or "")
+        track_id = str(cdoc.get("track") or "full")
+        allowed_steps = {"05-feature-spec", "06-ui-review"} if track_id == "full" else {"05-feature-spec", "07-detailed-design"}
+        if cur_step and cur_step not in allowed_steps:
+            raise TransitionError(
+                f"Cannot modify design_source during stage {cur_step!r}; "
+                f"allowed only in {', '.join(sorted(allowed_steps))} (reopen first if changing an approved prototype)."
+            )
+        pending = [
+            p.get("step_id") if isinstance(p, dict) else p
+            for p in (lane.get("pending_approvals") or [])
+            if p
+        ]
+        if pending:
+            raise TransitionError(
+                f"Cannot modify design_source while stage {pending} is awaiting review; reopen first."
+            )
     norm_mode = str(mode or "").strip().lower().replace("_", "-")
     if norm_mode not in ir_store.PROTOTYPE_SOURCES:
         raise TransitionError(
@@ -69,7 +82,7 @@ def set_design_source(
         if target_part and not (Path(root) / target_part).exists():
             raise TransitionError(
                 f"Prototype reference path does not exist: {ref!r}. "
-                "Provide an existing workspace-relative file path or an external URI (e.g. https://, figma://, mcp://)."
+                "Provide an existing workspace-relative file path or an external URI (e.g. https://, mcp://)."
             )
     ds["reference"] = ref
 
@@ -107,6 +120,7 @@ def freeze_baseline(root: Path) -> dict[str, Any]:
 
     new_sha = paths.sha256_file(mpath)
     existing_history = list((proj.get("baseline") or {}).get("amendments_history") or [])
+    existing_waiver = (proj.get("baseline") or {}).get("quality_gates_waiver")
     proj["baseline"] = {
         "status": "FROZEN",
         "frozen_at": mdoc["frozen_at"],
@@ -114,12 +128,51 @@ def freeze_baseline(root: Path) -> dict[str, Any]:
     }
     if existing_history:
         proj["baseline"]["amendments_history"] = existing_history
+    if existing_waiver:
+        proj["baseline"]["quality_gates_waiver"] = existing_waiver
     state_store.save_project_state(root, proj)
     state_store.append_event(root, "baseline_frozen", manifest_sha256=new_sha)
     return proj
 
 
-def amend_baseline_start(root: Path, *, reason: str, change_id: str | None = None) -> dict[str, Any]:
+def approve_quality_gates_waiver(
+    root: Path,
+    *,
+    approver: str,
+    reason: str,
+) -> dict[str, Any]:
+    """Record an approved project-level quality-gates waiver in protected state & event log."""
+    if not str(approver or "").strip():
+        raise TransitionError("approve_quality_gates_waiver requires a non-empty approver")
+    if not str(reason or "").strip():
+        raise TransitionError("approve_quality_gates_waiver requires a non-empty reason")
+    proj = state_store.load_project_state(root)
+    bl = dict(proj.get("baseline") or {})
+    waiver = {
+        "status": "APPROVED",
+        "approver": approver.strip(),
+        "reason": reason.strip(),
+        "approved_at": state_store.now_iso(),
+    }
+    bl["quality_gates_waiver"] = waiver
+    proj["baseline"] = bl
+    state_store.save_project_state(root, proj)
+    state_store.append_event(
+        root,
+        "quality_gates_waiver_approved",
+        approver=waiver["approver"],
+        reason=waiver["reason"],
+    )
+    return waiver
+
+
+def amend_baseline_start(
+    root: Path,
+    *,
+    reason: str,
+    change_id: str | None = None,
+    allowed_files: list[str] | None = None,
+) -> dict[str, Any]:
     """Enter controlled UNDER_AMENDMENT mode to write back approved baseline updates (Stage 10)."""
     if not str(reason or "").strip():
         raise TransitionError("amend-baseline start requires a non-empty --reason")
@@ -130,13 +183,21 @@ def amend_baseline_start(root: Path, *, reason: str, change_id: str | None = Non
             f"Cannot start baseline amendment when baseline status is {bl.get('status')!r} (expected 'FROZEN')."
         )
     cid = paths.validate_change_id(change_id) if change_id else None
-    bl["status"] = "UNDER_AMENDMENT"
-    bl["amendment"] = {
+    cleaned_files = [
+        str(p).strip().replace("\\", "/")
+        for p in (allowed_files or [])
+        if str(p).strip()
+    ]
+    amend_rec: dict[str, Any] = {
         "started_at": state_store.now_iso(),
         "reason": reason.strip(),
         "change_id": cid or "",
         "prev_manifest_sha256": str(bl.get("manifest_sha256") or ""),
     }
+    if cleaned_files:
+        amend_rec["allowed_files"] = cleaned_files
+    bl["status"] = "UNDER_AMENDMENT"
+    bl["amendment"] = amend_rec
     proj["baseline"] = bl
     state_store.save_project_state(root, proj)
     state_store.append_event(root, "baseline_amendment_started", change_id=cid, reason=reason.strip())
@@ -429,6 +490,17 @@ def start_change(
             if not track and matched.get("track"):
                 effective_track = str(matched["track"])
 
+    # Prevent cross-track deadlocks: target Change track's required project stages must be covered by project track
+    eff_track_spec = spec.track(effective_track)
+    missing_proj_stages = [
+        sid for sid in eff_track_spec.project_stages if sid not in set(proj_track.project_stages)
+    ]
+    if missing_proj_stages:
+        raise TransitionError(
+            f"Cannot start {effective_track!r} Change {cid!r} on {proj_track.id!r} project: "
+            f"project track is missing required baseline stage(s): {', '.join(missing_proj_stages)}."
+        )
+
     all_changes = state_store.load_all_changes(root)
     unmet = [
         dep
@@ -467,6 +539,11 @@ def check_entry(root: Path, stage_token: str, *, change_id: str | None = None) -
         cid = paths.validate_change_id(change_id)
         if proj_lane.get("pending_approvals") or proj_lane.get("blocked_items"):
             errors.append("Project lane has pending approvals or blockers (blocks all Change lanes).")
+        if str(proj_lane.get("current_step") or "") != "PROJECT_COMPLETE":
+            errors.append(
+                f"Project lane is not complete (current_step={proj_lane.get('current_step')!r}); "
+                "finish or re-approve project stages before advancing Change lanes."
+            )
         cdoc = state_store.load_change_state(root, cid)
         if str(cdoc.get("status") or "").upper() != "ACTIVE":
             errors.append(f"Change {cid!r} is not ACTIVE (status={cdoc.get('status')!r}).")
@@ -480,6 +557,26 @@ def check_entry(root: Path, stage_token: str, *, change_id: str | None = None) -
     if lane.get("current_step") != stage.id:
         errors.append(f"current_step is {lane.get('current_step')!r}, expected {stage.id!r}")
 
+    if stage.scope == "change":
+        # Verify frozen baseline manifest has not drifted outside amend-baseline at EVERY Change stage entry
+        proj_track_spec = spec.track(str(proj.get("track") or "full"))
+        baseline = proj.get("baseline") or {}
+        if (
+            "03-architecture" in proj_track_spec.project_stages
+            and str(baseline.get("status") or "").upper() == "FROZEN"
+        ):
+            expected_sha = str(baseline.get("manifest_sha256") or "").strip()
+            mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
+            if not mpath.is_file():
+                errors.append("Frozen baseline manifest is missing: docs/architecture/baseline-manifest.json")
+            elif expected_sha:
+                actual_sha = paths.sha256_file(mpath)
+                if actual_sha != expected_sha:
+                    errors.append(
+                        "Frozen baseline-manifest.json drifted outside amend-baseline "
+                        f"(expected={expected_sha[:12]}, actual={actual_sha[:12]})."
+                    )
+
     deps = spec.track_dependencies(track_id, stage.id)
     for dep_id in deps:
         dep_stage = spec.stages_by_id[dep_id]
@@ -492,25 +589,6 @@ def check_entry(root: Path, stage_token: str, *, change_id: str | None = None) -
             # Verify incoming SHA-256 handoff manifest within the same lane
             mpath = handoff.handoff_manifest_path(root, dep_id, stage.id, cid)
             errors.extend(handoff.verify_handoff_manifest(root, mpath))
-        elif dep_stage.scope == "project" and stage.scope == "change":
-            # Cross-lane integrity: verify frozen baseline manifest has not drifted outside amend-baseline
-            proj_track_spec = spec.track(str(proj.get("track") or "full"))
-            baseline = proj.get("baseline") or {}
-            if (
-                "03-architecture" in proj_track_spec.project_stages
-                and str(baseline.get("status") or "").upper() == "FROZEN"
-            ):
-                expected_sha = str(baseline.get("manifest_sha256") or "").strip()
-                mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
-                if not mpath.is_file():
-                    errors.append("Frozen baseline manifest is missing: docs/architecture/baseline-manifest.json")
-                elif expected_sha:
-                    actual_sha = paths.sha256_file(mpath)
-                    if actual_sha != expected_sha:
-                        errors.append(
-                            "Frozen baseline-manifest.json drifted outside amend-baseline "
-                            f"(expected={expected_sha[:12]}, actual={actual_sha[:12]})."
-                        )
 
     return errors
 
@@ -563,9 +641,9 @@ def finish_stage(
     if missing:
         raise TransitionError(f"Missing required stage artifacts: {', '.join(missing)}")
 
-    # 3. Write evidence, review packet, and Markdown handoff
-    ev_path = handoff.write_stage_evidence(root, stage.id, reports, artifacts, change_id=cid)
+    # 3. Write single unified review/evidence packet and Markdown handoff (no duplicate <stage>.json)
     pkt_path = handoff.write_review_packet(root, stage.id, summary, artifacts, reports, change_id=cid)
+    ev_path = pkt_path
     md_path = handoff.render_handoff_markdown(root, stage.id, summary, artifacts, reports, change_id=cid)
 
     # 4. Freeze lane in pending_approvals
@@ -723,7 +801,8 @@ def approve(
     if hash_errors:
         raise TransitionError("Review packet integrity failed:\n - " + "\n - ".join(hash_errors))
 
-    # Record approval
+    # Record approval (pin review packet SHA-256 in protected state & event log)
+    pkt_sha = paths.sha256_file(pkt_path)
     lane["pending_approvals"] = [
         p for p in (lane.get("pending_approvals") or []) if not (isinstance(p, dict) and p.get("step_id") == stage.id)
     ]
@@ -732,6 +811,7 @@ def approve(
         "approver": approver.strip(),
         "approved_at": state_store.now_iso(),
         "review_packet": pkt_path.relative_to(Path(root).resolve()).as_posix(),
+        "review_packet_sha256": pkt_sha,
     }
     doc.setdefault("approvals_history", []).append(approval_record)
 
@@ -751,6 +831,21 @@ def approve(
     else:
         assert cid is not None
         state_store.save_change_state(root, cid, doc)
+        if transition and str(doc.get("status") or "").upper() == "ACCEPTED":
+            rm_path = ir_store.roadmap_ir_path(root)
+            if rm_path.is_file():
+                try:
+                    rm_doc = json.loads(rm_path.read_text(encoding="utf-8"))
+                    changed = False
+                    for entry in rm_doc.get("changes") or []:
+                        if isinstance(entry, dict) and entry.get("id") == cid:
+                            if entry.get("status") != "ACCEPTED":
+                                entry["status"] = "ACCEPTED"
+                                changed = True
+                    if changed:
+                        state_store.atomic_write_json(rm_path, rm_doc)
+                except Exception:
+                    pass
 
     state_store.append_event(
         root,
@@ -758,6 +853,7 @@ def approve(
         change_id=cid,
         step_id=stage.id,
         approver=approver.strip(),
+        review_packet_sha256=pkt_sha,
         next_step=lane["current_step"],
         auto_skipped=auto_skipped,
         transitioned=transition,
@@ -875,15 +971,67 @@ def reopen(root: Path, stage_token: str, *, reason: str, change_id: str | None =
     doc.setdefault("reopen_history", []).append(
         {"step_id": stage.id, "at": state_store.now_iso(), "reason": reason.strip()}
     )
+    if stage.scope == "project" and stage.id in ("02-requirements", "03-architecture"):
+        bl = dict(doc.get("baseline") or {})
+        if str(bl.get("status") or "").upper() == "FROZEN":
+            bl["status"] = "REOPENED"
+            bl["reopened_at"] = state_store.now_iso()
+            doc["baseline"] = bl
 
+    invalidated_changes: list[str] = []
     if stage.scope == "project":
         state_store.save_project_state(root, doc)
+        # Cascade-invalidate Change lanes whose track depends on the reopened project stage
+        for other_cid, cdoc in state_store.load_all_changes(root).items():
+            if str(cdoc.get("status") or "").upper() == "ABANDONED":
+                continue
+            ctrack = spec.track(str(cdoc.get("track") or proj.get("track") or "full"))
+            if stage.id not in ctrack.project_stages:
+                continue
+            clane = cdoc.get("lane") or {}
+            if (
+                not clane.get("completed_steps")
+                and not clane.get("skipped_steps")
+                and not clane.get("pending_approvals")
+                and clane.get("current_step") == ctrack.change_stages[0]
+                and str(cdoc.get("status") or "").upper() != "ACCEPTED"
+            ):
+                continue
+            clane["completed_steps"] = []
+            clane["skipped_steps"] = []
+            clane["pending_approvals"] = []
+            clane.pop("approved_awaiting_transition", None)
+            clane["current_step"] = ctrack.change_stages[0]
+            cdoc["lane"] = clane
+            if str(cdoc.get("status") or "").upper() == "ACCEPTED":
+                cdoc["status"] = "ACTIVE"
+                cdoc["completed_at"] = ""
+            cdoc.setdefault("reopen_history", []).append(
+                {
+                    "step_id": ctrack.change_stages[0],
+                    "at": state_store.now_iso(),
+                    "reason": f"Cascaded from project stage {stage.id} reopen: {reason.strip()}",
+                }
+            )
+            state_store.save_change_state(root, other_cid, cdoc)
+            state_store.append_event(
+                root,
+                "change_invalidated_by_project_reopen",
+                change_id=other_cid,
+                project_step=stage.id,
+                reset_to=ctrack.change_stages[0],
+                reason=reason.strip(),
+            )
+            invalidated_changes.append(other_cid)
     else:
         assert cid is not None
         state_store.save_change_state(root, cid, doc)
 
     state_store.append_event(root, "stage_reopened", change_id=cid, step_id=stage.id, reason=reason.strip())
-    return {"reopened_step": stage.id, "change_id": cid, "current_step": stage.id}
+    result: dict[str, Any] = {"reopened_step": stage.id, "change_id": cid, "current_step": stage.id}
+    if invalidated_changes:
+        result["invalidated_changes"] = invalidated_changes
+    return result
 
 
 def skip_stage(root: Path, stage_token: str, *, change_id: str, reason: str) -> dict[str, Any]:
@@ -895,6 +1043,11 @@ def skip_stage(root: Path, stage_token: str, *, change_id: str, reason: str) -> 
     if not stage.conditional:
         raise TransitionError(f"Stage {stage.id} is not conditional and cannot be skipped.")
     cid = paths.validate_change_id(change_id)
+    if stage.id == "06-ui-review" and ir_store.change_has_frontend_ui(root, cid):
+        raise TransitionError(
+            "Cannot skip Stage 06 (06-ui-review) when Change declares has_frontend_ui=true. "
+            "Set design_source and complete ui-audit.md, or update requirements in Stage 05 first."
+        )
     cdoc = state_store.load_change_state(root, cid)
     lane = cdoc["lane"]
     if lane.get("current_step") != stage.id:
@@ -925,3 +1078,79 @@ def abandon_change(root: Path, change_id: str, *, reason: str) -> dict[str, Any]
     state_store.save_change_state(root, cid, cdoc)
     state_store.append_event(root, "change_abandoned", change_id=cid, reason=reason.strip())
     return {"change_id": cid, "status": "ABANDONED", "reason": reason.strip()}
+
+
+def prepare_builder_evidence(
+    root: Path,
+    change_id: str,
+    *,
+    builder_identity: str,
+    smoke_evidence: dict[str, Any] | None = None,
+    base_ref: str | None = None,
+) -> dict[str, Any]:
+    """Auto-populate `changes/<change-id>/evidence/builder-verification.json` from the live diff
+    and engine `test-execution-receipt.json` (eliminating error-prone manual transcription).
+    """
+    from digoo.analyzers.footprint import compute_diff_snapshot
+    from digoo.gates.verify import derive_tc_results_from_receipt, receipt_path
+
+    if not str(builder_identity or "").strip():
+        raise TransitionError("prepare-builder-evidence requires non-empty --builder")
+    cid = paths.validate_change_id(change_id)
+    base = Path(root).resolve()
+    snap = compute_diff_snapshot(base, base_ref=base_ref, change_id=cid)
+
+    ev_path = base / "changes" / cid / "evidence" / "builder-verification.json"
+    existing: dict[str, Any] = {}
+    if ev_path.is_file():
+        try:
+            loaded = json.loads(ev_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing = loaded
+        except Exception:
+            existing = {}
+
+    rp = receipt_path(base, cid, "08-implementation")
+    rec: dict[str, Any] = {}
+    if rp.is_file():
+        try:
+            loaded_rec = json.loads(rp.read_text(encoding="utf-8"))
+            if isinstance(loaded_rec, dict):
+                rec = loaded_rec
+        except Exception:
+            rec = {}
+
+    overall_ok = str(rec.get("overall_status") or "PASS").upper() == "PASS" if rec else True
+    smoke_status = str(rec.get("smoke_status") or existing.get("smoke_status") or "NOT_CONFIGURED").upper()
+    tc_results = derive_tc_results_from_receipt(
+        base,
+        cid,
+        rec,
+        existing_results=existing.get("tc_results") if isinstance(existing.get("tc_results"), list) else None,
+    )
+
+    doc: dict[str, Any] = {
+        "verdict": "PASS" if overall_ok else "FAIL",
+        "builder_identity": builder_identity.strip(),
+        "diff_sha256": snap["diff_sha256"],
+        "smoke_status": smoke_status,
+    }
+    if rec:
+        doc["receipt_ref"] = rp.relative_to(base).as_posix()
+    if smoke_evidence is not None:
+        doc["smoke_evidence"] = smoke_evidence
+    elif isinstance(existing.get("smoke_evidence"), dict):
+        doc["smoke_evidence"] = existing["smoke_evidence"]
+    if tc_results:
+        doc["tc_results"] = tc_results
+
+    state_store.atomic_write_json(ev_path, doc)
+    state_store.append_event(
+        base,
+        "builder_evidence_prepared",
+        change_id=cid,
+        builder_identity=builder_identity.strip(),
+        diff_sha256=snap["diff_sha256"],
+        verdict=doc["verdict"],
+    )
+    return doc

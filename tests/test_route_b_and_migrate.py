@@ -29,9 +29,12 @@ def test_domain_glossary_acceptance_policy_and_derived_traceability(tmp_path: Pa
     codes = {d.code for d in ir_store.validate_domain_ir(tmp_path)}
     assert {"IR_GLOSSARY_DUP", "IR_ACCEPTANCE_POLICY"} <= codes
 
-    # Restore valid domain + render traceability matrix
+    # Restore valid domain + render traceability matrix (explicit per-AC links)
     write_json(ir_store.domain_ir_path(tmp_path), dom)
-    write_json(ir_store.change_ir_path(tmp_path, "order-crud"), sample_change_ir("order-crud"))
+    ch = sample_change_ir("order-crud")
+    ch["acceptance_criteria"][0]["data_object_refs"] = ["DO-001"]
+    ch["acceptance_criteria"][0]["ui_action_ids"] = ["ACT-002"]
+    write_json(ir_store.change_ir_path(tmp_path, "order-crud"), ch)
     written = ir_store.render_markdown_views(tmp_path)
     assert "changes/order-crud/traceability.md" in written
 

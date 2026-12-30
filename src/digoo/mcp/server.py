@@ -41,6 +41,14 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "items": {"type": "string"},
                     "description": "Optional IR IDs (FLOW/DO/BR/AC/PAGE/TC) to precision-slice.",
                 },
+                "page_id": {
+                    "type": "string",
+                    "description": "Optional PAGE-00N filter to keep Stage 07-09 context lean (scoped controls, query params, prototype slice).",
+                },
+                "journey_id": {
+                    "type": "string",
+                    "description": "Optional JRN-00N filter to scope pages/actions/prototype slice.",
+                },
             },
             "required": ["stage"],
             "additionalProperties": False,
@@ -55,6 +63,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "stage": {"type": "string"},
                 "change_id": {"type": "string"},
                 "dry_run": {"type": "boolean"},
+                "rerun": {"type": "boolean", "description": "Force re-running quality-tests instead of reusing a matching PASS receipt."},
+                "base_ref": {"type": "string", "description": "Optional git base ref for footprint/diff computation."},
+                "preview": {"type": "boolean", "description": "Skip stage entry check (preview gates only)."},
             },
             "required": ["stage"],
             "additionalProperties": False,
@@ -69,8 +80,67 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "stage": {"type": "string"},
                 "change_id": {"type": "string"},
                 "summary": {"type": "string"},
+                "rerun": {"type": "boolean", "description": "Force re-running quality-tests instead of reusing a matching PASS receipt."},
+                "base_ref": {"type": "string", "description": "Optional git base ref for footprint/diff computation."},
+                "preview": {"type": "boolean", "description": "Skip stage entry check (preview gates only)."},
             },
             "required": ["stage", "summary"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "digoo_start_change",
+        "description": "Start a new isolated Change lane after verifying project completion, frozen baseline, and roadmap deps.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "change_id": {"type": "string"},
+                "track": {"type": "string", "enum": ["full", "standard", "micro"]},
+            },
+            "required": ["change_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "digoo_set_design_source",
+        "description": "Record Stage 06 prototype provenance (mode, generator/mcp_server, reference) in Change IR.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "change_id": {"type": "string"},
+                "mode": {"type": "string", "enum": ["user-provided", "generated"]},
+                "generator": {"type": "string", "enum": ["mcp", "html"]},
+                "mcp_server": {"type": "string"},
+                "reference": {"type": "string"},
+            },
+            "required": ["change_id", "mode", "reference"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "digoo_prepare_builder_evidence",
+        "description": "Auto-populate Stage 08 builder-verification.json from the protected engine receipt and live diff_sha256.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "change_id": {"type": "string"},
+                "builder": {"type": "string"},
+                "smoke_evidence": {"type": "object"},
+                "base_ref": {"type": "string"},
+            },
+            "required": ["change_id", "builder"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "digoo_ir_validate",
+        "description": "Validate project IRs (domain/roadmap/governance) and optional Change IR.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "change_id": {"type": "string"},
+                "phase": {"type": "string", "enum": ["requirements", "design"]},
+            },
             "additionalProperties": False,
         },
     },
@@ -163,6 +233,8 @@ class DigooMCPServer:
                     str(args["stage"]),
                     change_id=args.get("change_id") or None,
                     extract_ids=args.get("extract_ids") or None,
+                    page_id=args.get("page_id") or None,
+                    journey_id=args.get("journey_id") or None,
                 )
                 return bundle, False
 
@@ -174,13 +246,29 @@ class DigooMCPServer:
                 track = str(proj.get("track") or "full")
                 if cid and state_store.change_state_path(self.root, cid).is_file():
                     track = str(state_store.load_change_state(self.root, cid).get("track") or track)
+                gate_opts: dict[str, Any] = {}
+                if args.get("rerun"):
+                    gate_opts["rerun"] = True
+                if args.get("base_ref"):
+                    gate_opts["base_ref"] = str(args["base_ref"])
                 ctx = RunContext(
                     root=self.root,
                     change_id=cid,
                     stage_id=stage.id,
                     track=track,
                     has_frontend_ui=ir_store.change_has_frontend_ui(self.root, cid),
+                    options=gate_opts,
                 )
+                if not bool(args.get("preview", False)) and not bool(args.get("dry_run", False)) and state_store.has_state(self.root):
+                    entry_errors = dag.check_entry(self.root, stage.id, change_id=cid)
+                    if entry_errors:
+                        return {
+                            "stage_id": stage.id,
+                            "change_id": cid,
+                            "status": "BLOCKED",
+                            "entry_errors": entry_errors,
+                            "checks": [],
+                        }, True
                 reports = run_stage_gates(ctx, dry_run=bool(args.get("dry_run", False)))
                 passed = all(r.passed for r in reports)
                 return {
@@ -191,13 +279,72 @@ class DigooMCPServer:
                 }, not passed
 
             if name == "digoo_finish_stage":
+                fin_opts: dict[str, Any] = {}
+                if args.get("rerun"):
+                    fin_opts["rerun"] = True
+                if args.get("base_ref"):
+                    fin_opts["base_ref"] = str(args["base_ref"])
                 res = dag.finish_stage(
                     self.root,
                     str(args["stage"]),
                     summary=str(args["summary"]),
                     change_id=args.get("change_id") or None,
+                    options=fin_opts,
                 )
                 return res, False
+
+            if name == "digoo_start_change":
+                res = dag.start_change(
+                    self.root,
+                    str(args["change_id"]),
+                    track=args.get("track") or None,
+                )
+                return res, False
+
+            if name == "digoo_set_design_source":
+                ds = dag.set_design_source(
+                    self.root,
+                    str(args["change_id"]),
+                    mode=str(args["mode"]),
+                    generator=str(args.get("generator") or ""),
+                    mcp_server=str(args.get("mcp_server") or ""),
+                    reference=str(args["reference"]),
+                )
+                return {"change_id": str(args["change_id"]), "design_source": ds}, False
+
+            if name == "digoo_prepare_builder_evidence":
+                doc = dag.prepare_builder_evidence(
+                    self.root,
+                    str(args["change_id"]),
+                    builder_identity=str(args["builder"]),
+                    smoke_evidence=args.get("smoke_evidence") if isinstance(args.get("smoke_evidence"), dict) else None,
+                    base_ref=args.get("base_ref") or None,
+                )
+                return doc, False
+
+            if name == "digoo_ir_validate":
+                diags = []
+                if ir_store.domain_ir_path(self.root).is_file():
+                    diags.extend(ir_store.validate_domain_ir(self.root))
+                if ir_store.roadmap_ir_path(self.root).is_file():
+                    diags.extend(ir_store.validate_roadmap_ir(self.root))
+                if ir_store.governance_ir_path(self.root).is_file():
+                    diags.extend(ir_store.validate_governance_ir(self.root))
+                cid = args.get("change_id") or None
+                if cid:
+                    diags.extend(
+                        ir_store.validate_change_ir(
+                            self.root,
+                            str(cid),
+                            phase=str(args.get("phase") or "design"),
+                            has_frontend_ui=ir_store.change_has_frontend_ui(self.root, str(cid)),
+                        )
+                    )
+                has_err = any(str(getattr(d.severity, "value", d.severity)).upper() == "ERROR" for d in diags)
+                return {
+                    "status": "FAIL" if has_err else "PASS",
+                    "diagnostics": [d.to_dict() for d in diags],
+                }, has_err
 
             if name == "digoo_write_artifact":
                 rel = str(args["path"])
@@ -284,10 +431,16 @@ class DigooMCPServer:
             return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
         if method == "initialize":
+            spec = load_workflow_spec()
             return ok(
                 {
                     "protocolVersion": PROTOCOL_VERSION,
-                    "serverInfo": {"name": "digoo", "version": __version__},
+                    "serverInfo": {
+                        "name": "digoo",
+                        "version": __version__,
+                        "spec_version": spec.spec_version,
+                        "spec_sha256": spec.raw_sha256,
+                    },
                     "capabilities": {"tools": {}, "resources": {}},
                 }
             )

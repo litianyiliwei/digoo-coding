@@ -5,9 +5,14 @@ import json
 from pathlib import Path
 from typing import Any
 
+from digoo.analyzers.openapi import extract_operation_query_specs, find_openapi_file
+from digoo.engine import conditions
 from digoo.gates.verify import REAL_ENV_MODES, validate_verification_env
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, state_store
+
+PROTOTYPE_MONOLITH_MAX_BYTES = 30_000
+PROTOTYPE_MONOLITH_MAX_LINES = 500
 
 
 def _requirements_preflight_warning(
@@ -57,6 +62,8 @@ def build_stage_context(
     *,
     change_id: str | None = None,
     extract_ids: list[str] | None = None,
+    page_id: str | None = None,
+    journey_id: str | None = None,
 ) -> dict[str, Any]:
     """Return a minimal, structured context bundle for an AI agent entering `stage_token`."""
     base = Path(root).resolve()
@@ -70,9 +77,12 @@ def build_stage_context(
         cdoc = state_store.load_change_state(base, change_id)
         track_id = str(cdoc.get("track") or track_id)
 
+    cond_flags = conditions.resolve_flags(base, change_id, has_frontend_ui=has_frontend_ui)
     inputs = []
     for inp in stage.inputs:
         if inp.tracks and track_id not in inp.tracks:
+            continue
+        if inp.when and not conditions.is_active(inp.when, cond_flags):
             continue
         if inp.source == "external":
             inputs.append(
@@ -113,10 +123,12 @@ def build_stage_context(
             "description": a.description,
         }
         for a in stage.artifacts
+        if conditions.is_active(a.when, cond_flags)
     ]
     gates = [
         {"id": g.gate_id, "when": g.when, "advisory": g.advisory}
         for g in stage.gates
+        if conditions.is_active(g.when, cond_flags)
     ]
 
     bundle: dict[str, Any] = {
@@ -141,28 +153,119 @@ def build_stage_context(
 
     ds: dict[str, Any] | None = None
     pages_summary: list[dict[str, Any]] = []
+    cidoc: dict[str, Any] | None = None
+    scope_page_ids: set[str] | None = None
+    scope_action_ids: set[str] | None = None
     if change_id and has_frontend_ui and ir_store.change_ir_path(base, change_id).is_file():
         try:
-            cidoc = json.loads(ir_store.change_ir_path(base, change_id).read_text(encoding="utf-8"))
-            raw_ds = cidoc.get("design_source")
+            loaded_ci = json.loads(ir_store.change_ir_path(base, change_id).read_text(encoding="utf-8"))
+            cidoc = loaded_ci if isinstance(loaded_ci, dict) else None
+            raw_ds = (cidoc or {}).get("design_source")
             if isinstance(raw_ds, dict):
                 ds = raw_ds
-            for p in cidoc.get("pages") or []:
-                if isinstance(p, dict) and p.get("id"):
-                    entry: dict[str, Any] = {"id": str(p["id"])}
-                    for k in ("route", "component_path", "title", "prototype_ref", "layout_regions", "states", "tokens_ref"):
-                        if p.get(k):
-                            entry[k] = p[k]
-                    pages_summary.append(entry)
-        except Exception:
+
+            if page_id and page_id.strip():
+                scope_page_ids = {page_id.strip()}
+            if journey_id and journey_id.strip() and cidoc:
+                jid = journey_id.strip()
+                jdoc = next(
+                    (
+                        j
+                        for j in (cidoc.get("user_journeys") or [])
+                        if isinstance(j, dict) and str(j.get("id") or "").strip() == jid
+                    ),
+                    None,
+                )
+                if jdoc is not None:
+                    j_pages: set[str] = set()
+                    j_actions: set[str] = set()
+                    if str(jdoc.get("entry_page") or "").strip():
+                        j_pages.add(str(jdoc["entry_page"]).strip())
+                    for st in jdoc.get("steps") or []:
+                        if isinstance(st, dict):
+                            if str(st.get("page_id") or "").strip():
+                                j_pages.add(str(st["page_id"]).strip())
+                            if str(st.get("trigger_action_id") or "").strip():
+                                j_actions.add(str(st["trigger_action_id"]).strip())
+                    scope_page_ids = (scope_page_ids | j_pages) if scope_page_ids is not None else j_pages
+                    scope_action_ids = j_actions
+                else:
+                    # Unknown journey_id still keeps scope empty so caller sees no accidental full dump
+                    scope_page_ids = scope_page_ids if scope_page_ids is not None else set()
+
+            oa_query_specs: dict[str, dict[str, dict[str, Any]]] = {}
+            oa_path = find_openapi_file(base, change_id)
+            if oa_path is not None:
+                oa_query_specs = extract_operation_query_specs(oa_path)
+
+            all_actions = [a for a in ((cidoc or {}).get("ui_actions") or []) if isinstance(a, dict)]
+            actions_by_page: dict[str, list[dict[str, Any]]] = {}
+            for a in all_actions:
+                ap = str(a.get("page_id") or "").strip()
+                if ap:
+                    actions_by_page.setdefault(ap, []).append(a)
+
+            for p in (cidoc or {}).get("pages") or []:
+                if not isinstance(p, dict) or not p.get("id"):
+                    continue
+                pid = str(p["id"]).strip()
+                if scope_page_ids is not None and pid not in scope_page_ids:
+                    continue
+                entry: dict[str, Any] = {"id": pid}
+                for k in (
+                    "route",
+                    "component_path",
+                    "title",
+                    "prototype_ref",
+                    "layout_regions",
+                    "states",
+                    "tokens_ref",
+                    "non_ui_params",
+                ):
+                    if p.get(k):
+                        entry[k] = p[k]
+                if isinstance(p.get("controls"), list) and p["controls"]:
+                    entry["controls"] = [c for c in p["controls"] if isinstance(c, dict)]
+                # Surface compact business query params (+ enum/style/explode) for this page's API ops
+                page_qparams: dict[str, dict[str, Any]] = {}
+                for a in actions_by_page.get(pid, []):
+                    for op_id in ir_store.action_operations(a):
+                        for pname, pspec in (oa_query_specs.get(op_id) or {}).items():
+                            if pspec.get("envelope"):
+                                continue
+                            merged = dict(pspec)
+                            merged.setdefault("operation_id", op_id)
+                            page_qparams.setdefault(pname, merged)
+                if page_qparams:
+                    entry["api_query_params"] = page_qparams
+                pages_summary.append(entry)
+        except Exception as exc:
             ds = None
             pages_summary = []
+            bundle.setdefault("context_warnings", []).append(
+                f"Failed to parse Change IR .digoo/ir/changes/{change_id}.json while building context: {exc}"
+            )
 
     if stage.code in ("07", "08", "09") and has_frontend_ui:
         if ds:
             bundle["design_source"] = ds
-        if pages_summary:
+        if pages_summary or scope_page_ids is not None:
             bundle["pages"] = pages_summary
+        if scope_page_ids is not None and cidoc is not None:
+            scoped_acts: list[dict[str, Any]] = []
+            for a in cidoc.get("ui_actions") or []:
+                if not isinstance(a, dict):
+                    continue
+                ap = str(a.get("page_id") or "").strip()
+                aid = str(a.get("id") or "").strip()
+                is_lifecycle = str(a.get("element_type") or "").strip().lower() == "lifecycle"
+                if ap in scope_page_ids and (scope_action_ids is None or is_lifecycle or aid in scope_action_ids):
+                    scoped_acts.append(a)
+            bundle["scoped_ui_actions"] = scoped_acts
+            if page_id and page_id.strip():
+                bundle["scope_page_id"] = page_id.strip()
+            if journey_id and journey_id.strip():
+                bundle["scope_journey_id"] = journey_id.strip()
 
     if stage.code in ("08", "09") and has_frontend_ui:
         default_proto = spec.expand_path("changes/<change-id>/design/prototype.html", change_id)
@@ -224,12 +327,17 @@ def build_stage_context(
 
         # Surface unique per-page local prototype HTML files (e.g. design/prototype/PAGE-003-upload.html)
         seen_paths = {str(item.get("path") or "") for item in inputs}
+        scoped_proto_files: list[str] = []
         for p in pages_summary:
             pref = str(p.get("prototype_ref") or "").strip()
             if not pref or ir_store.is_external_design_ref(pref):
                 continue
             p_local = pref.split("#", 1)[0].split("?", 1)[0]
-            if not p_local or p_local in seen_paths:
+            if not p_local:
+                continue
+            if p_local not in scoped_proto_files:
+                scoped_proto_files.append(p_local)
+            if p_local in seen_paths:
                 continue
             seen_paths.add(p_local)
             inputs.append(
@@ -242,6 +350,51 @@ def build_stage_context(
                     "description": f"Stage 06 prototype HTML for {p['id']}",
                 }
             )
+
+        # Avoid keeping a giant monolithic prototype file as a top-level required input when every
+        # scoped page already points to its own per-page HTML slice.
+        if scope_page_ids is not None and pages_summary and scoped_proto_files:
+            ds_local = ""
+            if ds and str(ds.get("reference") or "").strip() and not ir_store.is_external_design_ref(str(ds["reference"])):
+                ds_local = str(ds["reference"]).split("#", 1)[0].split("?", 1)[0]
+            if ds_local and ds_local not in scoped_proto_files:
+                inputs[:] = [
+                    item
+                    for item in inputs
+                    if not (item.get("path") == ds_local and item.get("source") in ("design_source", "workflow"))
+                    and not (item.get("path") in (default_proto, default_proto_dir) and item.get("path") not in scoped_proto_files)
+                ]
+
+        # Warn on oversized single-file local prototype HTML so agents don't ingest 260KB templates raw
+        ctx_warnings: list[str] = list(bundle.get("context_warnings") or [])
+        checked_proto: set[str] = set()
+        for item in inputs:
+            if item.get("source") == "external":
+                continue
+            ipath = str(item.get("path") or "")
+            if not ipath.lower().endswith(".html") or not item.get("exists") or ipath in checked_proto:
+                continue
+            checked_proto.add(ipath)
+            full_p = base / ipath
+            try:
+                size_bytes = full_p.stat().st_size
+                if size_bytes > PROTOTYPE_MONOLITH_MAX_BYTES:
+                    ctx_warnings.append(
+                        f"Prototype {ipath} is large ({size_bytes} bytes > {PROTOTYPE_MONOLITH_MAX_BYTES} bytes). "
+                        "Do NOT load the full file into Stage 08/09 context: use pages[].controls[], api_query_params, "
+                        "and split per-page slices under design/prototype/PAGE-00N.html (or query with --page-id / --journey-id)."
+                    )
+                else:
+                    line_count = sum(1 for _ in full_p.open("r", encoding="utf-8", errors="replace"))
+                    if line_count > PROTOTYPE_MONOLITH_MAX_LINES:
+                        ctx_warnings.append(
+                            f"Prototype {ipath} has {line_count} lines (> {PROTOTYPE_MONOLITH_MAX_LINES}). "
+                            "Prefer per-page HTML slices and --page-id / --journey-id context scoping."
+                        )
+            except OSError:
+                continue
+        if ctx_warnings:
+            bundle["context_warnings"] = ctx_warnings
 
     if stage.code == "02":
         dom_path = ir_store.domain_ir_path(base)
@@ -502,6 +655,33 @@ def format_stage_context_text(bundle: dict[str, Any]) -> str:
         page_ids = [str(p.get("id") or "") for p in bundle["pages"] if p.get("id")]
         if page_ids:
             lines.append(f"PAGES={', '.join(page_ids)}")
+        ctrl_total = sum(len(p.get("controls") or []) for p in bundle["pages"] if isinstance(p, dict))
+        qp_total = sum(len(p.get("api_query_params") or {}) for p in bundle["pages"] if isinstance(p, dict))
+        if ctrl_total or qp_total:
+            lines.append(f"UI_INVENTORY controls={ctrl_total} api_query_params={qp_total}")
+            for p in bundle["pages"]:
+                if not isinstance(p, dict):
+                    continue
+                pid = str(p.get("id") or "")
+                ctrls = p.get("controls") or []
+                qps = p.get("api_query_params") or {}
+                if ctrls:
+                    labels = ", ".join(
+                        f"{c.get('id')}:{c.get('label')}" + (f"({c.get('binds_query_param')})" if c.get("binds_query_param") else "")
+                        for c in ctrls
+                        if isinstance(c, dict)
+                    )
+                    lines.append(f"  CONTROLS[{pid}]: {labels}")
+                if qps:
+                    qp_desc = ", ".join(
+                        f"{k}" + (f"[{','.join(str(x) for x in (v.get('enum') or v.get('items_enum') or []))}]" if (v.get("enum") or v.get("items_enum")) else "")
+                        for k, v in sorted(qps.items())
+                        if isinstance(v, dict)
+                    )
+                    lines.append(f"  QUERY_PARAMS[{pid}]: {qp_desc}")
+    if bundle.get("context_warnings"):
+        for w in bundle["context_warnings"]:
+            lines.append(f"CONTEXT_WARNING={w}")
     if bundle.get("preflight_warning"):
         lines.append(f"PREFLIGHT_WARNING={bundle['preflight_warning']}")
     lines.append("INPUTS:")

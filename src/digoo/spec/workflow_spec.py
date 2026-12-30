@@ -88,6 +88,7 @@ class WorkflowSpec:
 
         for tid, track in self.tracks.items():
             ordered = track.all_stages
+            first_change_stage = track.change_stages[0] if track.change_stages else ""
             produced_so_far: set[str] = set()
             for sid in ordered:
                 st = self.stages_by_id[sid]
@@ -98,6 +99,9 @@ class WorkflowSpec:
                     for alt in inp.alt_paths:
                         consumed_paths.add(alt)
                     if inp.source in ("init", "external"):
+                        continue
+                    # Change IR is scaffolded by `digoo workflow start-change` before the track's first Change stage
+                    if sid == first_change_stage and inp.path == ".digoo/ir/changes/<change-id>.json":
                         continue
                     if inp.path not in produced_so_far:
                         errors.append(
@@ -210,6 +214,15 @@ def validate_raw_spec(data: dict[str, Any]) -> list[str]:
             if not isinstance(gate, dict) or not str(gate.get("gate_id") or "").strip():
                 errors.append(f"stage {sid}: gate binding missing gate_id")
 
+    tracks = data.get("tracks")
+    valid_track_ids: set[str] = set(tracks.keys()) if isinstance(tracks, dict) else set()
+    stage_scopes: dict[str, str] = {
+        str(st.get("id") or ""): str(st.get("scope") or "")
+        for st in stages
+        if isinstance(st, dict)
+    }
+    known_conditions = {"has_frontend_ui", "has_api", "has_quality_gates", "has_governance_ir"}
+
     for st in stages:
         if not isinstance(st, dict):
             continue
@@ -217,8 +230,28 @@ def validate_raw_spec(data: dict[str, Any]) -> list[str]:
         for dep in st.get("dependencies") or []:
             if dep not in seen_ids:
                 errors.append(f"stage {sid}: unknown dependency {dep!r}")
+        for inp in st.get("inputs") or []:
+            if not isinstance(inp, dict):
+                continue
+            w = str(inp.get("when") or "").strip()
+            if w and w not in known_conditions:
+                errors.append(f"stage {sid}: input {inp.get('path')!r} uses unknown condition when={w!r}")
+            for tid in inp.get("tracks") or []:
+                if valid_track_ids and str(tid) not in valid_track_ids:
+                    errors.append(f"stage {sid}: input {inp.get('path')!r} references unknown track {tid!r}")
+        for art in st.get("artifacts") or []:
+            if not isinstance(art, dict):
+                continue
+            w = str(art.get("when") or "").strip()
+            if w and w not in known_conditions:
+                errors.append(f"stage {sid}: artifact {art.get('path')!r} uses unknown condition when={w!r}")
+        for gate in st.get("gates") or []:
+            if not isinstance(gate, dict):
+                continue
+            w = str(gate.get("when") or "").strip()
+            if w and w not in known_conditions:
+                errors.append(f"stage {sid}: gate {gate.get('gate_id')!r} uses unknown condition when={w!r}")
 
-    tracks = data.get("tracks")
     if not isinstance(tracks, dict) or not tracks:
         errors.append("tracks must be a non-empty mapping")
     else:
@@ -226,10 +259,14 @@ def validate_raw_spec(data: dict[str, Any]) -> list[str]:
             if not isinstance(cfg, dict):
                 errors.append(f"track {tid}: must be an object")
                 continue
-            for key in ("project_stages", "change_stages"):
+            for key, expected_scope in (("project_stages", "project"), ("change_stages", "change")):
                 for sid in cfg.get(key) or []:
                     if sid not in seen_ids:
                         errors.append(f"track {tid}: unknown stage {sid!r} in {key}")
+                    elif stage_scopes.get(sid) != expected_scope:
+                        errors.append(
+                            f"track {tid}: stage {sid!r} has scope={stage_scopes.get(sid)!r} and cannot appear in {key}"
+                        )
     return errors
 
 
@@ -315,10 +352,18 @@ def load_workflow_spec() -> WorkflowSpec:
         )
 
     stages_tuple = tuple(stages)
+    derived_volatile: list[str] = [
+        ".digoo/state/project.json",
+        ".digoo/state/changes/<change-id>.json",
+    ]
+    for st in stages_tuple:
+        for art in st.artifacts:
+            if art.volatile and art.path not in derived_volatile:
+                derived_volatile.append(art.path)
     return WorkflowSpec(
         spec_version=str(data["spec_version"]),
         raw_sha256=raw_sha,
-        volatile_artifacts=tuple(str(v) for v in (data.get("volatile_artifacts") or [])),
+        volatile_artifacts=tuple(derived_volatile),
         tracks=tracks,
         stages=stages_tuple,
         stages_by_id={s.id: s for s in stages_tuple},
