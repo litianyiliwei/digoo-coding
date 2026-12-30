@@ -9,7 +9,23 @@ from digoo.domain import Diagnostic, Severity
 
 ENVELOPE_FIELDS = frozenset({"code", "msg", "message", "ok", "success", "timestamp", "traceId", "requestId", "data"})
 QUERY_ENVELOPE_PARAMS = frozenset(
-    {"page", "pageNo", "pageNum", "pageSize", "perPage", "limit", "offset", "cursor", "sort", "sortBy", "order", "orderBy"}
+    {
+        "page",
+        "pageNo",
+        "pageNum",
+        "pageSize",
+        "size",
+        "perPage",
+        "limit",
+        "offset",
+        "cursor",
+        "sort",
+        "sortBy",
+        "sortOrder",
+        "sortDir",
+        "order",
+        "orderBy",
+    }
 )
 VALID_QUERY_STYLES = frozenset({"form", "spaceDelimited", "pipeDelimited", "deepObject"})
 HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete"})

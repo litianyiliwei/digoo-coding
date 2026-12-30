@@ -394,7 +394,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
                 print(f"  [{r.status.value}] {r.gate_id} ({r.duration_ms:.1f}ms): {detail}")
                 for d in r.diagnostics:
                     loc = f" ({d.path}:{d.line})" if d.path else ""
-                    print(f"      - [{d.code}]{loc} {d.message}")
+                    print(f"      - [{d.severity.value.upper()}][{d.code}]{loc} {d.message}")
                     if d.fix_hint:
                         print(f"        HINT: {d.fix_hint}")
         return 1 if failed else 0

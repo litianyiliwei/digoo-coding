@@ -229,6 +229,8 @@ def build_stage_context(
                 # Surface compact business query params (+ enum/style/explode) for this page's API ops
                 page_qparams: dict[str, dict[str, Any]] = {}
                 for a in actions_by_page.get(pid, []):
+                    if ir_store.action_has_fixed_params(a):
+                        continue
                     for op_id in ir_store.action_operations(a):
                         for pname, pspec in (oa_query_specs.get(op_id) or {}).items():
                             if pspec.get("envelope"):

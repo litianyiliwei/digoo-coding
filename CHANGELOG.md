@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.8.1 — 2026-12-30
+
+### Fixed & Hardened
+
+- **Close Empty `pages[].controls[]` Escape Hatch & Prevent Widget False Positives (`ir_store.py`, `wiring.py`, `openapi.py`, `context.py`)** — Enforced Stage 07 explicit query-param claiming (`IR_PAGE_QUERY_PARAM_UNDECLARED`) and unpacked coarse multi-control actions (`IR_UI_ACTION_COARSE`) as `ERROR` on `full` track (`WARN` on `standard`/`micro`); stopped downgrading missing unbound `UI_QUERY_PARAM_UNCONTROLLED` params to silent `INFO`/`PASS` when `controls[]` is empty (`ERROR` on `full`, `WARN` on `standard`/`micro`); added `size`/`sortOrder`/`sortDir` to `QUERY_ENVELOPE_PARAMS`; added `ui_actions[].fixed_params` (disallowed on filter/search actions) so non-filter summary widgets reusing list APIs avoid false positives and omit unrelated query params from `digoo context`.
+- **Stage 09 Prototype HTML Control Extraction & CLI Severity Tags (`builtin_gates.py`, `cli/main.py`)** — Added pure-stdlib `_PrototypeControlExtractor` to detect interactive controls in local Stage 06 prototype HTML (including `<script>` template literals) so `full`-track `visual-advisory` rejects prose-only `PASS` and empty `controls: []` even when `pages[].controls[]` was omitted; printed `[ERROR]`/`[WARN]`/`[INFO]` severity prefixes in `digoo check stage` output.
+- **Lean Spec/Skills & Tests** — Tightened Stage 07/09 guidance in `workflow.spec.json`, `architect-analyst/SKILL.md`, and `independent-verifier/SKILL.md` with net-negative prompt size delta (`-265` chars, `rules_*.md` unchanged); expanded `tests/test_ui_controls_and_context_slicing.py` (`114 passed`, `25` registered gates, `io_closure: OK`).
+
 ## 4.8.0 — 2026-12-30
 
 ### Added

@@ -51,6 +51,33 @@ def action_operations(action: dict[str, Any]) -> list[str]:
     return [op_id] if op_id else []
 
 
+def is_filter_action(action: dict[str, Any]) -> bool:
+    """Return True when a UI action represents a user-driven filter/search surface."""
+    return (
+        str(action.get("element_type") or "").strip().lower() == "filter"
+        or str(action.get("action_type") or "").strip().lower() in ("filter", "search")
+    )
+
+
+def action_has_fixed_params(action: dict[str, Any]) -> bool:
+    """Return True when a non-filter action explicitly scopes its call to fixed query params."""
+    fp = action.get("fixed_params")
+    return isinstance(fp, (list, dict)) and not is_filter_action(action)
+
+
+def page_required_query_params(
+    page_actions: list[dict[str, Any]],
+    op_query_params: dict[str, set[str]],
+) -> list[str]:
+    """Return sorted OpenAPI business query params expected on a page (excluding fixed-param summary widgets)."""
+    ops: set[str] = set()
+    for act in page_actions:
+        if action_has_fixed_params(act):
+            continue
+        ops.update(action_operations(act))
+    return sorted({qp for op_id in ops for qp in op_query_params.get(op_id, set())})
+
+
 def domain_ir_path(root: Path) -> Path:
     return Path(root) / IR_DOMAIN_REL
 
@@ -1491,8 +1518,8 @@ def validate_change_design_source(root: Path, change_id: str, *, required: bool 
     return validate_design_source(doc.get("design_source"), rel=rel, root=root, required=required)
 
 
-def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
-    """Validate Stage 07 frontend UI pages, ui_actions, lifecycle init, and cross-references."""
+def validate_ui_actions(root: Path, change_id: str, *, track: str | None = None) -> list[Diagnostic]:
+    """Validate Stage 07 frontend UI pages, ui_actions, lifecycle init, query param coverage, and cross-references."""
     cid = validate_change_id(change_id)
     path = change_ir_path(root, cid)
     rel = f"{IR_CHANGES_DIR_REL}/{cid}.json"
@@ -1502,6 +1529,7 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
         doc = _load_json_dict(path)
     except IRValidationError as exc:
         return [Diagnostic("IR_CHANGE_PARSE", Severity.ERROR, str(exc), path=rel)]
+    eff_track = (track or str(doc.get("track") or "full")).strip().lower()
 
     diags: list[Diagnostic] = []
     pages = [p for p in (doc.get("pages") or []) if isinstance(p, dict) and p.get("id")]
@@ -1553,20 +1581,27 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
         diags.append(Diagnostic("IR_UI_ACTIONS_EMPTY", Severity.ERROR, "Frontend UI Change must declare ui_actions[]", path=rel))
         return diags
 
-    # Load OpenAPI operationIds when available for cross-reference verification
+    # Load OpenAPI operationIds & business query params when available for cross-reference verification
     known_ops: set[str] | None = None
+    op_query_params: dict[str, set[str]] = {}
     oa_path = _has_openapi_file(root, cid)
     if oa_path is not None and not _openapi_declares_none(oa_path):
         try:
-            from digoo.analyzers.openapi import validate_openapi_contract
+            from digoo.analyzers.openapi import ENVELOPE_FIELDS, QUERY_ENVELOPE_PARAMS, validate_openapi_contract
 
             _, ops = validate_openapi_contract(oa_path)
             known_ops = set(ops)
+            for op_id, meta in ops.items():
+                qset = (meta.get("query") or set()) - QUERY_ENVELOPE_PARAMS - ENVELOPE_FIELDS
+                if qset:
+                    op_query_params[op_id] = qset
         except Exception:
             known_ops = None
+            op_query_params = {}
 
     seen_actions: set[str] = set()
     lifecycle_pages: set[str] = set()
+    actions_by_page: dict[str, list[dict[str, Any]]] = {}
     for a in actions:
         aid = str(a.get("id") or "").strip()
         if aid:
@@ -1574,6 +1609,8 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
                 diags.append(Diagnostic("IR_UI_ACTION_DUP", Severity.ERROR, f"Duplicate ui_action id: {aid!r}", path=rel))
             seen_actions.add(aid)
         pid = str(a.get("page_id") or "").strip()
+        if pid:
+            actions_by_page.setdefault(pid, []).append(a)
         if page_ids and pid and pid not in page_ids:
             diags.append(
                 Diagnostic(
@@ -1605,6 +1642,46 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
                         "IR_UI_ACTION_FIELD_INVALID",
                         Severity.ERROR,
                         f"ui_action {aid or '?'} field 'operation_sequence' must be a list of non-empty strings.",
+                        path=rel,
+                    )
+                )
+        if "fixed_params" in a and a["fixed_params"] is not None:
+            raw_fp = a["fixed_params"]
+            if is_filter_action(a):
+                diags.append(
+                    Diagnostic(
+                        "IR_UI_ACTION_FIELD_INVALID",
+                        Severity.ERROR,
+                        f"ui_action {aid or '?'} is a filter/search action and cannot declare 'fixed_params'; use pages[].controls[] and pages[].non_ui_params[].",
+                        path=rel,
+                    )
+                )
+            elif isinstance(raw_fp, list):
+                if not all(isinstance(x, str) and x.strip() for x in raw_fp):
+                    diags.append(
+                        Diagnostic(
+                            "IR_UI_ACTION_FIELD_INVALID",
+                            Severity.ERROR,
+                            f"ui_action {aid or '?'} field 'fixed_params' list must contain non-empty strings.",
+                            path=rel,
+                        )
+                    )
+            elif isinstance(raw_fp, dict):
+                if not all(isinstance(k, str) and k.strip() for k in raw_fp):
+                    diags.append(
+                        Diagnostic(
+                            "IR_UI_ACTION_FIELD_INVALID",
+                            Severity.ERROR,
+                            f"ui_action {aid or '?'} field 'fixed_params' object keys must be non-empty strings.",
+                            path=rel,
+                        )
+                    )
+            else:
+                diags.append(
+                    Diagnostic(
+                        "IR_UI_ACTION_FIELD_INVALID",
+                        Severity.ERROR,
+                        f"ui_action {aid or '?'} field 'fixed_params' must be a list of param names or an object.",
                         path=rel,
                     )
                 )
@@ -1700,7 +1777,8 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
                 else:
                     actions_with_controls.add(act_ref)
 
-    # Warn on coarse multi-control actions that merge 3+ slash-separated items without unpacking into pages[].controls[]
+    # Reject (full) / warn (standard|micro) on coarse multi-control actions that bundle 3+ items without pages[].controls[]
+    coarse_sev = Severity.ERROR if eff_track == "full" else Severity.WARN
     for a in actions:
         if str(a.get("element_type") or "").lower() == "lifecycle":
             continue
@@ -1712,15 +1790,50 @@ def validate_ui_actions(root: Path, change_id: str) -> list[Diagnostic]:
             diags.append(
                 Diagnostic(
                     "IR_UI_ACTION_COARSE",
-                    Severity.INFO,
+                    coarse_sev,
                     f"ui_action {aid or '?'} bundles {len(parts)} controls in label {label!r} without structured pages[].controls[] entries.",
                     path=rel,
                     fix_hint=(
                         f"Unpack each control into pages[].controls[] referencing action_id='{aid}' "
-                        "(controls[] is exempt from max_ui_actions budget) so gates can verify individual controls."
+                        "(controls[] is exempt from max_ui_actions budget)."
                     ),
                 )
             )
+
+    # Require Stage 07 pages calling OpenAPI ops with business query params to claim every param explicitly
+    if op_query_params:
+        waived_params: set[str] = set()
+        for uxd in doc.get("ux_deviations") or []:
+            if isinstance(uxd, dict) and str(uxd.get("approved_by") or "").strip():
+                for wp in uxd.get("waived_params") or []:
+                    if str(wp).strip():
+                        waived_params.add(str(wp).strip())
+        qp_sev = Severity.ERROR if eff_track == "full" else Severity.WARN
+        for p in pages:
+            pid = str(p["id"]).strip()
+            req_params = page_required_query_params(actions_by_page.get(pid, []), op_query_params)
+            if not req_params:
+                continue
+            declared_params: set[str] = {
+                str(x).strip() for x in (p.get("non_ui_params") or []) if str(x).strip()
+            } | waived_params
+            for ctrl in p.get("controls") or []:
+                if isinstance(ctrl, dict) and str(ctrl.get("binds_query_param") or "").strip():
+                    declared_params.add(str(ctrl["binds_query_param"]).strip())
+            missing_params = [qp for qp in req_params if qp not in declared_params]
+            if missing_params:
+                diags.append(
+                    Diagnostic(
+                        "IR_PAGE_QUERY_PARAM_UNDECLARED",
+                        qp_sev,
+                        f"Page {pid} calls OpenAPI op(s) with undeclared business query param(s): {', '.join(missing_params)}.",
+                        path=rel,
+                        fix_hint=(
+                            "Claim each param in pages[].controls[].binds_query_param or pages[].non_ui_params[] "
+                            "(or set ui_actions[].fixed_params on non-filter summary widgets)."
+                        ),
+                    )
+                )
 
     for pid in sorted(page_ids - lifecycle_pages):
         diags.append(
@@ -2544,7 +2657,7 @@ def validate_change_ir(
                 )
 
         if has_frontend_ui and check_ui:
-            diags.extend(validate_ui_actions(root, cid))
+            diags.extend(validate_ui_actions(root, cid, track=str(doc.get("track") or "full")))
             diags.extend(validate_journey_reachability(root, cid))
 
     return diags

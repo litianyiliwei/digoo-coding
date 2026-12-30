@@ -1,6 +1,7 @@
 """Built-in declarative gates registered into the in-process GateRegistry."""
 from __future__ import annotations
 
+from html.parser import HTMLParser
 import json
 import re
 from pathlib import Path
@@ -319,7 +320,7 @@ def gate_openapi_schema(ctx: RunContext) -> list[Diagnostic]:
 @register_gate("ui-actions", description="Verify UI actions cover every page + mandatory lifecycle init + refs")
 def gate_ui_actions(ctx: RunContext) -> list[Diagnostic]:
     assert ctx.change_id
-    return ir_store.validate_ui_actions(ctx.root, ctx.change_id)
+    return ir_store.validate_ui_actions(ctx.root, ctx.change_id, track=ctx.track)
 
 
 @register_gate("journey-reachability", description="Validate Stage 07 user_journeys[], orchestration sequence, and state reachability")
@@ -1234,6 +1235,166 @@ def _find_matching_snapshot_ctrl(ctrl: dict[str, Any], snap_map: dict[str, dict[
     return None
 
 
+_HTML_VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
+_ARIA_CONTROL_ROLES = frozenset({"combobox", "listbox", "checkbox", "radio", "switch", "tab"})
+_SCRIPT_HTML_CONTROL_RE = re.compile(
+    r"""<(select|input|textarea|button)\b([^>]*)>""",
+    re.I,
+)
+_HTML_ATTR_RE = re.compile(r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+
+
+class _PrototypeControlExtractor(HTMLParser):
+    """Pure-stdlib HTML interactive control extractor for Stage 06 prototype slices."""
+
+    def __init__(self, anchor: str = "") -> None:
+        super().__init__(convert_charrefs=True)
+        self.anchor = anchor.strip()
+        self.in_anchor = not bool(self.anchor)
+        self.anchor_depth = 0
+        self.in_ignored_tag = ""
+        self.script_chunks: list[str] = []
+        self.controls: list[dict[str, Any]] = []
+        self._grouped_inputs: set[tuple[str, str]] = set()
+        self._current_select: dict[str, Any] | None = None
+        self._in_option = False
+        self._option_buf: list[str] = []
+
+    def _record_control(self, tag: str, attrs: dict[str, str]) -> None:
+        if tag == "input":
+            itype = attrs.get("type", "text").strip().lower()
+            if itype == "hidden":
+                return
+            name = attrs.get("name", "").strip()
+            if itype in ("radio", "checkbox") and name:
+                gkey = (itype, name)
+                if gkey in self._grouped_inputs:
+                    return
+                self._grouped_inputs.add(gkey)
+            key = attrs.get("data-testid") or attrs.get("id") or name or attrs.get("aria-label") or attrs.get("placeholder") or itype
+            self.controls.append({"tag": tag, "type": itype, "key": key})
+            return
+        if tag == "select":
+            key = attrs.get("data-testid") or attrs.get("id") or attrs.get("name") or attrs.get("aria-label") or "select"
+            ctrl: dict[str, Any] = {"tag": tag, "key": key, "options": []}
+            self.controls.append(ctrl)
+            self._current_select = ctrl
+            return
+        if tag in ("textarea", "button"):
+            key = attrs.get("data-testid") or attrs.get("id") or attrs.get("name") or attrs.get("aria-label") or attrs.get("placeholder") or tag
+            self.controls.append({"tag": tag, "key": key})
+            return
+        role = attrs.get("role", "").strip().lower()
+        testid = attrs.get("data-testid", "").strip()
+        if testid or role in _ARIA_CONTROL_ROLES:
+            self.controls.append({"tag": tag, "key": testid or attrs.get("id") or attrs.get("aria-label") or role})
+
+    def handle_starttag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attrs = {k.lower(): (v or "") for k, v in attrs_list}
+        if not self.in_anchor:
+            if attrs.get("id", "").strip() == self.anchor:
+                self.in_anchor = True
+                self.anchor_depth = 1
+            else:
+                if t == "script":
+                    self.in_ignored_tag = "script"
+                elif t == "style":
+                    self.in_ignored_tag = "style"
+                return
+        elif self.anchor:
+            if t not in _HTML_VOID_TAGS:
+                self.anchor_depth += 1
+
+        if t in ("script", "style"):
+            self.in_ignored_tag = t
+            return
+        if self.in_ignored_tag:
+            return
+        if t == "option" and self._current_select is not None:
+            self._in_option = True
+            self._option_buf = []
+            return
+        self._record_control(t, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if self.in_ignored_tag == t:
+            self.in_ignored_tag = ""
+            return
+        if self.in_anchor:
+            if t == "option" and self._in_option:
+                self._in_option = False
+                label = "".join(self._option_buf).strip()
+                if label and self._current_select is not None:
+                    self._current_select["options"].append(label)
+            elif t == "select":
+                self._current_select = None
+            if self.anchor and t not in _HTML_VOID_TAGS:
+                self.anchor_depth -= 1
+                if self.anchor_depth <= 0:
+                    self.in_anchor = False
+                    self.anchor_depth = 0
+
+    def handle_data(self, data: str) -> None:
+        if self.in_ignored_tag == "script":
+            self.script_chunks.append(data)
+            return
+        if self._in_option:
+            self._option_buf.append(data)
+
+
+def _extract_prototype_html_controls(
+    root: Path,
+    page: dict[str, Any],
+    design_ref: str,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Extract interactive/filter controls from a local Stage 06 HTML prototype (pure stdlib)."""
+    ref = str(page.get("prototype_ref") or design_ref or "").strip()
+    if not ref or ir_store.is_external_design_ref(ref):
+        return "", []
+    path_part, _, anchor = ref.partition("#")
+    path_part = path_part.split("?", 1)[0].strip()
+    if not path_part:
+        return "", []
+    try:
+        target, norm_rel = paths.safe_resolve_under(root, path_part)
+    except ProjectRootError:
+        return "", []
+    if not target.is_file() or target.suffix.lower() not in (".html", ".htm"):
+        return "", []
+    html_text = target.read_text(encoding="utf-8", errors="replace")
+    parser = _PrototypeControlExtractor(anchor=anchor)
+    try:
+        parser.feed(html_text)
+        parser.close()
+    except Exception:
+        return norm_rel, []
+    if parser.controls:
+        return norm_rel, parser.controls
+    # Fallback for JS-rendered per-page HTML prototypes (e.g. template literals inside <script>)
+    if not anchor and parser.script_chunks:
+        script_src = "\n".join(parser.script_chunks)
+        script_ctrls: list[dict[str, Any]] = []
+        grouped: set[tuple[str, str]] = set()
+        for m in _SCRIPT_HTML_CONTROL_RE.finditer(script_src):
+            tag = m.group(1).lower()
+            attrs = {am.group(1).lower(): (am.group(2) if am.group(2) is not None else am.group(3)) for am in _HTML_ATTR_RE.finditer(m.group(2))}
+            if tag == "input":
+                itype = attrs.get("type", "text").strip().lower()
+                if itype == "hidden":
+                    continue
+                name = attrs.get("name", "").strip()
+                if itype in ("radio", "checkbox") and name:
+                    if (itype, name) in grouped:
+                        continue
+                    grouped.add((itype, name))
+            key = attrs.get("data-testid") or attrs.get("id") or attrs.get("name") or attrs.get("aria-label") or tag
+            script_ctrls.append({"tag": tag, "key": key})
+        return norm_rel, script_ctrls
+    return norm_rel, []
+
+
 @register_gate("visual-advisory", description="Stage 09 prototype fidelity check (strict on full track, advisory otherwise)")
 def gate_visual_advisory(ctx: RunContext) -> list[Diagnostic]:
     assert ctx.change_id
@@ -1307,6 +1468,8 @@ def gate_visual_advisory(ctx: RunContext) -> list[Diagnostic]:
         for p in (ch_doc.get("pages") or [])
         if isinstance(p, dict) and p.get("id")
     }
+    ds_doc = ch_doc.get("design_source") if isinstance(ch_doc.get("design_source"), dict) else {}
+    design_ref = str(ds_doc.get("reference") or "").strip()
     approved_ux_refs: set[str] = set()
     for uxd in ch_doc.get("ux_deviations") or []:
         if isinstance(uxd, dict) and str(uxd.get("approved_by") or "").strip():
@@ -1453,7 +1616,7 @@ def gate_visual_advisory(ctx: RunContext) -> list[Diagnostic]:
                                     path=rel,
                                 )
                             )
-                elif raw_ctrl_checks is None and strict and ir_controls:
+                elif strict and ir_controls and (raw_ctrl_checks is None or (isinstance(raw_ctrl_checks, list) and not raw_ctrl_checks)):
                     diags.append(
                         Diagnostic(
                             "VISUAL_CONTROL_INVENTORY_MISSING",
@@ -1463,6 +1626,20 @@ def gate_visual_advisory(ctx: RunContext) -> list[Diagnostic]:
                             fix_hint="Record per-control verification in checked_pages[].controls[] or attach Playwright dom_snapshot_path (+ optional prototype_dom_snapshot_path).",
                         )
                     )
+                elif strict and not ir_controls and not app_snap_rel and (
+                    raw_ctrl_checks is None or (isinstance(raw_ctrl_checks, list) and not raw_ctrl_checks)
+                ):
+                    proto_rel, proto_html_ctrls = _extract_prototype_html_controls(ctx.root, ir_page, design_ref)
+                    if proto_html_ctrls:
+                        diags.append(
+                            Diagnostic(
+                                "VISUAL_CONTROL_INVENTORY_MISSING",
+                                Severity.ERROR,
+                                f"Page {pid} prototype HTML ({proto_rel}) contains {len(proto_html_ctrls)} interactive control(s), but visual-check.json provides neither checked_pages[].controls[] nor dom_snapshot_path.",
+                                path=rel,
+                                fix_hint="Verify controls against the prototype via checked_pages[].controls[] or Playwright dom_snapshot_path (+ prototype_dom_snapshot_path); prose-only PASS is forbidden.",
+                            )
+                        )
 
     if expected_pages and (strict or raw_checked is not None):
         missing_pages = [pid for pid in expected_pages if pid not in covered_pages]

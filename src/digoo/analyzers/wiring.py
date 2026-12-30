@@ -495,6 +495,8 @@ def _check_page_controls_and_query_params(
     raw_by_path: dict[Path, str],
     cleaned_by_path: dict[Path, str],
     waivers: list[dict[str, str]],
+    *,
+    track: str = "full",
 ) -> list[Diagnostic]:
     """Verify declared `pages[].controls[]` bind in page component templates and cover OpenAPI query params."""
     diags: list[Diagnostic] = []
@@ -626,10 +628,8 @@ def _check_page_controls_and_query_params(
 
         # OpenAPI business query params -> frontend page control coverage check
         if op_query_params:
-            page_ops: set[str] = set()
-            for act in actions_by_page.get(pid, []):
-                page_ops.update(ir_store.action_operations(act))
-            required_params = sorted({qp for op_id in page_ops for qp in op_query_params.get(op_id, set())})
+            required_params = ir_store.page_required_query_params(actions_by_page.get(pid, []), op_query_params)
+            eff_track = str(track or ch.get("track") or "full").strip().lower()
             for qp in required_params:
                 if qp in declared_params or _is_waived(waivers, "UI_QUERY_PARAM_UNCONTROLLED", comp_rel or pid):
                     continue
@@ -640,17 +640,27 @@ def _check_page_controls_and_query_params(
                             Severity.ERROR,
                             f"Page {pid} calls operation with OpenAPI query param {qp!r}, which is missing from pages[].controls[] and non_ui_params[].",
                             path=f".digoo/ir/changes/{change_id}.json",
-                            fix_hint=f"Add a control with binds_query_param='{qp}' to page {pid} controls[], or list '{qp}' in non_ui_params[] / approved ux_deviations[].waived_params[].",
+                            fix_hint=f"Add a control with binds_query_param='{qp}' to page {pid} controls[], list '{qp}' in non_ui_params[] / approved ux_deviations[].waived_params[], or set ui_actions[].fixed_params on non-filter summary widgets.",
                         )
                     )
-                elif comp_file is not None and not re.search(rf"\b{re.escape(qp)}\b", comp_clean):
+                elif comp_file is None or not re.search(rf"\b{re.escape(qp)}\b", comp_clean):
                     diags.append(
                         Diagnostic(
                             "UI_QUERY_PARAM_UNCONTROLLED",
-                            Severity.INFO,
-                            f"Page {pid} calls operation with OpenAPI query param {qp!r}, but {comp_rel} does not bind `{qp}` (and no pages[].controls[] inventory is declared).",
-                            path=comp_rel,
-                            fix_hint=f"Bind `{qp}` in `{comp_rel}` and declare pages[].controls[], or list `{qp}` in non_ui_params[].",
+                            Severity.ERROR if eff_track == "full" else Severity.WARN,
+                            f"Page {pid} calls operation with OpenAPI query param {qp!r}, which is neither declared in pages[].controls[]/non_ui_params[] nor bound in {comp_rel or pid}.",
+                            path=comp_rel or f".digoo/ir/changes/{change_id}.json",
+                            fix_hint=f"Bind `{qp}` in `{comp_rel or pid}` and declare pages[].controls[], list `{qp}` in non_ui_params[], or set ui_actions[].fixed_params on non-filter widgets.",
+                        )
+                    )
+                elif eff_track == "full":
+                    diags.append(
+                        Diagnostic(
+                            "UI_QUERY_PARAM_UNCONTROLLED",
+                            Severity.WARN,
+                            f"Page {pid} references OpenAPI query param {qp!r} in {comp_rel}, but pages[].controls[] is empty so template/enum binding cannot be machine-verified.",
+                            path=f".digoo/ir/changes/{change_id}.json",
+                            fix_hint=f"Declare `{qp}` in page {pid} controls[] (binds_query_param) or non_ui_params[].",
                         )
                     )
     return diags
@@ -839,6 +849,7 @@ class UIWiringAnalyzer:
                     raw_by_path,
                     cleaned_by_path,
                     waivers,
+                    track=ctx.track,
                 )
             )
         return diags

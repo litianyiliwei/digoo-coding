@@ -176,16 +176,29 @@ def _setup_filter_page_change(tmp_path: Path, cid: str = "filter-controls") -> d
     return ch
 
 
-def test_controls_ir_validation_coarse_warning_and_render(tmp_path: Path) -> None:
+def test_controls_ir_validation_coarse_error_query_param_claim_and_render(tmp_path: Path) -> None:
     cid = "filter-controls"
     ch = _setup_filter_page_change(tmp_path, cid)
     ch["design_source"] = {"mode": "user-provided", "reference": "mcp://filter-controls"}
     write_json(ir_store.change_ir_path(tmp_path, cid), ch)
-    diags = ir_store.validate_ui_actions(tmp_path, cid)
-    # No errors for PAGE-010 controls; ACT-002 is unpacked into controls[] so only ACT-004 triggers coarse WARN
-    assert [d for d in diags if d.severity == Severity.ERROR] == []
-    coarse = [d for d in diags if d.code == "IR_UI_ACTION_COARSE"]
-    assert len(coarse) == 1 and "ACT-004" in coarse[0].message
+
+    # Full track: undeclared business query param (`knowledgeId`) and coarse bundled `ACT-004` both fail Stage 07
+    diags = ir_store.validate_ui_actions(tmp_path, cid, track="full")
+    errs_by_code = {d.code: d for d in diags if d.severity == Severity.ERROR}
+    assert "IR_UI_ACTION_COARSE" in errs_by_code and "ACT-004" in errs_by_code["IR_UI_ACTION_COARSE"].message
+    assert "IR_PAGE_QUERY_PARAM_UNDECLARED" in errs_by_code and "knowledgeId" in errs_by_code["IR_PAGE_QUERY_PARAM_UNDECLARED"].message
+
+    # Standard track: both surface as WARN (never silent INFO/PASS)
+    std_diags = ir_store.validate_ui_actions(tmp_path, cid, track="standard")
+    assert [d for d in std_diags if d.severity == Severity.ERROR] == []
+    std_warns = {d.code for d in std_diags if d.severity == Severity.WARN}
+    assert {"IR_UI_ACTION_COARSE", "IR_PAGE_QUERY_PARAM_UNDECLARED"} <= std_warns
+
+    # Claim knowledgeId in non_ui_params + unpack ACT-004 -> clean PASS on full track
+    ch["pages"][0]["non_ui_params"] = ["knowledgeId"]
+    ch["pages"][1]["controls"] = [{"id": "FLT-011-type", "label": "题型", "action_id": "ACT-004"}]
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+    assert ir_store.validate_ui_actions(tmp_path, cid, track="full") == []
 
     # Invalid/duplicate control entries fail cleanly
     ch["pages"][0]["controls"].append({"id": "FLT-010-type", "label": "Dup", "action_id": "ACT-999"})
@@ -409,6 +422,234 @@ def test_visual_advisory_requires_control_inventory_and_diffs_dom_snapshots(tmp_
                 {"id": "FLT-010-type", "label": "题型", "options": ["SINGLE", "MULTI", "FILL"]},
                 {"id": "FLT-010-diff", "label": "难度", "options": ["EASY", "HARD"]},
             ]
+        },
+    )
+    assert run_single_gate("visual-advisory", ctx09).status == GateStatus.PASS
+
+
+def test_empty_controls_hard_blocks_full_wiring_and_fixed_params_avoids_widget_false_positives(tmp_path: Path) -> None:
+    cid = "paper-upload-and-bank"
+    init_project(tmp_path, project_name="PaperDemo", track="full")
+    state_store.create_change_state(tmp_path, cid, track="full")
+
+    write_json(
+        tmp_path / f"changes/{cid}/api/openapi.json",
+        {
+            "openapi": "3.0.3",
+            "info": {"title": "Papers API", "version": "1.0.0"},
+            "paths": {
+                "/api/papers": {
+                    "get": {
+                        "operationId": "listMyPapers",
+                        "parameters": [
+                            {"name": "page", "in": "query", "schema": {"type": "integer"}},
+                            {"name": "size", "in": "query", "schema": {"type": "integer"}},
+                            {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["TO_CORRECT", "DONE"]}},
+                            {"name": "keyword", "in": "query", "schema": {"type": "string"}},
+                            {"name": "paperType", "in": "query", "schema": {"type": "string"}},
+                        ],
+                        "responses": {
+                            "200": {
+                                "description": "OK",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "object", "properties": {"id": {"type": "string"}}}
+                                    }
+                                },
+                            }
+                        },
+                    }
+                }
+            },
+        },
+    )
+
+    ch = sample_change_ir(cid, has_frontend_ui=True, has_api=True)
+    ch["pages"] = [
+        {
+            "id": "PAGE-003",
+            "route": "/upload",
+            "component_path": "web/src/views/UploadView.vue",
+            "title": "Upload Paper",
+        },
+        {
+            "id": "PAGE-010",
+            "route": "/papers",
+            "component_path": "web/src/views/PapersView.vue",
+            "title": "My Papers",
+        },
+    ]
+    ch["ui_actions"] = [
+        {
+            "id": "ACT-003",
+            "page_id": "PAGE-003",
+            "element_id": "recent-upload-init",
+            "element_type": "lifecycle",
+            "action_type": "init",
+            "handler": "loadRecentUpload",
+            "operation_id": "listMyPapers",
+            "fixed_params": {"status": "TO_CORRECT"},
+            "ac_ids": ["AC-001"],
+        },
+        {
+            "id": "ACT-010-init",
+            "page_id": "PAGE-010",
+            "element_id": "papers-init",
+            "element_type": "lifecycle",
+            "action_type": "init",
+            "handler": "loadPapers",
+            "operation_id": "listMyPapers",
+            "ac_ids": ["AC-001"],
+        },
+    ]
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+
+    write_text(
+        tmp_path / "web/src/views/UploadView.vue",
+        "<template><div>Recent</div></template>\n<script setup lang='ts'>function loadRecentUpload() { return listMyPapers({ status: 'TO_CORRECT', page: 1, size: 1 }); }</script>\n",
+    )
+    write_text(
+        tmp_path / "web/src/views/PapersView.vue",
+        "<template><div>Papers</div></template>\n<script setup lang='ts'>const status = ''; function loadPapers() { return listMyPapers({ status }); }</script>\n",
+    )
+
+    # 1. PAGE-003 with fixed_params has ZERO false positives in Stage 07, context, or Stage 08 ui-wiring; `size` is ignored as envelope
+    s07 = ir_store.validate_ui_actions(tmp_path, cid, track="full")
+    s07_undeclared = [d for d in s07 if d.code == "IR_PAGE_QUERY_PARAM_UNDECLARED"]
+    assert len(s07_undeclared) == 1 and "PAGE-010" in s07_undeclared[0].message
+    assert "PAGE-003" not in s07_undeclared[0].message
+    assert "size" not in s07_undeclared[0].message
+
+    bundle = ctx_engine.build_stage_context(tmp_path, "08", change_id=cid)
+    p03_ctx = next(p for p in bundle["pages"] if p["id"] == "PAGE-003")
+    p10_ctx = next(p for p in bundle["pages"] if p["id"] == "PAGE-010")
+    assert "api_query_params" not in p03_ctx
+    assert set(p10_ctx["api_query_params"]) == {"status", "keyword", "paperType"}
+
+    # 2. Full-track ui-wiring fails (ERROR) for missing unbound params on PAGE-010 even when controls[] is empty (no INFO downgrade),
+    #    warns on `status` referenced without controls[], and emits ZERO findings for PAGE-003
+    r_full = run_single_gate("ui-wiring", RunContext(root=tmp_path, change_id=cid, stage_id="08-implementation", track="full", has_frontend_ui=True))
+    assert r_full.status == GateStatus.FAIL
+    assert not any("PAGE-003" in d.message for d in r_full.diagnostics)
+    full_errs = [d for d in r_full.diagnostics if d.code == "UI_QUERY_PARAM_UNCONTROLLED" and d.severity == Severity.ERROR]
+    full_warns = [d for d in r_full.diagnostics if d.code == "UI_QUERY_PARAM_UNCONTROLLED" and d.severity == Severity.WARN]
+    assert {qp for qp in ("keyword", "paperType") if any(qp in d.message for d in full_errs)} == {"keyword", "paperType"}
+    assert any("status" in d.message for d in full_warns)
+
+    # 3. Standard-track ui-wiring emits WARN (not silent INFO/PASS) when controls[] is empty and params are missing
+    r_std = run_single_gate("ui-wiring", RunContext(root=tmp_path, change_id=cid, stage_id="08-implementation", track="standard", has_frontend_ui=True))
+    assert r_std.status == GateStatus.WARN
+    assert any(d.code == "UI_QUERY_PARAM_UNCONTROLLED" and d.severity == Severity.WARN for d in r_std.diagnostics)
+
+    # 4. Filter actions are forbidden from abusing fixed_params to escape Stage 07 param claims
+    ch["ui_actions"].append(
+        {
+            "id": "ACT-010-filter",
+            "page_id": "PAGE-010",
+            "element_id": "filter",
+            "element_type": "filter",
+            "action_type": "filter",
+            "handler": "applyFilter",
+            "operation_id": "listMyPapers",
+            "fixed_params": ["status"],
+            "ac_ids": ["AC-001"],
+        }
+    )
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+    assert any(d.code == "IR_UI_ACTION_FIELD_INVALID" and "fixed_params" in d.message for d in ir_store.validate_ui_actions(tmp_path, cid, track="full"))
+
+
+def test_visual_advisory_blocks_prose_pass_when_prototype_html_has_controls_even_if_ir_controls_empty(tmp_path: Path) -> None:
+    cid = "proto-html-controls"
+    init_project(tmp_path, project_name="ProtoControls", track="full")
+    state_store.create_change_state(tmp_path, cid, track="full")
+
+    ch = sample_change_ir(cid, has_frontend_ui=True, has_api=False)
+    ch["pages"] = [
+        {
+            "id": "PAGE-010",
+            "route": "/questions",
+            "prototype_ref": f"changes/{cid}/design/prototype/PAGE-010.html",
+        },
+        {
+            "id": "PAGE-011",
+            "route": "/public-questions",
+            "prototype_ref": f"changes/{cid}/design/prototype/PAGE-011.html",
+        },
+    ]
+    ch["ui_actions"].append(
+        {
+            "id": "ACT-011-init",
+            "page_id": "PAGE-011",
+            "element_id": "init",
+            "element_type": "lifecycle",
+            "action_type": "init",
+            "handler": "loadPublic",
+            "ac_ids": ["AC-001"],
+        }
+    )
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+
+    proto_dir = tmp_path / f"changes/{cid}/design/prototype"
+    write_text(proto_dir / "index.html", "<html><body><a href='PAGE-010.html'>P10</a></body></html>\n")
+    # PAGE-010 uses static HTML filter controls; PAGE-011 builds its filter bar via a JS template helper
+    write_text(
+        proto_dir / "PAGE-010.html",
+        "<html><body><select name='questionType'><option>SINGLE</option></select><input type='checkbox' name='tag'></body></html>\n",
+    )
+    write_text(
+        proto_dir / "PAGE-011.html",
+        "<html><body><div id='root'></div><script>function questionFilterBarHTML(){ return `<select name=\"difficulty\"><option>EASY</option></select><button>筛选</button>`; }</script></body></html>\n",
+    )
+    dag.set_design_source(
+        tmp_path,
+        cid,
+        mode="generated",
+        generator="html",
+        reference=f"changes/{cid}/design/prototype/index.html",
+    )
+
+    vis_path = tmp_path / f"changes/{cid}/evidence/visual-check.json"
+    ctx09 = RunContext(root=tmp_path, change_id=cid, stage_id="09-independent-verify", track="full", has_frontend_ui=True)
+
+    # 1. Even with empty pages[].controls[], prose-only PASS or empty controls:[] is rejected for both static & JS-rendered prototypes
+    write_json(
+        vis_path,
+        {
+            "overall_verdict": "PASS",
+            "checked_pages": [
+                {"page_id": "PAGE-010", "verdict": "PASS", "mismatches": []},
+                {"page_id": "PAGE-011", "verdict": "PASS", "controls": [], "mismatches": []},
+            ],
+        },
+    )
+    r_bad = run_single_gate("visual-advisory", ctx09)
+    assert r_bad.status == GateStatus.FAIL
+    inv_msgs = [d.message for d in r_bad.diagnostics if d.code == "VISUAL_CONTROL_INVENTORY_MISSING"]
+    assert any("PAGE-010" in m for m in inv_msgs)
+    assert any("PAGE-011" in m for m in inv_msgs)
+
+    # 2. Providing per-control checks or DOM snapshot passes cleanly
+    snap_p11 = tmp_path / f"changes/{cid}/evidence/dom-p11.json"
+    write_json(snap_p11, {"controls": [{"id": "difficulty", "label": "难度"}]})
+    write_json(
+        vis_path,
+        {
+            "overall_verdict": "PASS",
+            "checked_pages": [
+                {
+                    "page_id": "PAGE-010",
+                    "verdict": "PASS",
+                    "controls": [{"control_id": "questionType", "status": "PRESENT"}],
+                    "mismatches": [],
+                },
+                {
+                    "page_id": "PAGE-011",
+                    "verdict": "PASS",
+                    "dom_snapshot_path": f"changes/{cid}/evidence/dom-p11.json",
+                    "mismatches": [],
+                },
+            ],
         },
     )
     assert run_single_gate("visual-advisory", ctx09).status == GateStatus.PASS
