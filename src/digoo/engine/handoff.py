@@ -404,8 +404,54 @@ def _render_tech_stack_transparency_section(mdoc: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _render_prototype_consistency_section(ch: dict[str, Any]) -> list[str]:
+    """Render concise Stage 06 design source & prototype-vs-requirements reconciliation summary."""
+    ds = ch.get("design_source")
+    pcr = ch.get("prototype_consistency_review")
+    if not isinstance(ds, dict) and not isinstance(pcr, dict):
+        return []
+    lines = ["## Prototype-Requirements Consistency Review", ""]
+    if isinstance(ds, dict):
+        ds_desc = str(ds.get("mode") or "")
+        if ds_desc == "generated":
+            gen = str(ds.get("generator") or "")
+            ds_desc = f"{ds_desc} ({gen}: {ds.get('mcp_server', '')})" if gen == "mcp" else f"{ds_desc} ({gen})"
+        if ds.get("reference"):
+            ds_desc = f"{ds_desc} — {ds['reference']}"
+        lines.append(f"- **Design Source**: `{ds_desc}`")
+    if isinstance(pcr, dict):
+        discs = [d for d in (pcr.get("discrepancies") or []) if isinstance(d, dict)]
+        count_note = (
+            f"{len(discs)} discrepancy item(s) confirmed & resolved"
+            if discs
+            else "0 discrepancies found"
+        )
+        lines.append(f"- **Status**: `{pcr.get('status', 'UNKNOWN')}` ({count_note}) — {pcr.get('summary', '-')}")
+        if pcr.get("checked_against"):
+            lines.append(
+                f"- **Checked Against**: {', '.join(str(x) for x in pcr['checked_against'])}"
+            )
+        if discs:
+            lines.extend([
+                "",
+                "| ID | Dimension | Requirement vs Prototype | User Confirmation | Resolution | Modified Artifacts | Status |",
+                "|---|---|---|---|---|---|---|",
+            ])
+            for d in discs:
+                ans = d.get("user_answer") or d.get("answer") or "-"
+                mods = ", ".join(f"`{m}`" for m in (d.get("modified_artifacts") or [])) or "-"
+                lines.append(
+                    f"| `{d.get('id', '-')}` | `{d.get('dimension') or '-'}` | "
+                    f"Req: {d.get('requirement_desc', '-')} / Proto: {d.get('prototype_desc', '-')} | "
+                    f"Q: {d.get('question', '-')} -> A: {ans} | "
+                    f"`{d.get('resolution', '-')}` | {mods} | `{d.get('status', '-')}` |"
+                )
+    lines.append("")
+    return lines
+
+
 def _render_change_transparency_sections(root: Path, stage_id: str, change_id: str | None) -> list[str]:
-    """Render concise reviewer transparency blocks for Stages 02, 03, 05, and 07-10."""
+    """Render concise reviewer transparency blocks for Stages 02, 03, 05, 06, and 07-10."""
     base = Path(root)
     if stage_id == "02-requirements":
         dom_path = ir_store.domain_ir_path(base)
@@ -427,7 +473,7 @@ def _render_change_transparency_sections(root: Path, stage_id: str, change_id: s
             return []
         return _render_tech_stack_transparency_section(mdoc) if isinstance(mdoc, dict) else []
 
-    if not change_id or stage_id not in ("05-feature-spec", "07-detailed-design", "08-implementation", "09-independent-verify", "10-acceptance"):
+    if not change_id or stage_id not in ("05-feature-spec", "06-ui-review", "07-detailed-design", "08-implementation", "09-independent-verify", "10-acceptance"):
         return []
     ir_path = ir_store.change_ir_path(base, change_id)
     if not ir_path.is_file():
@@ -441,6 +487,9 @@ def _render_change_transparency_sections(root: Path, stage_id: str, change_id: s
 
     if stage_id == "05-feature-spec":
         return _render_discovery_transparency_section(ch)
+
+    if stage_id == "06-ui-review":
+        return _render_prototype_consistency_section(ch)
 
     sections: list[str] = []
     if stage_id == "07-detailed-design":

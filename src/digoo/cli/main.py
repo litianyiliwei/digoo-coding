@@ -440,6 +440,9 @@ def _cmd_ci_check(args: argparse.Namespace) -> int:
                         max_pages=track_spec.max_pages,
                         max_ui_actions=track_spec.max_ui_actions,
                         has_frontend_ui=has_ui,
+                        require_prototype_consistency=(
+                            has_ui and track_spec.id == "full" and "06-ui-review" in completed
+                        ),
                     )
                     if d.severity == Severity.ERROR
                 )

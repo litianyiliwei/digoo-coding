@@ -11,8 +11,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from digoo.domain import Diagnostic, IRValidationError, Severity
-from digoo.storage.paths import validate_change_id
+from digoo.domain import Diagnostic, IRValidationError, ProjectRootError, Severity
+from digoo.storage.paths import safe_resolve_under, validate_change_id
 from digoo.storage.state_store import atomic_write_json
 
 IR_DOMAIN_REL = ".digoo/ir/domain.json"
@@ -29,6 +29,9 @@ BOUNDARY_MODES = frozenset({"TOLERANT_READER", "FAIL_FAST"})
 LAYOUT_STRATEGIES = frozenset({"footprint", "module-packages", "none"})
 PROTOTYPE_SOURCES = frozenset({"user-provided", "generated"})
 PROTOTYPE_GENERATORS = frozenset({"mcp", "html"})
+PROTO_CONSISTENCY_STATUSES = frozenset({"CONSISTENT"})
+PROTO_DISCREPANCY_RESOLUTIONS = frozenset({"UPDATE_PROTOTYPE", "UPDATE_REQUIREMENTS", "UPDATE_BOTH"})
+PROTO_DISCREPANCY_STATUSES = frozenset({"RESOLVED"})
 DEVELOPMENT_MODES = frozenset({"greenfield", "existing"})
 DISCOVERY_STATUSES = frozenset({"CONFIRMED"})
 RESEARCH_STATUSES = frozenset({"COMPLETED", "NOT_APPLICABLE"})
@@ -1518,6 +1521,381 @@ def validate_change_design_source(root: Path, change_id: str, *, required: bool 
     return validate_design_source(doc.get("design_source"), rel=rel, root=root, required=required)
 
 
+def _strip_ref_fragment(ref: str) -> str:
+    return str(ref or "").strip().replace("\\", "/").split("#", 1)[0].split("?", 1)[0]
+
+
+def _is_requirement_ir_artifact(ref: str, change_id: str | None) -> bool:
+    clean = _strip_ref_fragment(ref).rstrip("/")
+    if not clean:
+        return False
+    if clean == IR_DOMAIN_REL:
+        return True
+    if change_id:
+        return clean == f"{IR_CHANGES_DIR_REL}/{change_id}.json"
+    return clean.startswith(f"{IR_CHANGES_DIR_REL}/") and clean.endswith(".json")
+
+
+def _is_prototype_artifact(
+    ref: str,
+    change_id: str | None,
+    design_source: dict[str, Any] | None,
+    pages: list[Any] | None,
+) -> bool:
+    raw = str(ref or "").strip()
+    if not raw:
+        return False
+    if is_external_design_ref(raw):
+        return True
+    clean = _strip_ref_fragment(raw).rstrip("/")
+    if not clean:
+        return False
+    # Editing ui-audit.md alone does not count as modifying the prototype itself
+    if clean.endswith("/design/ui-audit.md") or (change_id and clean == f"changes/{change_id}/design/ui-audit.md"):
+        return False
+    if isinstance(design_source, dict):
+        ds_ref = str(design_source.get("reference") or "").strip()
+        if ds_ref and not is_external_design_ref(ds_ref):
+            ds_clean = _strip_ref_fragment(ds_ref).rstrip("/")
+            if clean == ds_clean or (ds_clean and clean.startswith(ds_clean + "/")):
+                return True
+    for p in pages or []:
+        if isinstance(p, dict):
+            pref = str(p.get("prototype_ref") or "").strip()
+            if pref and not is_external_design_ref(pref):
+                p_clean = _strip_ref_fragment(pref).rstrip("/")
+                if clean == p_clean or (p_clean and clean.startswith(p_clean + "/")):
+                    return True
+    if change_id and clean.startswith(f"changes/{change_id}/design/"):
+        return True
+    return clean.lower().endswith((".html", ".htm", ".css", ".svg", ".fig", ".sketch", ".pen"))
+
+
+def prototype_consistency_has_requirement_updates(doc: dict[str, Any] | None) -> bool:
+    """Return True when Stage 06 reconciliation resolved any discrepancy by updating requirements."""
+    if not isinstance(doc, dict):
+        return False
+    pcr = doc.get("prototype_consistency_review")
+    if not isinstance(pcr, dict):
+        return False
+    for item in pcr.get("discrepancies") or []:
+        if isinstance(item, dict) and str(item.get("resolution") or "").strip().upper() in (
+            "UPDATE_REQUIREMENTS",
+            "UPDATE_BOTH",
+        ):
+            return True
+    return False
+
+
+def validate_prototype_consistency_review(
+    review: Any,
+    *,
+    rel: str,
+    root: Path | None = None,
+    change_id: str | None = None,
+    design_source: dict[str, Any] | None = None,
+    pages: list[Any] | None = None,
+    required: bool = False,
+) -> list[Diagnostic]:
+    """Validate Stage 06 prototype-vs-requirements reconciliation and item-by-item user confirmation.
+
+    Stage 06 cannot finish until the prototype matches requirements (`status == 'CONSISTENT'`)
+    with every discrepancy confirmed one by one with the user, modified on the corresponding
+    prototype/requirements artifacts, and marked `status == 'RESOLVED'`.
+    """
+    fix_all = (
+        "After finishing the prototype, reconcile it against Stage 05 Change IR/proposal.md and Stage 02 domain "
+        "requirements. For EVERY discrepancy found, confirm it one by one with the user, modify the prototype "
+        "and/or requirements (UPDATE_PROTOTYPE | UPDATE_REQUIREMENTS + `digoo ir render` | UPDATE_BOTH), re-verify "
+        "consistency, and record prototype_consistency_review={status: 'CONSISTENT', checked_against: [...], "
+        "summary: '...', discrepancies: []} (or every discrepancy item with id, requirement_desc, prototype_desc, "
+        "question, user_answer, resolution, modified_artifacts[], status: 'RESOLVED')."
+    )
+    if review is None:
+        if required:
+            return [
+                Diagnostic(
+                    "PROTO_CONSISTENCY_MISSING",
+                    Severity.ERROR,
+                    f"Missing prototype_consistency_review in {rel}; reconcile prototype against requirements before finishing Stage 06.",
+                    path=rel,
+                    fix_hint=fix_all,
+                )
+            ]
+        return []
+    if not isinstance(review, dict):
+        return [
+            Diagnostic(
+                "PROTO_CONSISTENCY_FORMAT",
+                Severity.ERROR,
+                f"prototype_consistency_review must be a JSON object in {rel}.",
+                path=rel,
+                fix_hint=fix_all,
+            )
+        ]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(review)
+    if hit:
+        diags.append(
+            Diagnostic(
+                "IR_PLACEHOLDER",
+                Severity.ERROR,
+                f"Unresolved placeholder {hit!r} in prototype_consistency_review",
+                path=rel,
+            )
+        )
+
+    status = str(review.get("status") or "").strip().upper()
+    if status not in PROTO_CONSISTENCY_STATUSES:
+        diags.append(
+            Diagnostic(
+                "PROTO_CONSISTENCY_NOT_CONSISTENT",
+                Severity.ERROR,
+                f"prototype_consistency_review.status must be 'CONSISTENT' before closing Stage 06 (got {review.get('status')!r}).",
+                path=rel,
+                fix_hint=(
+                    "Confirm every prototype-vs-requirements discrepancy one by one with the user, modify the "
+                    "prototype and/or requirements until aligned, re-verify, and set status='CONSISTENT'."
+                ),
+            )
+        )
+
+    if not str(review.get("summary") or "").strip():
+        diags.append(
+            Diagnostic(
+                "PROTO_CONSISTENCY_SUMMARY_MISSING",
+                Severity.ERROR,
+                "prototype_consistency_review.summary must summarize the prototype-vs-requirements reconciliation result.",
+                path=rel,
+                fix_hint=fix_all,
+            )
+        )
+
+    checked_against = review.get("checked_against")
+    if not isinstance(checked_against, list) or not checked_against or not all(
+        isinstance(x, str) and x.strip() for x in checked_against
+    ):
+        diags.append(
+            Diagnostic(
+                "PROTO_CONSISTENCY_SOURCES_MISSING",
+                Severity.ERROR,
+                "prototype_consistency_review.checked_against must list at least one requirement source compared against the prototype.",
+                path=rel,
+                fix_hint="List checked requirement sources (e.g. ['.digoo/ir/changes/<cid>.json', 'changes/<cid>/proposal.md', '.digoo/ir/domain.json']).",
+            )
+        )
+
+    if "checked_dimensions" in review and review["checked_dimensions"] is not None:
+        dims = review["checked_dimensions"]
+        if not isinstance(dims, list) or not all(isinstance(x, str) and x.strip() for x in dims):
+            diags.append(
+                Diagnostic(
+                    "PROTO_CONSISTENCY_FIELD_INVALID",
+                    Severity.ERROR,
+                    "prototype_consistency_review.checked_dimensions must be a list of non-empty strings when provided.",
+                    path=rel,
+                )
+            )
+
+    discrepancies = review.get("discrepancies")
+    if not isinstance(discrepancies, list):
+        diags.append(
+            Diagnostic(
+                "PROTO_CONSISTENCY_DISCREPANCIES_INVALID",
+                Severity.ERROR,
+                "prototype_consistency_review.discrepancies must be a list ([] when no inconsistencies were found).",
+                path=rel,
+                fix_hint=fix_all,
+            )
+        )
+        return diags
+
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(discrepancies, start=1):
+        if not isinstance(item, dict):
+            diags.append(
+                Diagnostic(
+                    "PROTO_DISCREPANCY_FORMAT",
+                    Severity.ERROR,
+                    f"prototype_consistency_review.discrepancies[{idx}] must be a JSON object.",
+                    path=rel,
+                )
+            )
+            continue
+
+        did = str(item.get("id") or "").strip()
+        label = did or f"#{idx}"
+        if not did or did in seen_ids:
+            diags.append(
+                Diagnostic(
+                    "PROTO_DISCREPANCY_ID",
+                    Severity.ERROR,
+                    f"Invalid or duplicate discrepancy id {did!r} in prototype_consistency_review.discrepancies[{idx}].",
+                    path=rel,
+                )
+            )
+        if did:
+            seen_ids.add(did)
+
+        for opt_key in ("dimension", "requirement_ref", "prototype_ref"):
+            if opt_key in item and item[opt_key] is not None:
+                if not isinstance(item[opt_key], str) or not item[opt_key].strip():
+                    diags.append(
+                        Diagnostic(
+                            "PROTO_DISCREPANCY_FIELD_INVALID",
+                            Severity.ERROR,
+                            f"discrepancy {label} field '{opt_key}' must be a non-empty string when provided.",
+                            path=rel,
+                        )
+                    )
+
+        req_desc = str(item.get("requirement_desc") or "").strip()
+        proto_desc = str(item.get("prototype_desc") or "").strip()
+        if not req_desc or not proto_desc:
+            diags.append(
+                Diagnostic(
+                    "PROTO_DISCREPANCY_DESC_MISSING",
+                    Severity.ERROR,
+                    f"discrepancy {label} requires non-empty requirement_desc and prototype_desc stating both sides of the mismatch.",
+                    path=rel,
+                )
+            )
+
+        question = str(item.get("question") or "").strip()
+        user_answer = str(item.get("user_answer") or item.get("answer") or "").strip()
+        if not question or not user_answer:
+            diags.append(
+                Diagnostic(
+                    "PROTO_DISCREPANCY_UNCONFIRMED",
+                    Severity.ERROR,
+                    f"discrepancy {label} must record both question and user_answer confirming this item individually with the user.",
+                    path=rel,
+                    fix_hint="Ask the user about each discrepancy item one by one and record the exact question and user_answer.",
+                )
+            )
+
+        resolution = str(item.get("resolution") or "").strip().upper()
+        if resolution not in PROTO_DISCREPANCY_RESOLUTIONS:
+            diags.append(
+                Diagnostic(
+                    "PROTO_DISCREPANCY_RESOLUTION_INVALID",
+                    Severity.ERROR,
+                    f"discrepancy {label} has invalid resolution {item.get('resolution')!r}; expected UPDATE_PROTOTYPE, UPDATE_REQUIREMENTS, or UPDATE_BOTH.",
+                    path=rel,
+                    fix_hint="Discrepancies cannot be waived or deferred; resolve each item by updating prototype, requirements, or both until consistent.",
+                )
+            )
+
+        d_status = str(item.get("status") or "").strip().upper()
+        if d_status not in PROTO_DISCREPANCY_STATUSES:
+            diags.append(
+                Diagnostic(
+                    "PROTO_DISCREPANCY_UNRESOLVED",
+                    Severity.ERROR,
+                    f"discrepancy {label} is not resolved (status={item.get('status')!r}); all discrepancies must be RESOLVED before closing Stage 06.",
+                    path=rel,
+                    fix_hint="Confirm with the user, apply the modification to prototype/requirements, re-verify consistency, and set status='RESOLVED'.",
+                )
+            )
+
+        mod_arts = item.get("modified_artifacts")
+        if not isinstance(mod_arts, list) or not mod_arts or not all(
+            isinstance(x, str) and x.strip() for x in mod_arts
+        ):
+            diags.append(
+                Diagnostic(
+                    "PROTO_DISCREPANCY_ARTIFACTS_MISSING",
+                    Severity.ERROR,
+                    f"discrepancy {label} requires non-empty modified_artifacts[] listing the files or design URIs updated to resolve the mismatch.",
+                    path=rel,
+                )
+            )
+            continue
+
+        cleaned_arts = [str(x).strip() for x in mod_arts]
+        if root is not None:
+            for art in cleaned_arts:
+                if is_external_design_ref(art):
+                    continue
+                target_part = _strip_ref_fragment(art)
+                if not target_part:
+                    continue
+                try:
+                    full_p, _ = safe_resolve_under(root, target_part)
+                except ProjectRootError as exc:
+                    diags.append(
+                        Diagnostic(
+                            "PROTO_DISCREPANCY_ARTIFACT_UNSAFE",
+                            Severity.ERROR,
+                            f"discrepancy {label} modified_artifacts path {art!r} escapes project root: {exc}",
+                            path=rel,
+                        )
+                    )
+                    continue
+                if not full_p.exists():
+                    diags.append(
+                        Diagnostic(
+                            "PROTO_DISCREPANCY_ARTIFACT_NOT_FOUND",
+                            Severity.ERROR,
+                            f"discrepancy {label} modified_artifacts path does not exist: {art!r}.",
+                            path=rel,
+                            fix_hint="Apply the agreed modification to disk and list the real modified path or external design URI.",
+                        )
+                    )
+
+        if resolution in ("UPDATE_PROTOTYPE", "UPDATE_BOTH"):
+            if not any(_is_prototype_artifact(a, change_id, design_source, pages) for a in cleaned_arts):
+                diags.append(
+                    Diagnostic(
+                        "PROTO_DISCREPANCY_PROTO_ARTIFACT_MISSING",
+                        Severity.ERROR,
+                        f"discrepancy {label} has resolution={resolution!r} but modified_artifacts[] does not include any prototype file or design URI (ui-audit.md alone is insufficient).",
+                        path=rel,
+                        fix_hint="Update the actual prototype file/design URI and list it in modified_artifacts[].",
+                    )
+                )
+
+        if resolution in ("UPDATE_REQUIREMENTS", "UPDATE_BOTH"):
+            if not any(_is_requirement_ir_artifact(a, change_id) for a in cleaned_arts):
+                ir_hint = f"{IR_CHANGES_DIR_REL}/{change_id}.json" if change_id else ".digoo/ir/changes/<cid>.json"
+                diags.append(
+                    Diagnostic(
+                        "PROTO_DISCREPANCY_REQ_ARTIFACT_MISSING",
+                        Severity.ERROR,
+                        f"discrepancy {label} has resolution={resolution!r} but modified_artifacts[] does not include Canonical requirements IR ({ir_hint} or {IR_DOMAIN_REL}).",
+                        path=rel,
+                        fix_hint=f"Update {ir_hint} (and run `digoo ir render` to sync proposal.md), then include {ir_hint} in modified_artifacts[].",
+                    )
+                )
+
+    return diags
+
+
+def validate_change_prototype_consistency(root: Path, change_id: str, *, required: bool = False) -> list[Diagnostic]:
+    """Load Change IR and validate its Stage 06 `prototype_consistency_review` block."""
+    cid = validate_change_id(change_id)
+    path = change_ir_path(root, cid)
+    rel = f"{IR_CHANGES_DIR_REL}/{cid}.json"
+    if not path.is_file():
+        if required:
+            return [Diagnostic("IR_CHANGE_MISSING", Severity.ERROR, f"Missing Change IR: {rel}", path=rel)]
+        return []
+    try:
+        doc = _load_json_dict(path)
+    except IRValidationError as exc:
+        return [Diagnostic("IR_CHANGE_PARSE", Severity.ERROR, str(exc), path=rel)]
+    return validate_prototype_consistency_review(
+        doc.get("prototype_consistency_review"),
+        rel=rel,
+        root=root,
+        change_id=cid,
+        design_source=doc.get("design_source") if isinstance(doc.get("design_source"), dict) else None,
+        pages=doc.get("pages") if isinstance(doc.get("pages"), list) else None,
+        required=required,
+    )
+
+
 def validate_ui_actions(root: Path, change_id: str, *, track: str | None = None) -> list[Diagnostic]:
     """Validate Stage 07 frontend UI pages, ui_actions, lifecycle init, query param coverage, and cross-references."""
     cid = validate_change_id(change_id)
@@ -2165,6 +2543,7 @@ def validate_change_ir(
     max_ui_actions: int = 0,
     has_frontend_ui: bool = False,
     check_ui: bool = True,
+    require_prototype_consistency: bool = False,
 ) -> list[Diagnostic]:
     """Validate `.digoo/ir/changes/<change-id>.json` for Stage 05 (`requirements`) or Stage 07 (`design`)."""
     cid = validate_change_id(change_id)
@@ -2393,6 +2772,18 @@ def validate_change_ir(
         diags.extend(validate_design_source(doc.get("design_source"), rel=rel, root=root, required=False))
 
     if phase == "design":
+        if require_prototype_consistency or doc.get("prototype_consistency_review") is not None:
+            diags.extend(
+                validate_prototype_consistency_review(
+                    doc.get("prototype_consistency_review"),
+                    rel=rel,
+                    root=root,
+                    change_id=cid,
+                    design_source=doc.get("design_source") if isinstance(doc.get("design_source"), dict) else None,
+                    pages=doc.get("pages") if isinstance(doc.get("pages"), list) else None,
+                    required=require_prototype_consistency,
+                )
+            )
         # Shared-contract evolution check (writers/readers + Tolerant Reader vs Fail-Fast boundary)
         for sci in doc.get("shared_contract_impacts") or []:
             if not isinstance(sci, dict):
@@ -2696,6 +3087,11 @@ def query_ir_by_ids(root: Path, ids: list[str], *, change_id: str | None = None)
             for item in ch.get(bucket) or []:
                 if isinstance(item, dict) and item.get("id"):
                     index[str(item["id"])] = {"source": src, "kind": bucket, "item": item}
+        pcr = ch.get("prototype_consistency_review")
+        if isinstance(pcr, dict):
+            for item in pcr.get("discrepancies") or []:
+                if isinstance(item, dict) and item.get("id"):
+                    index[str(item["id"])] = {"source": src, "kind": "prototype_discrepancies", "item": item}
 
     for key in sorted(wanted):
         if key in index:
@@ -3009,6 +3405,30 @@ def render_markdown_views(root: Path, *, change_id: str | None = None, respect_g
             if ds.get("reference"):
                 ds_desc = f"{ds_desc} — {ds['reference']}"
             des_lines.append(f"- **Design Source**: `{ds_desc}`")
+        if isinstance(ch.get("prototype_consistency_review"), dict):
+            pcr = ch["prototype_consistency_review"]
+            pcr_discs = [d for d in (pcr.get("discrepancies") or []) if isinstance(d, dict)]
+            des_lines.append(
+                f"- **Prototype-Requirements Consistency**: `{pcr.get('status', 'UNKNOWN')}` "
+                f"({len(pcr_discs)} discrepancy item(s) resolved) — {pcr.get('summary', '-')}"
+            )
+            if pcr_discs:
+                des_lines.extend([
+                    "",
+                    "### Prototype-Requirements Reconciliation Log",
+                    "",
+                    "| ID | Dimension | Requirement vs Prototype | User Confirmation | Resolution | Modified Artifacts | Status |",
+                    "|---|---|---|---|---|---|---|",
+                ])
+                for d in pcr_discs:
+                    ans = d.get("user_answer") or d.get("answer") or "-"
+                    mods = ", ".join(f"`{m}`" for m in (d.get("modified_artifacts") or [])) or "-"
+                    des_lines.append(
+                        f"| `{d.get('id', '-')}` | `{d.get('dimension') or '-'}` | "
+                        f"Req: {d.get('requirement_desc', '-')} / Proto: {d.get('prototype_desc', '-')} | "
+                        f"Q: {d.get('question', '-')} -> A: {ans} | "
+                        f"`{d.get('resolution', '-')}` | {mods} | `{d.get('status', '-')}` |"
+                    )
         pages_list = [p for p in (ch.get("pages") or []) if isinstance(p, dict) and p.get("id")]
         if pages_list:
             des_lines.extend([

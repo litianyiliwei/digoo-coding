@@ -168,6 +168,19 @@ def sample_roadmap_ir() -> dict[str, Any]:
     }
 
 
+def sample_prototype_consistency_review(change_id: str = "order-crud") -> dict[str, Any]:
+    return {
+        "status": "CONSISTENT",
+        "checked_against": [
+            f".digoo/ir/changes/{change_id}.json",
+            f"changes/{change_id}/proposal.md",
+            ".digoo/ir/domain.json",
+        ],
+        "summary": "Reconciled prototype against Stage 05/02 requirements across flows, fields, rules, states, and ACs; zero discrepancies remain.",
+        "discrepancies": [],
+    }
+
+
 def sample_change_ir(
     change_id: str = "order-crud",
     *,
@@ -175,7 +188,7 @@ def sample_change_ir(
     has_api: bool = False,
 ) -> dict[str, Any]:
     has_ui = has_frontend_ui
-    return {
+    doc: dict[str, Any] = {
         "change_id": change_id,
         "title": "Order CRUD",
         "track": "full",
@@ -285,3 +298,6 @@ def sample_change_ir(
             }
         ],
     }
+    if has_ui:
+        doc["prototype_consistency_review"] = sample_prototype_consistency_review(change_id)
+    return doc

@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.9.0 — 2026-12-30
+
+### Added
+
+- **Stage 06 Prototype-vs-Requirements Consistency Gate (`prototype_consistency_review`)** — Added `.digoo/ir/domain.json`, `docs/product/requirements.md` (`full` track), and `external:prototype-consistency-confirmation` inputs plus reconciliation guidance to `06-ui-review` in `workflow.spec.json`; added `validate_prototype_consistency_review()` / `validate_change_prototype_consistency()` in `ir_store.py` requiring `status: "CONSISTENT"`, `summary`, `checked_against[]`, and `discrepancies[]` (`[]` when clean, or every discrepancy with unique `id`, `requirement_desc`, `prototype_desc`, item-by-item `question`/`user_answer`, `resolution` in `UPDATE_PROTOTYPE | UPDATE_REQUIREMENTS | UPDATE_BOTH` with no waive/defer bypass, existing direction-checked `modified_artifacts[]`, and `status: "RESOLVED"`).
+- **Stage 06/07/CI Enforcement & Sync Checks (`builtin_gates.py`, `cli/main.py`)** — Enforced `prototype_consistency_review` as blocking in Stage 06 `ui-design-audit` when `has_frontend_ui=true`, re-validating Stage 05 Change IR and detecting stale `proposal.md` (including updated AC descriptions, `PROTO_CONSISTENCY_PROPOSAL_STALE`) whenever requirements were modified; enforced `prototype_consistency_review` as a safety-net check in Stage 07 `change-contract` and `digoo ci-check` on `full`-track UI Changes (after Stage 06 completion).
+- **Preflight Warning, Rendering, IR Query & Assets (`context.py`, `handoff.py`, `ir_store.py`, `architect-analyst/SKILL.md`, `rules_zh.md`, `rules_en.md`)** — Surfaced Stage 06 `preflight_warning` listing unresolved discrepancy IDs until `CONSISTENT`, rendered `## Prototype-Requirements Consistency Review` in Stage 06 handoff reports and `### Prototype-Requirements Reconciliation Log` in `design.md`, enabled `digoo ir query` slicing by discrepancy ID, and synced `architect-analyst/SKILL.md` and bilingual rules.
+- **Tests** — Added `tests/test_stage06_prototype_consistency.py` and updated `tests/conftest.py` (`118 passed`, `25` registered gates, `io_closure: OK`).
+
 ## 4.8.1 — 2026-12-30
 
 ### Fixed & Hardened

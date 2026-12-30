@@ -527,6 +527,38 @@ def build_stage_context(
                 f"`digoo workflow set-design-source --change-id {cid_hint} --mode {mode} "
                 "--reference <path-or-uri>` (plus --generator/--mcp-server when mode=generated)."
             )
+        else:
+            pcr_raw = cidoc.get("prototype_consistency_review") if isinstance(cidoc, dict) else None
+            pcr_errs = ir_store.validate_prototype_consistency_review(
+                pcr_raw,
+                rel=f"{ir_store.IR_CHANGES_DIR_REL}/{cid_hint}.json",
+                root=base,
+                change_id=change_id,
+                design_source=ds,
+                pages=cidoc.get("pages") if isinstance(cidoc, dict) and isinstance(cidoc.get("pages"), list) else None,
+                required=True,
+            )
+            if pcr_errs:
+                open_ids: list[str] = []
+                if isinstance(pcr_raw, dict) and isinstance(pcr_raw.get("discrepancies"), list):
+                    for idx, item in enumerate(pcr_raw["discrepancies"], start=1):
+                        if not isinstance(item, dict):
+                            continue
+                        st_val = str(item.get("status") or "").strip().upper()
+                        ans_val = str(item.get("user_answer") or item.get("answer") or "").strip()
+                        if st_val != "RESOLVED" or not ans_val:
+                            open_ids.append(str(item.get("id") or f"#{idx}"))
+                open_hint = f" Unresolved discrepancy item(s): {', '.join(open_ids)}." if open_ids else ""
+                bundle["preflight_warning"] = (
+                    "Stage 06 prototype-vs-requirements reconciliation is INCOMPLETE before closing Stage 06:"
+                    f"{open_hint} Compare the finished prototype against Stage 05 Change IR/proposal.md and Stage 02 "
+                    "domain requirements; for EVERY discrepancy found, confirm it ONE BY ONE with the user (never "
+                    "guess, waive, or defer to Stage 07/08), modify the prototype and/or requirements "
+                    "(`UPDATE_PROTOTYPE`, `UPDATE_REQUIREMENTS` + `digoo ir render`, or `UPDATE_BOTH`), re-verify "
+                    "until completely consistent, and record `prototype_consistency_review` (`status='CONSISTENT'`, "
+                    "`checked_against[]`, `summary`, `discrepancies[]` with every item `status='RESOLVED'`) in "
+                    f"`{ir_store.IR_CHANGES_DIR_REL}/{cid_hint}.json`."
+                )
 
     if stage.code == "07" and change_id:
         ch_path = ir_store.change_ir_path(base, change_id)

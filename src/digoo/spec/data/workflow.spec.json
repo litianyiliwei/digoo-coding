@@ -349,7 +349,15 @@
       "risk_level": "high",
       "inputs": [
         { "path": ".digoo/ir/changes/<change-id>.json" },
-        { "path": "changes/<change-id>/proposal.md" }
+        { "path": "changes/<change-id>/proposal.md" },
+        { "path": ".digoo/ir/domain.json", "tracks": ["full"] },
+        { "path": "docs/product/requirements.md", "required": false, "tracks": ["full"] },
+        {
+          "path": "external:prototype-consistency-confirmation",
+          "source": "external",
+          "when": "has_frontend_ui",
+          "description": "Item-by-item user confirmation and modification decisions for every prototype-vs-requirements discrepancy before closing Stage 06"
+        }
       ],
       "artifacts": [
         {
@@ -380,7 +388,8 @@
       "guidance": [
         "Check whether this Change involves frontend page development (clarified in Stage 05 requirements): if yes, execute Stage 06; otherwise Stage 06 completes/skips directly to Stage 07.",
         "Explicitly ask the user whether the prototype is user-provided (`user-provided`) or generated (`generated`); if generated, continue asking whether to use an MCP tool (and which MCP server) or HTML generation, then record mode + generator/mcp_server + concrete `reference` (local path, URL, or design frame ID) via `digoo workflow set-design-source`.",
-        "Record design source provenance, concrete prototype reference, and 6-dimension consistency verdict without requiring screenshots as evidence. For multi-page or large (>500-line) HTML prototypes, prefer splitting into one HTML file per page under `changes/<change-id>/design/prototype/` (with shared `styles.css` and `index.html` as `design_source.reference`, plus per-page `pages[].prototype_ref`)."
+        "After the prototype is finished, reconcile it thoroughly against Stage 05 Change IR/proposal.md and Stage 02 domain requirements (flows, roles, pages/actions, data fields, business rules, states/edge cases, ACs). If ANY inconsistency exists, confirm EACH discrepancy one by one with the user (never guess, waive, or defer to Stage 07/08), modify the prototype and/or requirements (`UPDATE_PROTOTYPE`, `UPDATE_REQUIREMENTS` + `digoo ir render`, or `UPDATE_BOTH`), and re-verify until completely consistent.",
+        "Record the reconciliation in `.digoo/ir/changes/<change-id>.json` `prototype_consistency_review` (`status='CONSISTENT'`, `checked_against[]`, `summary`, `discrepancies[]` with every item having `id`, `requirement_desc`, `prototype_desc`, `question`, `user_answer`, `resolution`, `modified_artifacts[]`, `status='RESOLVED'`); Stage 06 cannot finish until consistent. For multi-page or large (>500-line) HTML prototypes, prefer splitting into one HTML file per page under `changes/<change-id>/design/prototype/` (with shared `styles.css` and `index.html` as `design_source.reference`, plus per-page `pages[].prototype_ref`)."
       ]
     },
     {

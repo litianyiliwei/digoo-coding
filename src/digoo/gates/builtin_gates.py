@@ -223,19 +223,68 @@ def gate_ui_design_audit(ctx: RunContext) -> list[Diagnostic]:
         if ctx.has_frontend_ui is not None
         else ir_store.change_has_frontend_ui(ctx.root, ctx.change_id)
     )
-    diags.extend(
-        ir_store.validate_change_design_source(
-            ctx.root,
-            ctx.change_id,
-            required=has_ui,
-        )
+    ds_diags = ir_store.validate_change_design_source(
+        ctx.root,
+        ctx.change_id,
+        required=has_ui,
     )
-    # Warn when a single-file local prototype HTML exceeds context-friendly size thresholds
+    diags.extend(ds_diags)
+    if not any(d.code in ("IR_CHANGE_MISSING", "IR_CHANGE_PARSE") for d in ds_diags):
+        diags.extend(
+            ir_store.validate_change_prototype_consistency(
+                ctx.root,
+                ctx.change_id,
+                required=has_ui,
+            )
+        )
     ir_path = ir_store.change_ir_path(ctx.root, ctx.change_id)
     if has_ui and ir_path.is_file():
         try:
             ch_doc = json.loads(ir_path.read_text(encoding="utf-8"))
-            ds = ch_doc.get("design_source") if isinstance(ch_doc, dict) else None
+        except Exception:
+            ch_doc = None
+        if isinstance(ch_doc, dict):
+            # When discrepancies were resolved by updating requirements, re-validate Stage 05 Change IR
+            # requirements integrity and ensure proposal.md (if present) stays in sync.
+            if ir_store.prototype_consistency_has_requirement_updates(ch_doc):
+                track_spec = load_workflow_spec().track(ctx.track)
+                seen_diag_keys = {(d.code, d.message) for d in diags}
+                for rd in ir_store.validate_change_ir(
+                    ctx.root,
+                    ctx.change_id,
+                    phase="requirements",
+                    ac_budget=track_spec.ac_budget,
+                    max_pages=track_spec.max_pages,
+                    max_ui_actions=track_spec.max_ui_actions,
+                ):
+                    if (rd.code, rd.message) not in seen_diag_keys:
+                        diags.append(rd)
+                        seen_diag_keys.add((rd.code, rd.message))
+                prop_rel = f"changes/{ctx.change_id}/proposal.md"
+                prop_path = ctx.root / prop_rel
+                if prop_path.is_file():
+                    diags.extend(_check_no_placeholders(prop_path, prop_rel))
+                    prop_text = prop_path.read_text(encoding="utf-8", errors="replace")
+                    stale_acs: list[str] = []
+                    for ac in ch_doc.get("acceptance_criteria") or []:
+                        if not isinstance(ac, dict):
+                            continue
+                        aid = str(ac.get("id") or "").strip()
+                        adesc = str(ac.get("description") or "").strip()
+                        if aid and (aid not in prop_text or (adesc and adesc not in prop_text)):
+                            stale_acs.append(aid)
+                    if stale_acs:
+                        diags.append(
+                            Diagnostic(
+                                "PROTO_CONSISTENCY_PROPOSAL_STALE",
+                                Severity.ERROR,
+                                f"{prop_rel} is out of sync with updated Change IR requirements (stale/missing AC(s): {', '.join(stale_acs)}).",
+                                path=prop_rel,
+                                fix_hint=f"Run `digoo ir render --change-id {ctx.change_id}` to sync proposal.md after updating Change IR.",
+                            )
+                        )
+            # Warn when a single-file local prototype HTML exceeds context-friendly size thresholds
+            ds = ch_doc.get("design_source")
             ref = str((ds or {}).get("reference") or "").strip() if isinstance(ds, dict) else ""
             if ref and not ir_store.is_external_design_ref(ref):
                 local_ref = ref.split("#", 1)[0].split("?", 1)[0]
@@ -262,8 +311,6 @@ def gate_ui_design_audit(ctx: RunContext) -> list[Diagnostic]:
                                 ),
                             )
                         )
-        except Exception:
-            pass
     return diags
 
 
@@ -286,6 +333,7 @@ def gate_change_contract(ctx: RunContext) -> list[Diagnostic]:
         max_ui_actions=track_spec.max_ui_actions,
         has_frontend_ui=has_ui,
         check_ui=False,
+        require_prototype_consistency=(has_ui and ctx.track == "full"),
     )
     if has_ui and ctx.track == "full":
         diags.extend(ir_store.validate_change_design_source(ctx.root, ctx.change_id, required=True))
