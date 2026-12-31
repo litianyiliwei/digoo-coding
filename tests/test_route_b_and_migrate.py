@@ -52,7 +52,7 @@ def test_external_inputs_surface_cleanly_in_stage_context(tmp_path: Path) -> Non
     assert {i["path"] for i in ext_items} == {"external:business-materials", "external:reference-sources"}
     assert all(i["exists"] is None for i in ext_items)
     rendered = ctx_engine.format_stage_context_text(b02)
-    assert "[external] external:business-materials" in rendered
+    assert "[external|req] external:business-materials" in rendered
 
 
 def test_migrate_from_v3_single_and_split_is_non_destructive(tmp_path: Path) -> None:

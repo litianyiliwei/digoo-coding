@@ -65,7 +65,7 @@ def test_workflow_spec_declares_stage06_reconciliation_inputs_and_guidance() -> 
     assert ".digoo/ir/domain.json" in input_paths
     assert "docs/product/requirements.md" in input_paths
     assert "external:prototype-consistency-confirmation" in input_paths
-    assert any("one by one" in g.lower() for g in s06.guidance)
+    assert any("grouped numbered checklist" in g.lower() for g in s06.guidance)
     assert any("prototype_consistency_review" in g for g in s06.guidance)
     assert spec.validate_io_closure() == []
 
@@ -260,7 +260,7 @@ def test_stage06_blocks_finish_until_discrepancies_confirmed_modified_and_consis
     #    and finish_stage("06") is blocked!
     ctx06_before = ctx_engine.build_stage_context(tmp_path, "06", change_id=cid)
     assert "prototype_consistency_review" in ctx06_before["preflight_warning"]
-    assert "ONE BY ONE" in ctx06_before["preflight_warning"]
+    assert "grouped numbered checklist" in ctx06_before["preflight_warning"]
     with pytest.raises(TransitionError, match="ui-design-audit"):
         dag.finish_stage(tmp_path, "06", change_id=cid, summary="Try closing before checking consistency")
 

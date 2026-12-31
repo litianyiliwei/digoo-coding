@@ -8,6 +8,7 @@
       "max_pages": 6,
       "max_ui_actions": 25,
       "max_changed_files": 35,
+      "approval_policy": "standard",
       "project_stages": [
         "01-bootstrap",
         "02-requirements",
@@ -30,6 +31,7 @@
       "max_pages": 4,
       "max_ui_actions": 15,
       "max_changed_files": 25,
+      "approval_policy": "standard",
       "project_stages": [
         "01-bootstrap",
         "03-architecture"
@@ -49,6 +51,7 @@
       "max_pages": 2,
       "max_ui_actions": 8,
       "max_changed_files": 12,
+      "approval_policy": "standard",
       "project_stages": [
         "01-bootstrap"
       ],
@@ -178,6 +181,7 @@
       "risk_level": "high",
       "session_boundary": "fresh_recommended",
       "inputs": [
+        { "path": "AGENTS.md", "tracks": ["standard"] },
         { "path": "docs/project/toolchain-report.md" },
         { "path": ".digoo/ir/domain.json", "tracks": ["full"] },
         { "path": "docs/product/requirements.md", "tracks": ["full"], "priority": "view" },
@@ -204,7 +208,7 @@
           "path": "docs/architecture/baseline-manifest.json",
           "required": true,
           "kind": "contract",
-          "description": "Frozen baseline manifest recording confirmed development_mode (with codebase_understanding when existing), tech_stack_selection, external_interfaces_review, stacks, and constraint hashes (frozen after Stage 03 approval; mutate only via amend-baseline)"
+          "description": "Frozen baseline manifest recording confirmed development_mode (with codebase_understanding when existing), tech_stack_selection, external_interfaces_review, optional cross_cutting[] conventions, stacks, and constraint hashes (frozen after Stage 03 approval; mutate only via amend-baseline)"
         },
         {
           "path": "docs/architecture/architecture.md",
@@ -241,7 +245,7 @@
       ],
       "guidance": [
         "Align `development_mode` (`greenfield`|`existing`; inspect codebase first for `codebase_understanding` when `existing`), `tech_stack_selection` (inspect manifests + `toolchain-report.md` into `existing_stack[]` first), and `external_interfaces_review` (`CONFIRMED`|`NONE`|`DEFERRED_TO_STAGE_07`) in one packed conversation.",
-        "Freeze architecture boundaries, stacks, and shared DO/DF ownership (Tolerant Reader vs Fail-Fast) in `architecture.md` and `baseline-manifest.json`.",
+        "Freeze architecture boundaries, stacks, shared DO/DF ownership (Tolerant Reader vs Fail-Fast), and optional structured `cross_cutting[]` conventions (`id`, `kind`, `policy`, `applies_to`, `enforcement`, `anchor`) in `architecture.md` and `baseline-manifest.json`.",
         "Configure stack test/component/e2e/smoke commands in `quality-gates.json` when automated verification applies."
       ]
     },
@@ -280,7 +284,7 @@
         { "gate_id": "ir-roadmap" }
       ],
       "guidance": [
-        "Slice domain goals into cohesive Changes (2-5 per milestone, AC budget <= 30) with an acyclic dependency DAG.",
+        "Slice domain goals into cohesive Changes (2-5 per milestone; AC budget per Change track: full<=30, standard<=20, micro<=8) with an acyclic dependency DAG.",
         "Run `digoo ir render` to sync `docs/product/roadmap.md` from `.digoo/ir/roadmap.json`."
       ]
     },
@@ -318,7 +322,7 @@
           "ir_backed": true,
           "mutable_by_design": true,
           "kind": "ir",
-          "description": "Structured Change contract IR (requirements_discovery, competitor_research, acceptance criteria, DO ops, target platforms, pages, UI actions, field mappings, slice, test cases)"
+          "description": "Requirements-phase Change IR (requirements_discovery, competitor_research, has_frontend_ui, has_api, target_platforms, acceptance_criteria, data_object_refs/business_rule_refs, baseline_impact, optional design_source intent; pages/controls/ui_actions/slice/test_cases belong to Stage 07)"
         },
         {
           "path": "changes/<change-id>/proposal.md",
@@ -357,7 +361,7 @@
           "path": "external:prototype-consistency-confirmation",
           "source": "external",
           "when": "has_frontend_ui",
-          "description": "Item-by-item user confirmation and modification decisions for every prototype-vs-requirements discrepancy"
+          "description": "Grouped user confirmation and per-item modification decisions for every prototype-vs-requirements discrepancy"
         }
       ],
       "artifacts": [
@@ -392,7 +396,7 @@
           "when": "has_frontend_ui"
         },
         {
-          "text": "Reconcile finished prototype against Stage 05/02 requirements; confirm EVERY discrepancy one by one with the user, update prototype and/or requirements (`UPDATE_PROTOTYPE`|`UPDATE_REQUIREMENTS`+`digoo ir render`|`UPDATE_BOTH`, never waive/defer), and record `prototype_consistency_review` (`status='CONSISTENT'`, all items `RESOLVED`).",
+          "text": "Reconcile finished prototype against Stage 05/02 requirements; present discrepancies as a grouped numbered checklist for user confirmation (recording each item individually in IR), update prototype and/or requirements (`UPDATE_PROTOTYPE`|`UPDATE_REQUIREMENTS`+`digoo ir render`|`UPDATE_BOTH`, never waive/defer), and record `prototype_consistency_review` (`status='CONSISTENT'`, all items `RESOLVED`).",
           "when": "has_frontend_ui"
         },
         {
@@ -419,7 +423,8 @@
           "path": "changes/<change-id>/design/ui-audit.md",
           "required": false,
           "when": "has_frontend_ui",
-          "tracks": ["full"]
+          "tracks": ["full"],
+          "priority": "view"
         },
         {
           "path": ".digoo/ir/governance.json",
@@ -490,7 +495,7 @@
           "text": "Declare `pages[]` (`component_path`, `prototype_ref`, `controls[]`/`non_ui_params[]`), lifecycle + `operation_sequence[]` `ui_actions[]` (never bundle 3+ controls or silently split prototype UX; record approved `ux_deviations[]`), and `user_journeys[]` bound to positive `component`/`e2e` `test_cases[]`.",
           "when": "has_frontend_ui"
         },
-        "Declare `slice.owned`/`slice.integration`, repo-wide `shared_contract_impacts[]`, `constraint_bindings[]`, and AC-covering `test_cases[]`, then run `digoo ir render`."
+        "Declare `slice.owned`/`slice.integration`, repo-wide `shared_contract_impacts[]`, scope-matched `constraint_bindings[]`, anchor applicable `cross_cutting[]` conventions into contracts, and AC-covering `test_cases[]`, then run `digoo ir render`."
       ]
     },
     {
@@ -672,7 +677,7 @@
           "path": "changes/<change-id>/evidence/independent-verification.json",
           "required": true,
           "kind": "evidence",
-          "description": "Machine-checkable independent review & real-environment verification verdict (reviewer != builder, diff_sha256 match, test_runs PASS, tc_results[] required when frontend UI declares component/e2e test_cases, verification_env with used_stubs=false and no NOT_APPLICABLE bypass on full/standard, external_interface_checks[] for declared external_interfaces[], journey_checks[] for frontend UI)"
+          "description": "Structured Stage 09 independent review & real-env verification evidence (scaffolded by `prepare-verifier-evidence`; reviewer != builder, pinned diff_sha256, real `verification_env`, `test_runs`, `tc_results`, `journey_checks`)"
         },
         {
           "path": ".digoo/state/receipts/<change-id>/independent-test-receipt.json",
@@ -685,7 +690,7 @@
           "path": "changes/<change-id>/evidence/independent-verification.md",
           "required": true,
           "kind": "view",
-          "description": "Concise independent review & verification summary report"
+          "description": "Auto-rendered independent review & verification summary report (synthesized from independent-verification.json during finish-stage if omitted)"
         },
         {
           "path": "changes/<change-id>/evidence/visual-check.json",
@@ -746,7 +751,7 @@
       "dependencies": ["09-independent-verify"],
       "human_approval_required": true,
       "risk_level": "high",
-      "session_boundary": "fresh_recommended",
+      "session_boundary": "continue",
       "inputs": [
         { "path": "changes/<change-id>/evidence/independent-verification.json" },
         { "path": ".digoo/state/receipts/<change-id>/independent-test-receipt.json", "required": false, "when": "has_quality_gates", "priority": "on_demand" },

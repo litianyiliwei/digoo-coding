@@ -156,8 +156,8 @@ def satisfies_spec(version: str, spec: str) -> bool:
 
 
 def default_version_spec(version: str | None = None) -> str:
-    major = parse_version(version or __version__)[0]
-    return f">={major}.0.0,<{major + 1}.0.0"
+    major, minor, _ = parse_version(version or __version__)
+    return f">={major}.{minor}.0,<{major + 1}.0.0"
 
 
 def check_toolkit_version(root: Path, *, current_version: str | None = None) -> None:

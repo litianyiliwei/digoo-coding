@@ -404,6 +404,14 @@ def collect_passed_report_tests(receipt: dict[str, Any]) -> dict[str, list[str]]
     return by_layer
 
 
+def matches_tc_id(tc_id: str, text: str) -> bool:
+    """Match a test-case ID token without substring false positives (e.g. `TC-1` must not match `TC-10`)."""
+    token = str(tc_id or "").strip()
+    if not token or not text:
+        return False
+    return re.search(rf"(?<![A-Za-z0-9]){re.escape(token)}(?![A-Za-z0-9])", text) is not None
+
+
 def derive_tc_results_from_receipt(
     root: Path,
     change_id: str,
@@ -459,7 +467,7 @@ def derive_tc_results_from_receipt(
         matched_title = ""
         matched_layer = ""
         for cand_layer in ([decl_lvl, "e2e"] if decl_lvl == "component" else ["e2e"]):
-            hit = next((t for t in passed_by_layer.get(cand_layer, []) if tc_id in t), None)
+            hit = next((t for t in passed_by_layer.get(cand_layer, []) if matches_tc_id(tc_id, t)), None)
             if hit:
                 matched_title = hit
                 matched_layer = cand_layer
@@ -471,7 +479,7 @@ def derive_tc_results_from_receipt(
                 content = tf.read_text(encoding="utf-8", errors="replace")
             except Exception:
                 continue
-            if tc_id in content:
+            if matches_tc_id(tc_id, content):
                 matched_file = tf.relative_to(Path(root)).as_posix()
                 break
 

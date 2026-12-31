@@ -119,7 +119,6 @@ class GateBinding:
     gate_id: str
     when: str = ""
     advisory: bool = False
-    params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -157,6 +156,7 @@ class TrackSpec:
     max_pages: int = 0
     max_ui_actions: int = 0
     max_changed_files: int = 0
+    approval_policy: str = "standard"
 
     @property
     def all_stages(self) -> tuple[str, ...]:

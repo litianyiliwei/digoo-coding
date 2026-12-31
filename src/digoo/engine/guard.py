@@ -202,7 +202,7 @@ def _evaluate_lane(
     return GuardDecision(allowed=True, rule="lane-allowed")
 
 
-def evaluate_write(root: Path, target_path: str | Path) -> GuardDecision:
+def evaluate_write(root: Path, target_path: str | Path, *, content: str | None = None) -> GuardDecision:
     """Evaluate whether writing `target_path` inside `root` complies with stage boundaries."""
     base = Path(root).resolve()
     try:
@@ -243,6 +243,32 @@ def evaluate_write(root: Path, target_path: str | Path) -> GuardDecision:
         str(x).strip().replace("\\", "/") for x in (raw_amend_files or []) if str(x).strip()
     } or None
     global_volatile = {spec.expand_path(v, None) for v in spec.volatile_artifacts}
+
+    # Protect frozen HARD constraints inside volatile `.digoo/ir/governance.json` when content is known
+    if rel == ir_store.IR_GOVERNANCE_REL and content is not None and str(bl.get("status") or "").upper() == "FROZEN":
+        pinned_cons_sha = str(bl.get("frozen_constraints_sha256") or "").strip()
+        if pinned_cons_sha:
+            try:
+                proposed_gov = json.loads(content)
+            except Exception as exc:
+                return GuardDecision(
+                    allowed=False,
+                    rule="frozen-constraint-tamper",
+                    reason=f"Cannot write invalid JSON to '{rel}' while frozen HARD constraints are pinned ({exc}).",
+                )
+            proposed_sha = ir_store.compute_frozen_constraints_sha256(
+                proposed_gov if isinstance(proposed_gov, dict) else None
+            )
+            if proposed_sha != pinned_cons_sha:
+                return GuardDecision(
+                    allowed=False,
+                    rule="frozen-constraint-tamper",
+                    reason=(
+                        "Editing, deleting, or unfreezing HARD constraints in '.digoo/ir/governance.json' "
+                        "is blocked while baseline is FROZEN. You may still update open_questions/lessons/assumptions, "
+                        "or run `digoo workflow amend-baseline --action start` to amend frozen constraints."
+                    ),
+                )
 
     proj_lane = proj.get("lane") or {}
     proj_pending = {
@@ -336,6 +362,102 @@ def extract_hook_target(payload: dict[str, Any], adapter: str) -> tuple[str | No
     target = str(raw_target).strip() if raw_target else None
     cwd = str(raw_cwd).strip() if raw_cwd else None
     return target, cwd
+
+
+def _apply_text_edit(
+    text: str,
+    old_s: str,
+    new_s: str,
+    *,
+    replace_all: bool = False,
+) -> str | None:
+    if not old_s or old_s not in text:
+        return None
+    if replace_all:
+        return text.replace(old_s, new_s)
+    return text.replace(old_s, new_s, 1)
+
+
+def extract_hook_content(
+    payload: dict[str, Any],
+    target_path: str | Path,
+    root: Path,
+) -> str | None:
+    """Reconstruct proposed full-file content for `.digoo/ir/governance.json` hook writes/edits.
+
+    Only reads disk when the resolved target is `.digoo/ir/governance.json`, so normal writes pay
+    zero extra I/O. Supports full-file `Write` payloads as well as `Edit`/`MultiEdit` patches.
+    Returns `None` when content cannot be deterministically reconstructed (e.g. missing target text).
+    """
+    base = Path(root).resolve()
+    try:
+        resolved, rel = paths.safe_resolve_under(base, target_path)
+    except ProjectRootError:
+        return None
+    if rel != ir_store.IR_GOVERNANCE_REL:
+        return None
+
+    tool_input = payload.get("tool_input") or payload.get("arguments") or payload.get("input") or {}
+    if not isinstance(tool_input, dict):
+        return None
+
+    # 1. Full-file write content (Write / write_file / write_to_file / create_file)
+    for key in ("content", "Content", "new_content", "file_text", "CodeContent"):
+        val = tool_input.get(key)
+        if isinstance(val, str):
+            return val
+
+    # 2. Patch / Edit operations require simulating against the current on-disk file
+    if not resolved.is_file():
+        return None
+    try:
+        current = resolved.read_text(encoding="utf-8")
+    except Exception:
+        return None
+
+    # Single edit (Edit / edit_file / replace_file_content)
+    single_pairs = (
+        ("old_string", "new_string", "replace_all"),
+        ("old_str", "new_str", "replace_all"),
+        ("Target", "Replacement", None),
+        ("TargetContent", "ReplacementContent", None),
+    )
+    for old_k, new_k, all_k in single_pairs:
+        if old_k in tool_input and new_k in tool_input:
+            old_v = tool_input.get(old_k)
+            new_v = tool_input.get(new_k)
+            if isinstance(old_v, str) and isinstance(new_v, str):
+                rep_all = bool(tool_input.get(all_k)) if all_k else (old_k == "Target")
+                return _apply_text_edit(current, old_v, new_v, replace_all=rep_all)
+
+    # Multi-edit list (MultiEdit / edit_file.Edits / multi_replace_file_content.ReplacementChunks)
+    for list_k in ("edits", "Edits", "ReplacementChunks"):
+        raw_edits = tool_input.get(list_k)
+        if not isinstance(raw_edits, list) or not raw_edits:
+            continue
+        patched = current
+        for item in raw_edits:
+            if not isinstance(item, dict):
+                return None
+            matched_pair = False
+            for old_k, new_k, all_k in single_pairs:
+                if old_k in item and new_k in item:
+                    old_v = item.get(old_k)
+                    new_v = item.get(new_k)
+                    if not isinstance(old_v, str) or not isinstance(new_v, str):
+                        return None
+                    rep_all = bool(item.get(all_k)) if all_k else (old_k == "Target")
+                    next_text = _apply_text_edit(patched, old_v, new_v, replace_all=rep_all)
+                    if next_text is None:
+                        return None
+                    patched = next_text
+                    matched_pair = True
+                    break
+            if not matched_pair:
+                return None
+        return patched
+
+    return None
 
 
 def format_hook_response(decision: GuardDecision, adapter: str) -> str:

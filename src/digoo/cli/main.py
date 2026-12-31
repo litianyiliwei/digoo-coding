@@ -11,14 +11,71 @@ from digoo import __version__
 from digoo.analyzers.footprint import check_change_footprint, check_slice_overlap, compute_diff_snapshot
 from digoo.cli import doctor as doctor_mod
 from digoo.cli import init_cmd, migrate, worktree
-from digoo.domain import DigooError, RunContext, Severity
+from digoo.domain import DigooError, RunContext, Severity, StageGateFailureError
 from digoo.engine import context as ctx_engine
 from digoo.engine import dag, guard
 from digoo.gates import list_registered_gates, run_single_gate, run_stage_gates
+from digoo.gates.registry import summarize_gate_reports
 from digoo.mcp import serve_stdio
 from digoo.plugins import TARGETS, build_target, install_plugins, status_plugins, uninstall_plugins
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
+
+
+def _print_stage_check_summary(summary: dict[str, Any]) -> None:
+    """Render folded stage-gate diagnostics once, plus a compact deduplicated PRIORITY_FIXES index."""
+    print(f"STAGE_CHECK step={summary['stage_id']} track={summary['track']} status={summary['status']}")
+    for chk in summary["checks"]:  # type: ignore[union-attr]
+        warn_tag = ""
+        if chk.get("blocking_warn"):
+            warn_tag = " [BLOCKING WARN]"
+        elif chk["status"] == "WARN" and chk["advisory"]:
+            warn_tag = " [ADVISORY]"
+        print(
+            f"  [{chk['status']}]{warn_tag} {chk['id']} ({chk['duration_ms']:.1f}ms): {chk['summary']}"
+        )
+        for d in chk.get("diagnostics") or []:
+            loc = f" ({d['path']}:{d['line']})" if d.get("path") else ""
+            print(f"      - [{d['severity'].upper()}][{d['code']}]{loc} {d['message']}")
+            if d.get("fix_hint"):
+                print(f"        HINT: {d['fix_hint']}")
+        if chk.get("info_omitted"):
+            print(f"      - [INFO] ... and {chk['info_omitted']} more informational notice(s)")
+    if not summary.get("passed") and summary.get("priority_fixes"):
+        print("PRIORITY_FIXES:")
+        for idx, pf in enumerate(summary["priority_fixes"], start=1):  # type: ignore[arg-type]
+            gid = str(pf.get("gate_id") or "").strip()
+            code = str(pf.get("code") or "")
+            tag = f"{gid}/{code}" if gid else code
+            cnt = int(pf.get("count") or 1)
+            cnt_part = f" (x{cnt})" if cnt > 1 else ""
+            print(f"  {idx}. [{tag}]{cnt_part} {pf['message']}")
+
+
+def _compact_finish_payload(res: dict[str, Any]) -> dict[str, Any]:
+    gates = res.get("gates") or []
+    compact: dict[str, Any] = {
+        "stage_id": res["stage_id"],
+        "change_id": res["change_id"],
+        "status": res["status"],
+        "review_packet": res["review_packet"],
+        "handoff_report": res["handoff_report"],
+        "artifact_count": len(res.get("artifacts") or []),
+        "gates_passed": sum(
+            1
+            for g in gates
+            if g.get("status") in ("PASS", "SKIP", "PLANNED")
+            or (g.get("advisory") and g.get("status") == "WARN")
+        ),
+        "gates_total": len(gates),
+    }
+    if res.get("current_step"):
+        compact["current_step"] = res["current_step"]
+    if res.get("next_session_boundary"):
+        compact["next_session_boundary"] = res["next_session_boundary"]
+    if res.get("auto_skipped"):
+        compact["auto_skipped"] = res["auto_skipped"]
+    return compact
 
 
 def _emit(payload: Any, *, as_json: bool) -> None:
@@ -40,6 +97,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
         project_name=args.name,
         track=args.track,
         lang=args.lang,
+        approval_policy=getattr(args, "approval_policy", None) or None,
     )
     _emit(res, as_json=args.json)
     return 0
@@ -100,11 +158,16 @@ def _cmd_next_step(args: argparse.Namespace) -> int:
 def _cmd_context(args: argparse.Namespace) -> int:
     root = _resolve_root(args.root)
     paths.check_toolkit_version(root)
+    spec = load_workflow_spec()
+    stage = spec.resolve_stage(args.stage)
+    cid = args.change_id or None
+    if stage.scope == "change" and not cid:
+        raise DigooError(f"Stage {stage.id} is change-scoped and requires --change-id")
     extract = [x.strip() for x in (args.extract_ids or "").split(",") if x.strip()] or None
     bundle = ctx_engine.build_stage_context(
         root,
-        args.stage,
-        change_id=args.change_id or None,
+        stage.id,
+        change_id=cid,
         extract_ids=extract,
         page_id=args.page_id or None,
         journey_id=args.journey_id or None,
@@ -146,9 +209,20 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
         _emit(proj["baseline"], as_json=True)
         return 0
 
+    if sub == "set-policy":
+        res = dag.set_approval_policy(root, args.policy)
+        _emit(res, as_json=True)
+        return 0
+
     if sub == "amend-baseline":
         if args.action == "start":
-            res = dag.amend_baseline_start(root, reason=args.reason, change_id=args.change_id or None)
+            allowed_files = [x.strip() for x in (getattr(args, "allowed_file", None) or []) if x.strip()] or None
+            res = dag.amend_baseline_start(
+                root,
+                reason=args.reason,
+                change_id=args.change_id or None,
+                allowed_files=allowed_files,
+            )
         else:
             res = dag.amend_baseline_finish(
                 root,
@@ -245,14 +319,25 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
             opts["base_ref"] = args.base_ref
         if getattr(args, "rerun", False):
             opts["rerun"] = True
-        res = dag.finish_stage(
-            root,
-            args.step,
-            summary=args.summary,
-            change_id=args.change_id or None,
-            options=opts,
-        )
-        _emit(res, as_json=True)
+        try:
+            res = dag.finish_stage(
+                root,
+                args.step,
+                summary=args.summary,
+                change_id=args.change_id or None,
+                options=opts,
+                reviewer_focus=getattr(args, "reviewer_focus", "") or "",
+            )
+        except StageGateFailureError as exc:
+            summary = summarize_gate_reports(
+                exc.reports,  # type: ignore[arg-type]
+                stage_id=exc.stage_id,
+                change_id=exc.change_id,
+                track=exc.track,
+            )
+            _print_stage_check_summary(summary)
+            return 1
+        _emit(_compact_finish_payload(res), as_json=True)
         return 0
 
     if sub == "approve":
@@ -391,47 +476,25 @@ def _cmd_check(args: argparse.Namespace) -> int:
                         print(f"  - [ENTRY_BLOCKED] {err}")
                 return 1
         reports = run_stage_gates(ctx, dry_run=bool(args.dry_run))
-        failed = [r for r in reports if not r.passed]
-        payload = {
-            "stage_id": stage.id,
-            "change_id": cid,
-            "track": track,
-            "status": "PLANNED" if args.dry_run else ("FAIL" if failed else "PASS"),
-            "checks": [r.to_dict() for r in reports],
-        }
+        summary = summarize_gate_reports(
+            reports,
+            stage_id=stage.id,
+            change_id=cid,
+            track=track,
+            dry_run=bool(args.dry_run),
+        )
+        failed = not bool(summary["passed"])
         if args.json:
+            payload = {
+                "stage_id": stage.id,
+                "change_id": cid,
+                "track": track,
+                "status": summary["status"],
+                "checks": [r.to_dict() for r in reports],
+            }
             _emit(payload, as_json=True)
         else:
-            print(f"STAGE_CHECK step={stage.id} track={track} status={payload['status']}")
-            sev_rank = {Severity.ERROR: 0, Severity.WARN: 1, Severity.INFO: 2}
-            top_errors: list[tuple[str, str, str]] = []
-            for r in reports:
-                detail = r.summary or r.reason or "ok"
-                print(f"  [{r.status.value}] {r.gate_id} ({r.duration_ms:.1f}ms): {detail}")
-                ordered = sorted(r.diagnostics, key=lambda d: sev_rank.get(d.severity, 3))
-                info_diags = [d for d in ordered if d.severity == Severity.INFO]
-                non_info = [d for d in ordered if d.severity != Severity.INFO]
-                for d in non_info:
-                    loc = f" ({d.path}:{d.line})" if d.path else ""
-                    print(f"      - [{d.severity.value.upper()}][{d.code}]{loc} {d.message}")
-                    if d.fix_hint:
-                        print(f"        HINT: {d.fix_hint}")
-                    if d.severity == Severity.ERROR and len(top_errors) < 3:
-                        top_errors.append((d.code, d.message, d.fix_hint))
-                if len(info_diags) <= 3:
-                    for d in info_diags:
-                        loc = f" ({d.path}:{d.line})" if d.path else ""
-                        print(f"      - [INFO][{d.code}]{loc} {d.message}")
-                else:
-                    for d in info_diags[:2]:
-                        loc = f" ({d.path}:{d.line})" if d.path else ""
-                        print(f"      - [INFO][{d.code}]{loc} {d.message}")
-                    print(f"      - [INFO] ... and {len(info_diags) - 2} more informational notice(s)")
-            if failed and top_errors:
-                print("PRIORITY_FIXES:")
-                for idx, (code, msg, hint) in enumerate(top_errors, start=1):
-                    suffix = f" -> {hint}" if hint else ""
-                    print(f"  {idx}. [{code}] {msg}{suffix}")
+            _print_stage_check_summary(summary)
         return 1 if failed else 0
 
     return 2
@@ -452,6 +515,16 @@ def _cmd_ci_check(args: argparse.Namespace) -> int:
             errors.extend(d.message for d in ir_store.validate_roadmap_ir(root) if d.severity == Severity.ERROR)
         if ir_store.governance_ir_path(root).is_file():
             errors.extend(d.message for d in ir_store.validate_governance_ir(root) if d.severity == Severity.ERROR)
+        proj_ci = state_store.load_project_state(root)
+        bl_ci = proj_ci.get("baseline") or {}
+        pinned_cons_ci = str(bl_ci.get("frozen_constraints_sha256") or "").strip()
+        if str(bl_ci.get("status") or "").upper() == "FROZEN" and pinned_cons_ci:
+            actual_cons_ci = ir_store.compute_frozen_constraints_sha256(ir_store.load_governance_ir(root))
+            if actual_cons_ci != pinned_cons_ci:
+                errors.append(
+                    "Frozen HARD constraints in .digoo/ir/governance.json drifted outside amend-baseline "
+                    f"(expected={pinned_cons_ci[:12]}, actual={(actual_cons_ci or 'empty')[:12]})."
+                )
 
         if args.change_id:
             cid = paths.validate_change_id(args.change_id)
@@ -536,7 +609,8 @@ def _cmd_guard(args: argparse.Namespace, *, stdin_text: str | None = None) -> in
     if not target:
         return 0
     root = paths.project_root(explicit=args.root, cwd=Path(payload_cwd) if payload_cwd else None)
-    decision = guard.evaluate_write(root, target)
+    content = guard.extract_hook_content(payload, target, root)
+    decision = guard.evaluate_write(root, target, content=content)
     if not decision.allowed:
         print(guard.format_hook_response(decision, args.adapter))
     return 0
@@ -614,6 +688,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--name", default="PENDING")
     p_init.add_argument("--track", choices=("full", "standard", "micro"), default="full")
     p_init.add_argument("--lang", choices=("en", "zh"), default="en")
+    p_init.add_argument("--approval-policy", choices=("standard", "auto-low-risk"), default=None)
     p_init.add_argument("--json", action="store_true")
 
     p_doc = sub.add_parser("doctor", help="Inspect runtime, project state, IR, plugins, and toolchain health")
@@ -655,12 +730,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp_wf.add_parser("freeze-baseline")
 
+    w_sp = sp_wf.add_parser("set-policy", help="Set project approval_policy (`standard` | `auto-low-risk`)")
+    w_sp.add_argument("--policy", choices=("standard", "auto-low-risk"), required=True)
+
     w_am = sp_wf.add_parser("amend-baseline", help="Enter or finish controlled UNDER_AMENDMENT baseline write-back")
     w_am.add_argument("--action", choices=("start", "finish"), required=True)
     w_am.add_argument("--reason", default="")
     w_am.add_argument("--approver", default="")
     w_am.add_argument("--summary", default="")
     w_am.add_argument("--change-id", default="")
+    w_am.add_argument(
+        "--allowed-file",
+        action="append",
+        default=[],
+        help="Optional project-relative file/prefix allowed during UNDER_AMENDMENT (repeatable).",
+    )
 
     w_rm = sp_wf.add_parser("append-roadmap", help="Append a new Change node to roadmap.json without reopening Stage 04")
     w_rm.add_argument("--approver", required=True)
@@ -712,6 +796,7 @@ def build_parser() -> argparse.ArgumentParser:
     w_fs.add_argument("--step", required=True)
     w_fs.add_argument("--change-id", default="")
     w_fs.add_argument("--summary", required=True)
+    w_fs.add_argument("--reviewer-focus", default="", help="Concise reviewer focus points written directly into handoff/review packet")
     w_fs.add_argument("--base-ref", default="")
     w_fs.add_argument("--rerun", action="store_true", help="Force re-running quality-tests instead of reusing a matching PASS receipt")
 

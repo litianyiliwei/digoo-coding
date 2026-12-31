@@ -4,12 +4,13 @@ Zero global `ROOT` variables, zero `subprocess` chains, fail-closed transitions.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 from digoo.analyzers.footprint import git_head_commit
-from digoo.domain import GateReport, RunContext, Severity, StateError, TransitionError
+from digoo.domain import GateReport, RunContext, Severity, StageGateFailureError, StateError, TransitionError
 from digoo.engine import conditions, handoff
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
@@ -119,6 +120,7 @@ def freeze_baseline(root: Path) -> dict[str, Any]:
     state_store.atomic_write_json(mpath, mdoc)
 
     new_sha = paths.sha256_file(mpath)
+    gov_cons_sha = ir_store.compute_frozen_constraints_sha256(ir_store.load_governance_ir(root))
     existing_history = list((proj.get("baseline") or {}).get("amendments_history") or [])
     existing_waiver = (proj.get("baseline") or {}).get("quality_gates_waiver")
     proj["baseline"] = {
@@ -126,6 +128,8 @@ def freeze_baseline(root: Path) -> dict[str, Any]:
         "frozen_at": mdoc["frozen_at"],
         "manifest_sha256": new_sha,
     }
+    if gov_cons_sha:
+        proj["baseline"]["frozen_constraints_sha256"] = gov_cons_sha
     if existing_history:
         proj["baseline"]["amendments_history"] = existing_history
     if existing_waiver:
@@ -133,6 +137,18 @@ def freeze_baseline(root: Path) -> dict[str, Any]:
     state_store.save_project_state(root, proj)
     state_store.append_event(root, "baseline_frozen", manifest_sha256=new_sha)
     return proj
+
+
+def set_approval_policy(root: Path, policy: str) -> dict[str, Any]:
+    """Explicitly configure project-level approval_policy (`standard` | `auto-low-risk`)."""
+    norm = str(policy or "").strip().lower()
+    if norm not in ("standard", "auto-low-risk"):
+        raise TransitionError(f"Invalid approval_policy {policy!r}; expected 'standard' or 'auto-low-risk'.")
+    proj = state_store.load_project_state(root)
+    proj["approval_policy"] = norm
+    state_store.save_project_state(root, proj)
+    state_store.append_event(root, "approval_policy_updated", approval_policy=norm)
+    return {"approval_policy": norm}
 
 
 def approve_quality_gates_waiver(
@@ -166,6 +182,13 @@ def approve_quality_gates_waiver(
     return waiver
 
 
+def _manifest_semantic_sha256(doc: dict[str, Any]) -> str:
+    """Hash baseline-manifest.json excluding volatile metadata fields (`status`, `frozen_at`)."""
+    semantic = {k: v for k, v in doc.items() if k not in ("status", "frozen_at")}
+    payload = json.dumps(semantic, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def amend_baseline_start(
     root: Path,
     *,
@@ -188,11 +211,19 @@ def amend_baseline_start(
         for p in (allowed_files or [])
         if str(p).strip()
     ]
+    mpath_cur = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
+    prev_sem_sha = ""
+    if mpath_cur.is_file():
+        try:
+            prev_sem_sha = _manifest_semantic_sha256(json.loads(mpath_cur.read_text(encoding="utf-8")))
+        except Exception:
+            prev_sem_sha = ""
     amend_rec: dict[str, Any] = {
         "started_at": state_store.now_iso(),
         "reason": reason.strip(),
         "change_id": cid or "",
         "prev_manifest_sha256": str(bl.get("manifest_sha256") or ""),
+        "prev_semantic_sha256": prev_sem_sha,
     }
     if cleaned_files:
         amend_rec["allowed_files"] = cleaned_files
@@ -238,6 +269,7 @@ def amend_baseline_finish(
 
     mpath = Path(root) / "docs" / "architecture" / "baseline-manifest.json"
     mdoc = json.loads(mpath.read_text(encoding="utf-8"))
+    new_sem_sha = _manifest_semantic_sha256(mdoc)
     mdoc.pop("ui_mode", None)
     mdoc["status"] = "FROZEN"
     mdoc["frozen_at"] = state_store.now_iso()
@@ -257,14 +289,19 @@ def amend_baseline_finish(
             "change_id": cid or "",
             "prev_manifest_sha256": active.get("prev_manifest_sha256", ""),
             "manifest_sha256": new_sha,
+            "prev_semantic_sha256": active.get("prev_semantic_sha256", ""),
+            "semantic_sha256": new_sem_sha,
         }
     )
+    new_gov_cons_sha = ir_store.compute_frozen_constraints_sha256(ir_store.load_governance_ir(root))
     proj["baseline"] = {
         "status": "FROZEN",
         "frozen_at": mdoc["frozen_at"],
         "manifest_sha256": new_sha,
         "amendments_history": history,
     }
+    if new_gov_cons_sha:
+        proj["baseline"]["frozen_constraints_sha256"] = new_gov_cons_sha
     state_store.save_project_state(root, proj)
     state_store.append_event(
         root,
@@ -361,7 +398,7 @@ def next_step(root: Path) -> dict[str, Any]:
             "commands": {
                 "context": f"digoo context --stage {st.code}",
                 "check": f"digoo check stage --step {st.id}",
-                "finish": f'digoo workflow finish-stage --step {st.id} --summary "<summary>"',
+                "finish": f'digoo workflow finish-stage --step {st.id} --summary "<summary>" --reviewer-focus "<focus>"',
             },
         }
 
@@ -422,7 +459,7 @@ def next_step(root: Path) -> dict[str, Any]:
                         "commands": {
                             "context": f"digoo context --stage {st.code} --change-id {cid}",
                             "check": f"digoo check stage --step {st.id} --change-id {cid}",
-                            "finish": f'digoo workflow finish-stage --step {st.id} --change-id {cid} --summary "<summary>"',
+                            "finish": f'digoo workflow finish-stage --step {st.id} --change-id {cid} --summary "<summary>" --reviewer-focus "<focus>"',
                         },
                     }
                 )
@@ -578,6 +615,15 @@ def check_entry(root: Path, stage_token: str, *, change_id: str | None = None) -
                         "Frozen baseline-manifest.json drifted outside amend-baseline "
                         f"(expected={expected_sha[:12]}, actual={actual_sha[:12]})."
                     )
+        # Verify frozen HARD constraints inside volatile governance.json have not drifted
+        pinned_cons_sha = str(baseline.get("frozen_constraints_sha256") or "").strip()
+        if str(baseline.get("status") or "").upper() == "FROZEN" and pinned_cons_sha:
+            actual_cons_sha = ir_store.compute_frozen_constraints_sha256(ir_store.load_governance_ir(root))
+            if actual_cons_sha != pinned_cons_sha:
+                errors.append(
+                    "Frozen HARD constraints in .digoo/ir/governance.json drifted outside amend-baseline "
+                    f"(expected={pinned_cons_sha[:12]}, actual={(actual_cons_sha or 'empty')[:12]})."
+                )
 
     deps = spec.track_dependencies(track_id, stage.id)
     for dep_id in deps:
@@ -602,8 +648,9 @@ def finish_stage(
     summary: str,
     change_id: str | None = None,
     options: dict[str, Any] | None = None,
+    reviewer_focus: str = "",
 ) -> dict[str, Any]:
-    """Atomic end-of-stage sequence: in-process gates -> stage evidence -> SHA-256 review packet -> handoff md."""
+    """Atomic end-of-stage sequence: render allowed views -> in-process gates -> SHA-256 review packet -> handoff md."""
     if not str(summary or "").strip():
         raise TransitionError("finish-stage requires a non-empty --summary")
 
@@ -620,6 +667,18 @@ def finish_stage(
         cdoc = state_store.load_change_state(root, cid)
         track_id = str(cdoc.get("track") or track_id)
 
+    # 0. Auto-render allowed derived Markdown views (respects stage guard) to prevent stale-view retries
+    if stage.code in ("02", "03", "04", "05", "06", "07"):
+        try:
+            ir_store.render_markdown_views(Path(root).resolve(), change_id=cid, respect_guard=True)
+        except Exception:
+            pass
+    elif stage.code == "09" and cid:
+        try:
+            handoff.render_independent_verification_markdown(Path(root).resolve(), cid)
+        except Exception:
+            pass
+
     # 1. Run all declarative gates in-process
     from digoo.gates import run_stage_gates
 
@@ -635,7 +694,13 @@ def finish_stage(
     failed = [r for r in reports if not r.passed]
     if failed:
         details = "; ".join(f"{r.gate_id}: {r.summary or r.reason}" for r in failed)
-        raise TransitionError(f"Stage {stage.id} gates failed ({len(failed)}): {details}")
+        raise StageGateFailureError(
+            f"Stage {stage.id} gates failed ({len(failed)}): {details}",
+            reports=list(reports),
+            stage_id=stage.id,
+            change_id=cid,
+            track=track_id,
+        )
 
     # 2. Collect and hash artifacts
     flags = _active_condition_flags(root, cid)
@@ -644,9 +709,13 @@ def finish_stage(
         raise TransitionError(f"Missing required stage artifacts: {', '.join(missing)}")
 
     # 3. Write single unified review/evidence packet and Markdown handoff (no duplicate <stage>.json)
-    pkt_path = handoff.write_review_packet(root, stage.id, summary, artifacts, reports, change_id=cid)
+    pkt_path = handoff.write_review_packet(
+        root, stage.id, summary, artifacts, reports, change_id=cid, reviewer_focus=reviewer_focus
+    )
     ev_path = pkt_path
-    md_path = handoff.render_handoff_markdown(root, stage.id, summary, artifacts, reports, change_id=cid)
+    md_path = handoff.render_handoff_markdown(
+        root, stage.id, summary, artifacts, reports, change_id=cid, reviewer_focus=reviewer_focus
+    )
 
     # 4. Freeze lane in pending_approvals
     pending_entry = {
@@ -667,24 +736,29 @@ def finish_stage(
     state_store.append_event(root, "review_requested", change_id=cid, step_id=stage.id, summary=summary.strip())
 
     # Optional policy: auto-approve low-risk, non-independent stages ONLY when explicitly opted in
-    policy = str(proj.get("approval_policy") or "standard").strip().lower()
+    proj_track_default = spec.track(str(proj.get("track") or "full")).approval_policy
+    policy = str(proj.get("approval_policy") or proj_track_default or "standard").strip().lower()
     if (
         policy == "auto-low-risk"
         and stage.risk_level == "low"
         and not stage.independent_session_required
     ):
         auto_res = approve(root, stage.id, approver="policy:auto-low-risk", change_id=cid, transition=True)
-        return {
+        auto_out: dict[str, Any] = {
             "stage_id": stage.id,
             "change_id": cid,
             "status": "AUTO_APPROVED",
             "current_step": auto_res["current_step"],
+            "auto_skipped": auto_res.get("auto_skipped") or [],
             "evidence": ev_path.relative_to(Path(root).resolve()).as_posix(),
             "review_packet": pkt_path.relative_to(Path(root).resolve()).as_posix(),
             "handoff_report": md_path.relative_to(Path(root).resolve()).as_posix(),
             "gates": [r.to_dict() for r in reports],
             "artifacts": artifacts,
         }
+        if auto_res.get("next_session_boundary"):
+            auto_out["next_session_boundary"] = auto_res["next_session_boundary"]
+        return auto_out
 
     return {
         "stage_id": stage.id,
@@ -1223,9 +1297,12 @@ def prepare_verifier_evidence(
         except Exception:
             rec = {}
 
-    overall_ok = str(rec.get("overall_status") or "PASS").upper() == "PASS" if rec else True
+    if rec:
+        overall_verdict = "PASS" if str(rec.get("overall_status") or "").upper() == "PASS" else "FAIL"
+    else:
+        overall_verdict = "PENDING"
     doc: dict[str, Any] = {
-        "verdict": "PASS" if overall_ok else "FAIL",
+        "verdict": overall_verdict,
         "builder_identity": builder or str(existing.get("builder_identity") or ""),
         "reviewer_identity": rev,
         "diff_sha256": snap["diff_sha256"],

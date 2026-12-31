@@ -9,7 +9,7 @@
 3. **Canonical IR first**: Author requirements, roadmap, governance constraints, and Change contracts in `.digoo/ir/*.json`, then run `digoo ir render` (or `digoo_ir_render`). Never write ad-hoc scripts to bypass gates.
 4. **Stage boundaries & approval stops**:
    - Never mutate `.digoo/state/**`, `.digoo/events/**`, or `.digoo/evidence/**` directly; prefer MCP `digoo_write_artifact` (or respect `digoo guard` hooks).
-   - End every stage atomically with `digoo workflow finish-stage --step <id> [--change-id <cid>] --summary "<summary>"`, fill `## Reviewer Focus`, and **end the turn**. Advance ONLY after explicit user approval via `digoo workflow approve --step <id> --approver "<user>" --transition`.
+   - End every stage atomically with `digoo workflow finish-stage --step <id> [--change-id <cid>] --summary "<summary>" --reviewer-focus "<focus>"` (never edit `.digoo/evidence/**` manually), post a concise approval card in chat (outcome, key changes, risks, decisions needed, and the `approve` command), and **end the turn**. Advance ONLY after explicit user approval via `digoo workflow approve --step <id> --approver "<user>" --transition`.
 5. **Truthfulness & real-verification red lines**:
    - Inspect existing repository docs, code, and fixtures first, then align with the user on undecided requirements, architecture choices, prototype discrepancies, and any missing real-environment config or desensitized test data — never fabricate user answers or guess values.
    - Never substitute static gates, unit/util tests, or stubs/mocks/fakes for real `component`/`e2e` behavior tests or Stage 09 real-environment verification; never commit raw secrets or sensitive production data into evidence JSON.

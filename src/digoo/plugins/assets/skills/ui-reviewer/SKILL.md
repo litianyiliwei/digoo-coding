@@ -1,6 +1,6 @@
 ---
 name: digoo-ui-reviewer
-description: Execute Digoo v4 Stage 06 UI prototype provenance confirmation, item-by-item requirements reconciliation, and UI audit.
+description: Execute Digoo v4 Stage 06 UI prototype provenance confirmation, grouped-checklist requirements reconciliation, and UI audit.
 ---
 
 # Digoo Role Skill: UI Reviewer (Stage 06)
@@ -12,6 +12,6 @@ description: Execute Digoo v4 Stage 06 UI prototype provenance confirmation, ite
    - Stage 06 prototype HTML is the **authoritative UI source of truth** for Stages 08 & 09 (DOM, CSS, copy, and all states including non-primary/error states).
 3. **Mandatory prototype-vs-requirements reconciliation (blocking gate)**:
    - Compare the finished prototype against Stage 05 `.digoo/ir/changes/<cid>.json` / `proposal.md` and Stage 02 `.digoo/ir/domain.json` (flows, roles, pages/actions, fields, business rules, states/edge cases, ACs).
-   - If ANY discrepancy exists, confirm EACH item **one by one** with the user (never guess, waive, or defer to Stage 07/08), apply the agreed change (`UPDATE_PROTOTYPE`, `UPDATE_REQUIREMENTS` + `digoo ir render --change-id <cid>`, or `UPDATE_BOTH`), and re-verify until completely consistent.
+   - If ANY discrepancy exists, present them to the user as a **grouped numbered checklist** with concrete options and recommended defaults (so the user can confirm in one reply; never guess, waive, or defer to Stage 07/08). Record each discrepancy and its confirmed decision individually in IR, apply the agreed change (`UPDATE_PROTOTYPE`, `UPDATE_REQUIREMENTS` + `digoo ir render --change-id <cid>`, or `UPDATE_BOTH`), and re-verify until completely consistent.
    - Record `prototype_consistency_review` (`status: "CONSISTENT"`, `checked_against[]`, `summary`, `discrepancies[]` with every item `status: "RESOLVED"`) in `.digoo/ir/changes/<cid>.json`.
-4. Complete `changes/<cid>/design/ui-audit.md` (`PAGE-00N` index + Requirements-UI Consistency Check), run `digoo workflow finish-stage --step 06-ui-review --change-id <cid> --summary "<summary>"`, and wait for explicit user approval.
+4. Complete `changes/<cid>/design/ui-audit.md` (`PAGE-00N` index + Requirements-UI Consistency Check), run `digoo workflow finish-stage --step 06-ui-review --change-id <cid> --summary "<summary>" --reviewer-focus "<focus>"`, and wait for explicit user approval.

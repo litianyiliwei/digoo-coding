@@ -157,7 +157,7 @@ def test_stage08_09_context_and_design_md_carry_prototype_mapping(tmp_path: Path
         assert proto_in["required"] is True and proto_in["exists"] is True
         txt = ctx_engine.format_stage_context_text(bundle)
         assert "DESIGN_SOURCE=" in txt and "PAGES=PAGE-001, PAGE-002" in txt
-        assert f"[present] changes/{cid}/design/prototype.html" in txt
+        assert f"[present|req] changes/{cid}/design/prototype.html" in txt
 
     # Custom local prototype path (with #anchor) replaces unused default prototype.html in Stage 08/09 INPUTS
     (tmp_path / f"changes/{cid}/design/prototype.html").unlink()
@@ -224,8 +224,8 @@ def test_multifile_prototype_directory_inputs_and_freeze(tmp_path: Path) -> None
         assert input_by_path[f"changes/{cid}/design/prototype/PAGE-001-orders.html"]["exists"] is True
         assert input_by_path[f"changes/{cid}/design/prototype/PAGE-002-create.html"]["exists"] is True
         txt = ctx_engine.format_stage_context_text(bundle)
-        assert f"[present] changes/{cid}/design/prototype/" in txt
-        assert f"[present] changes/{cid}/design/prototype/PAGE-002-create.html" in txt
+        assert f"[present|opt] changes/{cid}/design/prototype/" in txt
+        assert f"[present|req] changes/{cid}/design/prototype/PAGE-002-create.html" in txt
 
     # Guard freezes every file under changes/<cid>/design/prototype/ after Stage 06 approval
     cstate = state_store.load_change_state(tmp_path, cid)

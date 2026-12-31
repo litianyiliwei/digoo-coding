@@ -6,6 +6,8 @@ Core principle:
 """
 from __future__ import annotations
 
+import fnmatch
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -37,6 +39,28 @@ DISCOVERY_STATUSES = frozenset({"CONFIRMED"})
 RESEARCH_STATUSES = frozenset({"COMPLETED", "NOT_APPLICABLE"})
 EXT_IFACE_REVIEW_STAGE03_STATUSES = frozenset({"CONFIRMED", "NONE", "DEFERRED_TO_STAGE_07"})
 EXT_IFACE_REVIEW_STAGE07_STATUSES = frozenset({"CONFIRMED", "NONE"})
+GLOBAL_SCOPES = frozenset({"*", "all", "global", "repo", "project"})
+API_SCOPES = frozenset({"api", "backend", "openapi", "http", "service"})
+UI_SCOPES = frozenset({"ui", "frontend", "web", "mobile", "ux"})
+CROSS_CUTTING_KINDS = frozenset(
+    {
+        "authn",
+        "authz",
+        "transaction",
+        "error_handling",
+        "validation",
+        "logging",
+        "idempotency",
+        "caching",
+        "rate_limiting",
+        "tenant",
+        "observability",
+        "security",
+        "ux_error",
+        "other",
+    }
+)
+CROSS_CUTTING_ENFORCEMENTS = frozenset({"contract_schema", "constraint_id", "review_only"})
 TEST_LEVELS = frozenset({"unit", "integration", "component", "e2e"})
 TEST_POLARITIES = frozenset({"positive", "negative"})
 CONTROL_TRIGGERS = frozenset(
@@ -251,6 +275,26 @@ def load_governance_ir(root: Path) -> dict[str, Any] | None:
         return _load_json_dict(path)
     except IRValidationError:
         return None
+
+
+def compute_frozen_constraints_sha256(gov_doc: dict[str, Any] | None) -> str:
+    """Return canonical SHA-256 of frozen HARD constraints in Governance IR (empty string when none)."""
+    if not isinstance(gov_doc, dict):
+        return ""
+    hard = sorted(
+        (
+            c
+            for c in (gov_doc.get("constraints") or [])
+            if isinstance(c, dict)
+            and bool(c.get("frozen", True))
+            and str(c.get("level") or "HARD").upper() == "HARD"
+        ),
+        key=lambda c: str(c.get("id") or ""),
+    )
+    if not hard:
+        return ""
+    payload = json.dumps(hard, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def load_code_layout_roots(root: Path) -> dict[str, list[str]]:
@@ -968,6 +1012,316 @@ def load_baseline_manifest(root: Path) -> dict[str, Any] | None:
         return None
 
 
+def scope_matches_change(
+    scope_value: Any,
+    *,
+    has_api: bool,
+    has_frontend_ui: bool,
+    target_platforms: list[str] | set[str] | None = None,
+    slice_paths: list[str] | set[str] | None = None,
+) -> bool:
+    """Return True when a governance constraint `scope` or cross-cutting `applies_to` matches a Change.
+
+    Empty/global scopes always match. API/UI scope tokens follow explicit surface flags (`has_api`,
+    `has_frontend_ui`); platform tokens match `target_platforms`; path-like tokens (containing `/`)
+    match `slice_paths` prefixes. Unrecognized non-empty tokens return False (no silent fallback).
+    """
+    if scope_value is None:
+        return True
+    if isinstance(scope_value, str):
+        raw_tokens = [scope_value]
+    elif isinstance(scope_value, (list, tuple, set)):
+        raw_tokens = [str(x) for x in scope_value if x is not None]
+    else:
+        return False
+
+    tokens = [t.strip().lower() for t in raw_tokens if t.strip()]
+    if not tokens:
+        return True
+
+    norm_platforms = {str(p).strip().lower() for p in (target_platforms or []) if str(p).strip()}
+    norm_paths = [
+        str(p).replace("\\", "/").strip().strip("/").lower()
+        for p in (slice_paths or [])
+        if str(p).strip()
+    ]
+
+    for tok in tokens:
+        if tok in GLOBAL_SCOPES:
+            return True
+        if tok in API_SCOPES:
+            if has_api:
+                return True
+            continue
+        if tok in UI_SCOPES:
+            if has_frontend_ui:
+                return True
+            continue
+        if tok in norm_platforms:
+            return True
+        norm_tok = tok.replace("\\", "/").strip("/")
+        if "/" in norm_tok and norm_paths:
+            tok_base = norm_tok[:-3].rstrip("/") if norm_tok.endswith("/**") else norm_tok
+            for p in norm_paths:
+                p_base = p[:-3].rstrip("/") if p.endswith("/**") else p
+                if (
+                    p == norm_tok
+                    or (tok_base and (p == tok_base or p.startswith(tok_base + "/")))
+                    or (("*" in p or "?" in p) and p_base and (norm_tok == p_base or norm_tok.startswith(p_base + "/")))
+                    or (("*" in norm_tok or "?" in norm_tok) and fnmatch.fnmatchcase(p, norm_tok))
+                    or (("*" in p or "?" in p) and fnmatch.fnmatchcase(norm_tok, p))
+                ):
+                    return True
+    return False
+
+
+def validate_cross_cutting(
+    items: Any,
+    *,
+    rel: str = "docs/architecture/baseline-manifest.json",
+    governance_doc: dict[str, Any] | None = None,
+) -> list[Diagnostic]:
+    """Validate optional `cross_cutting[]` conventions in `baseline-manifest.json`."""
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        return [
+            Diagnostic(
+                "ARCH_XC_FORMAT",
+                Severity.ERROR,
+                f"cross_cutting must be a JSON array in {rel}.",
+                path=rel,
+            )
+        ]
+
+    diags: list[Diagnostic] = []
+    hit = _has_placeholder(items)
+    if hit:
+        diags.append(
+            Diagnostic("IR_PLACEHOLDER", Severity.ERROR, f"Unresolved placeholder {hit!r} in cross_cutting", path=rel)
+        )
+
+    known_con_ids = {
+        str(c.get("id") or "").strip()
+        for c in ((governance_doc or {}).get("constraints") or [])
+        if isinstance(c, dict) and str(c.get("id") or "").strip()
+    }
+    seen_ids: set[str] = set()
+
+    for idx, entry in enumerate(items, start=1):
+        if not isinstance(entry, dict):
+            diags.append(
+                Diagnostic("ARCH_XC_ITEM", Severity.ERROR, f"cross_cutting[{idx}] must be an object.", path=rel)
+            )
+            continue
+        xc_id = str(entry.get("id") or "").strip()
+        if not xc_id or xc_id in seen_ids:
+            diags.append(
+                Diagnostic(
+                    "ARCH_XC_ID",
+                    Severity.ERROR,
+                    f"cross_cutting[{idx}] requires a unique non-empty id (got {entry.get('id')!r}).",
+                    path=rel,
+                )
+            )
+        else:
+            seen_ids.add(xc_id)
+        label = xc_id or f"#{idx}"
+
+        kind = str(entry.get("kind") or "").strip().lower()
+        if kind not in CROSS_CUTTING_KINDS:
+            diags.append(
+                Diagnostic(
+                    "ARCH_XC_KIND",
+                    Severity.ERROR,
+                    f"cross_cutting[{label}] has invalid kind {entry.get('kind')!r}; expected one of: {', '.join(sorted(CROSS_CUTTING_KINDS))}.",
+                    path=rel,
+                )
+            )
+
+        if not str(entry.get("policy") or "").strip():
+            diags.append(
+                Diagnostic(
+                    "ARCH_XC_POLICY",
+                    Severity.ERROR,
+                    f"cross_cutting[{label}] requires a non-empty policy summary.",
+                    path=rel,
+                )
+            )
+
+        applies = entry.get("applies_to")
+        if not isinstance(applies, list) or not applies or not all(isinstance(x, str) and x.strip() for x in applies):
+            diags.append(
+                Diagnostic(
+                    "ARCH_XC_APPLIES_TO",
+                    Severity.ERROR,
+                    f"cross_cutting[{label}] requires applies_to as a non-empty list of scope strings (e.g. ['api'], ['ui'], ['all'], or module path prefixes).",
+                    path=rel,
+                )
+            )
+
+        enforcement = str(entry.get("enforcement") or "").strip().lower()
+        if enforcement not in CROSS_CUTTING_ENFORCEMENTS:
+            diags.append(
+                Diagnostic(
+                    "ARCH_XC_ENFORCEMENT",
+                    Severity.ERROR,
+                    f"cross_cutting[{label}] has invalid enforcement {entry.get('enforcement')!r}; expected one of: {', '.join(sorted(CROSS_CUTTING_ENFORCEMENTS))}.",
+                    path=rel,
+                )
+            )
+        anchor = str(entry.get("anchor") or "").strip()
+        if enforcement in ("contract_schema", "constraint_id") and not anchor:
+            diags.append(
+                Diagnostic(
+                    "ARCH_XC_ANCHOR_MISSING",
+                    Severity.ERROR,
+                    f"cross_cutting[{label}] with enforcement={enforcement!r} requires a non-empty anchor.",
+                    path=rel,
+                )
+            )
+        elif enforcement == "constraint_id" and anchor and governance_doc is not None and anchor not in known_con_ids:
+            diags.append(
+                Diagnostic(
+                    "ARCH_XC_CONSTRAINT_REF",
+                    Severity.ERROR,
+                    f"cross_cutting[{label}] references unknown governance constraint id {anchor!r}.",
+                    path=rel,
+                )
+            )
+
+    return diags
+
+
+def load_cross_cutting_policies(
+    root: Path,
+    *,
+    has_api: bool | None = None,
+    has_frontend_ui: bool | None = None,
+    target_platforms: list[str] | set[str] | None = None,
+    slice_paths: list[str] | set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Return compact cross-cutting policies from `baseline-manifest.json`, optionally scoped to a Change."""
+    bm = load_baseline_manifest(root)
+    raw = (bm or {}).get("cross_cutting") if isinstance(bm, dict) else None
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        xc_id = str(item.get("id") or "").strip()
+        if not xc_id:
+            continue
+        if has_api is not None and has_frontend_ui is not None:
+            if not scope_matches_change(
+                item.get("applies_to"),
+                has_api=has_api,
+                has_frontend_ui=has_frontend_ui,
+                target_platforms=target_platforms,
+                slice_paths=slice_paths,
+            ):
+                continue
+        entry: dict[str, Any] = {
+            "id": xc_id,
+            "kind": str(item.get("kind") or "").strip().lower(),
+            "policy": str(item.get("policy") or "").strip(),
+            "applies_to": list(item.get("applies_to") or []) if isinstance(item.get("applies_to"), list) else [],
+            "enforcement": str(item.get("enforcement") or "review_only").strip().lower(),
+        }
+        anchor = str(item.get("anchor") or "").strip()
+        if anchor:
+            entry["anchor"] = anchor
+        out.append(entry)
+    return out
+
+
+def _check_cross_cutting_contract_anchors(
+    root: Path,
+    cid: str,
+    rel: str,
+    *,
+    has_api: bool,
+    has_frontend_ui: bool,
+    target_platforms: list[str],
+    slice_paths: list[str],
+) -> list[Diagnostic]:
+    """Emit advisory diagnostics when matching `contract_schema` cross-cutting items lack obvious OpenAPI anchors."""
+    policies = load_cross_cutting_policies(
+        root,
+        has_api=has_api,
+        has_frontend_ui=has_frontend_ui,
+        target_platforms=target_platforms,
+        slice_paths=slice_paths,
+    )
+    if not policies or not has_api:
+        return []
+    oa_path = _has_openapi_file(root, cid)
+    if oa_path is None or _openapi_declares_none(oa_path):
+        return []
+    try:
+        from digoo.analyzers.openapi import load_openapi_doc
+
+        oadoc = load_openapi_doc(oa_path)
+    except Exception:
+        return []
+    if not isinstance(oadoc, dict):
+        return []
+
+    has_global_sec = bool(oadoc.get("security"))
+    has_auth_resp_or_sec = has_global_sec
+    has_4xx_resp = False
+    paths_obj = oadoc.get("paths") or {}
+    if isinstance(paths_obj, dict):
+        for pitem in paths_obj.values():
+            if not isinstance(pitem, dict):
+                continue
+            for method, op in pitem.items():
+                if str(method).lower() not in ("get", "post", "put", "patch", "delete", "head", "options"):
+                    continue
+                if not isinstance(op, dict):
+                    continue
+                if op.get("security"):
+                    has_auth_resp_or_sec = True
+                resps = op.get("responses") or {}
+                if isinstance(resps, dict):
+                    for code in resps:
+                        sc = str(code).strip()
+                        if sc in ("401", "403"):
+                            has_auth_resp_or_sec = True
+                        if sc.startswith("4") and len(sc) == 3 and sc.isdigit():
+                            has_4xx_resp = True
+
+    diags: list[Diagnostic] = []
+    for p in policies:
+        if p.get("enforcement") != "contract_schema":
+            continue
+        kind = p.get("kind")
+        if kind in ("authn", "authz") and not has_auth_resp_or_sec:
+            diags.append(
+                Diagnostic(
+                    "IR_XC_CONTRACT_ANCHOR_HINT",
+                    Severity.WARN,
+                    f"Cross-cutting policy {p['id']} ({kind}) declares enforcement='contract_schema', "
+                    f"but OpenAPI defines no security scheme requirement or 401/403 response.",
+                    path=rel,
+                    fix_hint=f"Anchor {p['id']} via OpenAPI `security` or 401/403 responses (anchor: {p.get('anchor', '-')}).",
+                )
+            )
+        elif kind == "error_handling" and not has_4xx_resp:
+            diags.append(
+                Diagnostic(
+                    "IR_XC_CONTRACT_ANCHOR_HINT",
+                    Severity.WARN,
+                    f"Cross-cutting policy {p['id']} (error_handling) declares enforcement='contract_schema', "
+                    f"but OpenAPI defines no 4xx response schema.",
+                    path=rel,
+                    fix_hint=f"Declare 4xx error responses in OpenAPI for {p['id']} (anchor: {p.get('anchor', '-')}).",
+                )
+            )
+    return diags
+
+
 def validate_external_interfaces_review(
     review: Any,
     *,
@@ -1662,19 +2016,21 @@ def validate_prototype_consistency_review(
     pages: list[Any] | None = None,
     required: bool = False,
 ) -> list[Diagnostic]:
-    """Validate Stage 06 prototype-vs-requirements reconciliation and item-by-item user confirmation.
+    """Validate Stage 06 prototype-vs-requirements reconciliation and user confirmation.
 
     Stage 06 cannot finish until the prototype matches requirements (`status == 'CONSISTENT'`)
-    with every discrepancy confirmed one by one with the user, modified on the corresponding
-    prototype/requirements artifacts, and marked `status == 'RESOLVED'`.
+    with discrepancies presented as a grouped numbered checklist for user confirmation,
+    recorded individually with user answers, modified on the corresponding prototype/requirements
+    artifacts, and marked `status == 'RESOLVED'`.
     """
     fix_all = (
         "After finishing the prototype, reconcile it against Stage 05 Change IR/proposal.md and Stage 02 domain "
-        "requirements. For EVERY discrepancy found, confirm it one by one with the user, modify the prototype "
-        "and/or requirements (UPDATE_PROTOTYPE | UPDATE_REQUIREMENTS + `digoo ir render` | UPDATE_BOTH), re-verify "
-        "consistency, and record prototype_consistency_review={status: 'CONSISTENT', checked_against: [...], "
-        "summary: '...', discrepancies: []} (or every discrepancy item with id, requirement_desc, prototype_desc, "
-        "question, user_answer, resolution, modified_artifacts[], status: 'RESOLVED')."
+        "requirements. Present all discrepancies to the user as a grouped numbered checklist for confirmation, "
+        "record each item's decision individually, modify the prototype and/or requirements "
+        "(UPDATE_PROTOTYPE | UPDATE_REQUIREMENTS + `digoo ir render` | UPDATE_BOTH), re-verify consistency, "
+        "and record prototype_consistency_review={status: 'CONSISTENT', checked_against: [...], summary: '...', "
+        "discrepancies: []} (or every discrepancy item with id, requirement_desc, prototype_desc, question, "
+        "user_answer, resolution, modified_artifacts[], status: 'RESOLVED')."
     )
     if review is None:
         if required:
@@ -1836,7 +2192,7 @@ def validate_prototype_consistency_review(
                     Severity.ERROR,
                     f"discrepancy {label} must record both question and user_answer confirming this item individually with the user.",
                     path=rel,
-                    fix_hint="Ask the user about each discrepancy item one by one and record the exact question and user_answer.",
+                    fix_hint="Present unresolved discrepancies as a grouped numbered checklist for user confirmation and record each item's exact question and user_answer.",
                 )
             )
 
@@ -3030,7 +3386,17 @@ def validate_change_ir(
                             )
                         )
 
-        # Governance frozen HARD constraint binding check
+        # Scope-aware governance frozen HARD constraint binding check & cross-cutting contract hints
+        sl = doc.get("slice") or {}
+        owned = sl.get("owned") or []
+        integration = sl.get("integration") or []
+        raw_slice_paths = (list(owned) if isinstance(owned, list) else []) + (
+            list(integration) if isinstance(integration, list) else []
+        )
+        slice_paths = [str(p) for p in raw_slice_paths if isinstance(p, str) and p.strip()]
+        ch_has_api = change_has_api(root, cid)
+        ch_platforms = [str(p) for p in (doc.get("target_platforms") or []) if isinstance(p, str) and p.strip()]
+
         gov = load_governance_ir(root)
         if gov:
             hard_ids = {
@@ -3040,6 +3406,13 @@ def validate_change_ir(
                 and c.get("id")
                 and bool(c.get("frozen", True))
                 and str(c.get("level") or "HARD").upper() == "HARD"
+                and scope_matches_change(
+                    c.get("scope"),
+                    has_api=ch_has_api,
+                    has_frontend_ui=has_frontend_ui,
+                    target_platforms=ch_platforms,
+                    slice_paths=slice_paths,
+                )
             }
             if hard_ids:
                 bindings = {
@@ -3056,20 +3429,30 @@ def validate_change_ir(
                                 Severity.ERROR,
                                 f"Frozen HARD constraint {cid_req!r} is missing from constraint_bindings[]",
                                 path=rel,
-                                fix_hint=f"Bind {cid_req!r} with status ('SATISFIED'|'N/A') and evidence/reason.",
+                                fix_hint=f"Bind {cid_req!r} with status ('PLANNED'|'SATISFIED'|'N/A') and evidence/design anchor.",
                             )
                         )
-                    elif str(b.get("status") or "").upper() not in ("SATISFIED", "N/A") or not str(b.get("evidence") or "").strip():
+                    elif str(b.get("status") or "").upper() not in ("PLANNED", "SATISFIED", "N/A") or not str(b.get("evidence") or "").strip():
                         diags.append(
                             Diagnostic(
                                 "IR_CONSTRAINT_INVALID",
                                 Severity.ERROR,
-                                f"constraint_bindings[{cid_req!r}] requires status ('SATISFIED'|'N/A') and non-empty evidence",
+                                f"constraint_bindings[{cid_req!r}] requires status ('PLANNED'|'SATISFIED'|'N/A') and non-empty evidence/anchor",
                                 path=rel,
                             )
                         )
-        sl = doc.get("slice") or {}
-        owned = sl.get("owned") or []
+
+        diags.extend(
+            _check_cross_cutting_contract_anchors(
+                root,
+                cid,
+                rel,
+                has_api=ch_has_api,
+                has_frontend_ui=has_frontend_ui,
+                target_platforms=ch_platforms,
+                slice_paths=slice_paths,
+            )
+        )
         if not isinstance(sl, dict) or not owned:
             diags.append(
                 Diagnostic(
@@ -3959,6 +4342,7 @@ def scaffold_project_artifacts(root: Path, *, stage: str = "all") -> dict[str, l
                     "materials": [],
                     "questions_asked": [],
                 },
+                "cross_cutting": [],
             },
         )
 

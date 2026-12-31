@@ -150,24 +150,61 @@ def write_review_packet(
     reports: list[GateReport],
     *,
     change_id: str | None = None,
+    reviewer_focus: str = "",
 ) -> Path:
     from digoo import __version__
     from digoo.spec import load_workflow_spec
+    import hashlib
 
     path = review_packet_path(root, stage_id, change_id)
     spec = load_workflow_spec()
-    doc = {
+    status = "PASS" if all(r.passed for r in reports) else "FAIL"
+    clean_summary = summary.strip()
+    clean_focus = reviewer_focus.strip()
+    # Deterministic content hash excludes volatile timestamps (`created_at`) and `duration_ms`
+    content_payload = {
+        "stage_id": stage_id,
+        "change_id": change_id,
+        "status": status,
+        "summary": clean_summary,
+        "reviewer_focus": clean_focus,
+        "artifacts": [
+            {
+                "path": a.get("path"),
+                "sha256": a.get("sha256"),
+                "volatile": bool(a.get("volatile")),
+                "mutable_by_design": bool(a.get("mutable_by_design")),
+            }
+            for a in artifacts
+        ],
+        "checks": [
+            {
+                "id": r.gate_id,
+                "status": r.status.value,
+                "advisory": r.advisory,
+                "codes": [d.code for d in r.diagnostics],
+            }
+            for r in reports
+        ],
+    }
+    content_sha = hashlib.sha256(
+        json.dumps(content_payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    doc: dict[str, Any] = {
         "schema_version": "2.0",
         "engine_version": __version__,
         "spec_sha256": spec.raw_sha256,
+        "content_sha256": content_sha,
         "stage_id": stage_id,
         "change_id": change_id,
         "created_at": state_store.now_iso(),
-        "status": "PASS" if all(r.passed for r in reports) else "FAIL",
-        "summary": summary.strip(),
+        "status": status,
+        "summary": clean_summary,
         "artifacts": artifacts,
         "checks": [r.to_dict() for r in reports],
     }
+    if clean_focus:
+        doc["reviewer_focus"] = clean_focus
     state_store.atomic_write_json(path, doc)
     return path
 
@@ -402,6 +439,21 @@ def _render_tech_stack_transparency_section(mdoc: dict[str, Any]) -> list[str]:
                 )
         lines.append("")
     lines.extend(_render_external_interfaces_review_section(mdoc))
+    xcs = [x for x in (mdoc.get("cross_cutting") or []) if isinstance(x, dict)]
+    if xcs:
+        lines.extend([
+            "## Cross-Cutting Conventions",
+            "",
+            "| ID | Kind | Applies To | Enforcement | Anchor | Policy |",
+            "|---|---|---|---|---|---|",
+        ])
+        for xc in xcs:
+            applies = ", ".join(str(a) for a in (xc.get("applies_to") or [])) or "-"
+            lines.append(
+                f"| `{xc.get('id', '-')}` | `{xc.get('kind', '-')}` | `{applies}` | "
+                f"`{xc.get('enforcement', '-')}` | `{xc.get('anchor') or '-'}` | {xc.get('policy', '-')} |"
+            )
+        lines.append("")
     return lines
 
 
@@ -675,17 +727,25 @@ def render_handoff_markdown(
     reports: list[GateReport],
     *,
     change_id: str | None = None,
+    reviewer_focus: str = "",
 ) -> Path:
-    """Render a concise deterministic Stage Handoff Report with an explicit Reviewer Focus slot."""
+    """Render a concise deterministic Stage Handoff Report with a populated Reviewer Focus section."""
     spec = load_workflow_spec()
     st = spec.stages_by_id[stage_id]
     scope_flag = f" --change-id {change_id}" if change_id else ""
+    focus_text = reviewer_focus.strip() or (
+        f"Review gate outcomes and pinned artifacts for `{st.id}` ({summary.strip()})."
+    )
     lines = [
         f"# Stage Handoff Report — `{st.id}` ({st.title})",
         "",
         f"- **Scope**: `{change_id or 'project'}`",
         f"- **Summary**: {summary.strip()}",
         f"- **Generated At**: `{state_store.now_iso()}`",
+        "",
+        "## Reviewer Focus",
+        "",
+        focus_text,
         "",
     ]
     lines.extend(_render_change_transparency_sections(root, stage_id, change_id))
@@ -719,3 +779,112 @@ def render_handoff_markdown(
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines), encoding="utf-8")
     return out
+
+
+AUTO_IV_MD_MARKER = "<!-- digoo:auto-generated:independent-verification -->"
+
+
+def render_independent_verification_markdown(
+    root: Path,
+    change_id: str,
+    *,
+    force: bool = False,
+) -> Path | None:
+    """Auto-render `changes/<change-id>/evidence/independent-verification.md` from the JSON verdict.
+
+    Leaves any human/reviewer-authored report untouched unless `force=True` or the file already
+    carries `AUTO_IV_MD_MARKER`.
+    """
+    base = Path(root).resolve()
+    ev_path = base / "changes" / change_id / "evidence" / "independent-verification.json"
+    rep_path = base / "changes" / change_id / "evidence" / "independent-verification.md"
+    if not ev_path.is_file():
+        return None
+    if rep_path.is_file() and not force:
+        try:
+            existing = rep_path.read_text(encoding="utf-8")
+        except Exception:
+            return None
+        if AUTO_IV_MD_MARKER not in existing:
+            return None
+    try:
+        doc = json.loads(ev_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(doc, dict):
+        return None
+
+    verdict = str(doc.get("verdict") or "UNKNOWN").upper()
+    if verdict == "PENDING":
+        return None
+
+    lines = [
+        AUTO_IV_MD_MARKER,
+        f"# Independent Verification Report — `{change_id}`",
+        "",
+        f"- **Verdict**: `{verdict}`",
+        f"- **Builder**: `{doc.get('builder_identity') or '-'}`",
+        f"- **Reviewer**: `{doc.get('reviewer_identity') or '-'}`",
+        f"- **Diff SHA-256**: `{doc.get('diff_sha256') or '-'}`",
+    ]
+    if doc.get("receipt_ref"):
+        lines.append(f"- **Receipt**: `{doc['receipt_ref']}`")
+    if doc.get("smoke_status"):
+        lines.append(f"- **Smoke Status**: `{doc['smoke_status']}`")
+
+    venv = doc.get("verification_env")
+    if isinstance(venv, dict) and venv:
+        lines.extend([
+            "",
+            "## Verification Environment",
+            "",
+            f"- **Mode**: `{venv.get('mode') or '-'}`",
+            f"- **Target**: `{venv.get('target') or '-'}`",
+            f"- **Used Stubs**: `{str(bool(venv.get('used_stubs', False))).lower()}`",
+        ])
+        ext_checks = [x for x in (venv.get("external_interface_checks") or []) if isinstance(x, dict)]
+        if ext_checks:
+            lines.extend(["", "| Interface | Mode | Target | Used Stubs | Verdict |", "|---|---|---|---|---|"])
+            for chk in ext_checks:
+                lines.append(
+                    f"| `{chk.get('id', '-')}` | `{chk.get('mode', '-')}` | `{chk.get('target', '-')}` | "
+                    f"`{str(bool(chk.get('used_stubs', False))).lower()}` | `{chk.get('verdict', '-')}` |"
+                )
+
+    test_runs = [x for x in (doc.get("test_runs") or []) if isinstance(x, dict)]
+    if test_runs:
+        lines.extend(["", "## Test Runs", "", "| Name | Status |", "|---|---|"])
+        for tr in test_runs:
+            lines.append(f"| `{tr.get('name', '-')}` | `{tr.get('status', '-')}` |")
+
+    tc_results = [x for x in (doc.get("tc_results") or []) if isinstance(x, dict)]
+    if tc_results:
+        lines.extend(["", "## Test Case Results", "", "| TC | Declared | Executed | Test File | Status |", "|---|---|---|---|---|"])
+        for tc in tc_results:
+            lines.append(
+                f"| `{tc.get('tc_id', '-')}` | `{tc.get('declared_level', '-')}` | "
+                f"`{tc.get('executed_level', '-')}` | `{tc.get('test_file', '-')}` | `{tc.get('status', '-')}` |"
+            )
+
+    jrn_checks = [x for x in (doc.get("journey_checks") or []) if isinstance(x, dict)]
+    if jrn_checks:
+        lines.extend(["", "## Journey Checks", "", "| Journey | Test File | Trace | Verdict |", "|---|---|---|---|"])
+        for jc in jrn_checks:
+            lines.append(
+                f"| `{jc.get('journey_id', '-')}` | `{jc.get('verified_by_test_file', '-')}` | "
+                f"{jc.get('reachability_trace') or '-'} | `{jc.get('verdict', '-')}` |"
+            )
+
+    notes = str(doc.get("summary") or doc.get("notes") or "").strip()
+    findings = [str(f).strip() for f in (doc.get("findings") or []) if str(f).strip()]
+    if notes or findings:
+        lines.extend(["", "## Summary & Findings", ""])
+        if notes:
+            lines.append(notes)
+        for f in findings:
+            lines.append(f"- {f}")
+
+    lines.append("")
+    rep_path.parent.mkdir(parents=True, exist_ok=True)
+    rep_path.write_text("\n".join(lines), encoding="utf-8")
+    return rep_path

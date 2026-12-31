@@ -24,11 +24,13 @@ def exceptions_path(root: Path, change_id: str) -> Path:
     return Path(root) / "changes" / change_id / "evidence" / "exceptions.json"
 
 
-def _norm_status(raw_status: Any, approver: str) -> str:
+def _norm_status(raw_status: Any, approver: str, *, allow_implicit_approve: bool = True) -> str:
     st = str(raw_status or "").strip().upper()
     if st in VALID_STATUSES:
         return st
-    return "APPROVED" if approver else "REQUESTED"
+    if allow_implicit_approve and approver:
+        return "APPROVED"
+    return "REQUESTED"
 
 
 def load_all_exceptions(
@@ -74,7 +76,7 @@ def load_all_exceptions(
                         {
                             "id": str(item.get("id") or f"EXC-{idx:03d}").strip(),
                             "kind": str(item.get("kind") or "").strip().lower(),
-                            "status": _norm_status(item.get("status"), approver),
+                            "status": _norm_status(item.get("status"), approver, allow_implicit_approve=False),
                             "path": str(item.get("path") or "").strip().replace("\\", "/"),
                             "rule": str(item.get("rule") or "").strip(),
                             "reason": str(item.get("reason") or "").strip(),
@@ -105,7 +107,7 @@ def load_all_exceptions(
                         {
                             "id": f"FD-{idx:03d}",
                             "kind": "footprint_delta",
-                            "status": _norm_status(item.get("status"), approver),
+                            "status": _norm_status(item.get("status"), approver, allow_implicit_approve=False),
                             "path": str(item["path"]).strip().replace("\\", "/"),
                             "rule": "",
                             "reason": str(item.get("reason") or "").strip(),

@@ -158,6 +158,13 @@ def gate_architecture_baseline(ctx: RunContext) -> list[Diagnostic]:
             allow_defer=True,
         )
     )
+    diags.extend(
+        ir_store.validate_cross_cutting(
+            mdoc.get("cross_cutting"),
+            rel="docs/architecture/baseline-manifest.json",
+            governance_doc=ir_store.load_governance_ir(ctx.root),
+        )
+    )
     return diags
 
 
@@ -960,6 +967,7 @@ def gate_independent_verification(ctx: RunContext) -> list[Diagnostic]:
         change_id=ctx.change_id,
     )
     iv_hash = str(doc.get("diff_sha256") or "").strip()
+    bv_builder = ""
     if bv_path.is_file():
         try:
             bv = json.loads(bv_path.read_text(encoding="utf-8"))
@@ -970,6 +978,15 @@ def gate_independent_verification(ctx: RunContext) -> list[Diagnostic]:
                         "IV_SELF_REVIEW_CROSSCHECK",
                         Severity.ERROR,
                         f"reviewer_identity ({reviewer!r}) matches Stage 08 builder_identity ({bv_builder!r}).",
+                        path=ev_rel,
+                    )
+                )
+            elif bv_builder and builder and builder.lower() != bv_builder.lower():
+                diags.append(
+                    Diagnostic(
+                        "IV_BUILDER_IDENTITY_MISMATCH",
+                        Severity.ERROR,
+                        f"Stage 09 builder_identity ({builder!r}) does not match Stage 08 pinned builder_identity ({bv_builder!r}).",
                         path=ev_rel,
                     )
                 )
@@ -1091,11 +1108,12 @@ def gate_independent_verification(ctx: RunContext) -> list[Diagnostic]:
     )
 
     # Verify unified exceptions.json (plus legacy static-waivers.json / footprint-delta.json) in Stage 09
+    # Always anchor self-signed check against Stage 08's pinned builder_identity when available.
     diags.extend(
         exceptions_store.validate_stage09_exceptions(
             ctx.root,
             ctx.change_id,
-            builder_identity=builder,
+            builder_identity=bv_builder or builder,
         )
     )
 
@@ -1965,8 +1983,18 @@ def gate_acceptance_audit(ctx: RunContext) -> list[Diagnostic]:
                             if isinstance(h, dict) and str(h.get("change_id") or "") == ctx.change_id
                         ]
                         updated = any(
-                            str(h.get("manifest_sha256") or "").strip()
-                            and str(h.get("manifest_sha256") or "").strip() != str(h.get("prev_manifest_sha256") or "").strip()
+                            (
+                                bool(str(h.get("semantic_sha256") or "").strip())
+                                and bool(str(h.get("prev_semantic_sha256") or "").strip())
+                                and str(h.get("semantic_sha256") or "").strip()
+                                != str(h.get("prev_semantic_sha256") or "").strip()
+                            )
+                            or (
+                                not str(h.get("semantic_sha256") or "").strip()
+                                and bool(str(h.get("manifest_sha256") or "").strip())
+                                and str(h.get("manifest_sha256") or "").strip()
+                                != str(h.get("prev_manifest_sha256") or "").strip()
+                            )
                             for h in history
                         )
                         if not updated:

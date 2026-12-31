@@ -94,18 +94,22 @@ def init_project_state(
     *,
     project_name: str = "PENDING",
     track: str = "full",
+    approval_policy: str | None = None,
 ) -> dict[str, Any]:
     """Initialize a fresh Schema 4.0 split-state project file."""
     spec = load_workflow_spec()
     track_spec = spec.track(track)
     first_stage = track_spec.project_stages[0] if track_spec.project_stages else "PROJECT_COMPLETE"
+    eff_policy = (approval_policy or track_spec.approval_policy or "standard").strip().lower()
+    if eff_policy not in ("standard", "auto-low-risk"):
+        raise StateError(f"Invalid approval_policy {eff_policy!r}; expected 'standard' or 'auto-low-risk'.")
 
     doc: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "toolkit_version": default_version_spec(__version__),
         "project_name": project_name,
         "track": track_spec.id,
-        "approval_policy": "standard",
+        "approval_policy": eff_policy,
         "baseline": {
             "status": "DRAFT",
             "frozen_at": "",

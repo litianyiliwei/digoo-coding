@@ -13,10 +13,11 @@ from typing import Any, BinaryIO
 
 from digoo import __version__
 from digoo.analyzers.footprint import compute_diff_snapshot
-from digoo.domain import RunContext
+from digoo.domain import RunContext, StageGateFailureError
 from digoo.engine import context as ctx_engine
 from digoo.engine import dag, guard
 from digoo.gates import run_stage_gates
+from digoo.gates.registry import summarize_gate_reports
 from digoo.spec import load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
 
@@ -57,6 +58,11 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Optional AC-00N filter to slice linked actions, APIs, field mappings, and test cases.",
                 },
+                "format": {
+                    "type": "string",
+                    "enum": ["text", "json"],
+                    "description": "Output format (default 'text' for minimal context overhead; 'json' for compact JSON).",
+                },
             },
             "required": ["stage"],
             "additionalProperties": False,
@@ -88,6 +94,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "stage": {"type": "string"},
                 "change_id": {"type": "string"},
                 "summary": {"type": "string"},
+                "reviewer_focus": {
+                    "type": "string",
+                    "description": "Optional concise reviewer focus points written directly into the review packet and handoff report.",
+                },
                 "rerun": {"type": "boolean", "description": "Force re-running quality-tests instead of reusing a matching PASS receipt."},
                 "base_ref": {"type": "string", "description": "Optional git base ref for footprint/diff computation."},
                 "preview": {"type": "boolean", "description": "Skip stage entry check (preview gates only)."},
@@ -257,23 +267,31 @@ class DigooMCPServer:
     def __init__(self, root: Path) -> None:
         self.root = Path(root).resolve()
 
-    def _call_tool(self, name: str, args: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    def _call_tool(self, name: str, args: dict[str, Any]) -> tuple[dict[str, Any] | str, bool]:
         try:
             if name == "digoo_next_step":
                 return dag.next_step(self.root), False
 
             if name == "digoo_context":
+                spec = load_workflow_spec()
+                stage = spec.resolve_stage(str(args["stage"]))
+                cid = args.get("change_id") or None
+                if stage.scope == "change" and not cid:
+                    raise ValueError(f"Stage {stage.id} is change-scoped and requires change_id.")
                 bundle = ctx_engine.build_stage_context(
                     self.root,
-                    str(args["stage"]),
-                    change_id=args.get("change_id") or None,
+                    stage.id,
+                    change_id=cid,
                     extract_ids=args.get("extract_ids") or None,
                     page_id=args.get("page_id") or None,
                     journey_id=args.get("journey_id") or None,
                     op_id=args.get("op_id") or None,
                     ac_id=args.get("ac_id") or None,
                 )
-                return bundle, False
+                fmt = str(args.get("format") or "text").strip().lower()
+                if fmt == "json":
+                    return bundle, False
+                return ctx_engine.format_stage_context_text(bundle), False
 
             if name == "digoo_check_stage":
                 spec = load_workflow_spec()
@@ -307,13 +325,14 @@ class DigooMCPServer:
                             "checks": [],
                         }, True
                 reports = run_stage_gates(ctx, dry_run=bool(args.get("dry_run", False)))
-                passed = all(r.passed for r in reports)
-                return {
-                    "stage_id": stage.id,
-                    "change_id": cid,
-                    "status": "PASS" if passed else "FAIL",
-                    "checks": [r.to_dict() for r in reports],
-                }, not passed
+                summary = summarize_gate_reports(
+                    reports,
+                    stage_id=stage.id,
+                    change_id=cid,
+                    track=track,
+                    dry_run=bool(args.get("dry_run", False)),
+                )
+                return summary, not bool(summary["passed"])
 
             if name == "digoo_finish_stage":
                 fin_opts: dict[str, Any] = {}
@@ -321,14 +340,40 @@ class DigooMCPServer:
                     fin_opts["rerun"] = True
                 if args.get("base_ref"):
                     fin_opts["base_ref"] = str(args["base_ref"])
-                res = dag.finish_stage(
-                    self.root,
-                    str(args["stage"]),
-                    summary=str(args["summary"]),
-                    change_id=args.get("change_id") or None,
-                    options=fin_opts,
-                )
-                return res, False
+                try:
+                    res = dag.finish_stage(
+                        self.root,
+                        str(args["stage"]),
+                        summary=str(args["summary"]),
+                        change_id=args.get("change_id") or None,
+                        options=fin_opts,
+                        reviewer_focus=str(args.get("reviewer_focus") or ""),
+                    )
+                except StageGateFailureError as exc:
+                    return summarize_gate_reports(
+                        exc.reports,  # type: ignore[arg-type]
+                        stage_id=exc.stage_id,
+                        change_id=exc.change_id,
+                        track=exc.track,
+                    ), True
+                gates = res.get("gates") or []
+                compact: dict[str, Any] = {
+                    "stage_id": res["stage_id"],
+                    "change_id": res["change_id"],
+                    "status": res["status"],
+                    "review_packet": res["review_packet"],
+                    "handoff_report": res["handoff_report"],
+                    "artifact_count": len(res.get("artifacts") or []),
+                    "gates_passed": sum(1 for g in gates if g.get("status") in ("PASS", "SKIP", "PLANNED") or (g.get("advisory") and g.get("status") == "WARN")),
+                    "gates_total": len(gates),
+                }
+                if res.get("current_step"):
+                    compact["current_step"] = res["current_step"]
+                if res.get("next_session_boundary"):
+                    compact["next_session_boundary"] = res["next_session_boundary"]
+                if res.get("auto_skipped"):
+                    compact["auto_skipped"] = res["auto_skipped"]
+                return compact, False
 
             if name == "digoo_start_change":
                 res = dag.start_change(
@@ -350,25 +395,57 @@ class DigooMCPServer:
                 return {"change_id": str(args["change_id"]), "design_source": ds}, False
 
             if name == "digoo_prepare_builder_evidence":
+                cid = str(args["change_id"])
                 doc = dag.prepare_builder_evidence(
                     self.root,
-                    str(args["change_id"]),
+                    cid,
                     builder_identity=str(args["builder"]),
                     smoke_evidence=args.get("smoke_evidence") if isinstance(args.get("smoke_evidence"), dict) else None,
                     base_ref=args.get("base_ref") or None,
                 )
-                return doc, False
+                return {
+                    "path": f"changes/{cid}/evidence/builder-verification.json",
+                    "written": True,
+                    "verdict": doc.get("verdict"),
+                    "diff_sha256": str(doc.get("diff_sha256") or "")[:12],
+                    "smoke_status": doc.get("smoke_status"),
+                    "tc_count": len(doc.get("tc_results") or []),
+                    "receipt_ref": doc.get("receipt_ref", ""),
+                }, False
 
             if name == "digoo_prepare_verifier_evidence":
+                cid = str(args["change_id"])
                 doc = dag.prepare_verifier_evidence(
                     self.root,
-                    str(args["change_id"]),
+                    cid,
                     reviewer_identity=str(args["reviewer"]),
                     mode=str(args.get("mode") or ""),
                     target=str(args.get("target") or ""),
                     base_ref=args.get("base_ref") or None,
                 )
-                return doc, False
+                pending: list[str] = []
+                if doc.get("verdict") == "PENDING":
+                    pending.append("receipt_missing")
+                venv = doc.get("verification_env") or {}
+                if isinstance(venv, dict):
+                    if not venv.get("mode"):
+                        pending.append("verification_env.mode")
+                    if not venv.get("target"):
+                        pending.append("verification_env.target")
+                    for ec in venv.get("external_interface_checks") or []:
+                        if isinstance(ec, dict) and not ec.get("verdict"):
+                            pending.append(f"external_interface_checks[{ec.get('id')}]")
+                for jc in doc.get("journey_checks") or []:
+                    if isinstance(jc, dict) and (not jc.get("reachability_trace") or not jc.get("verdict")):
+                        pending.append(f"journey_checks[{jc.get('journey_id')}]")
+                return {
+                    "path": f"changes/{cid}/evidence/independent-verification.json",
+                    "written": True,
+                    "verdict": doc.get("verdict"),
+                    "diff_sha256": str(doc.get("diff_sha256") or "")[:12],
+                    "tc_count": len(doc.get("tc_results") or []),
+                    "pending_fields": pending,
+                }, False
 
             if name == "digoo_ir_scaffold":
                 res = ir_store.scaffold_project_artifacts(
@@ -404,7 +481,7 @@ class DigooMCPServer:
             if name == "digoo_write_artifact":
                 rel = str(args["path"])
                 content = str(args["content"])
-                decision = guard.evaluate_write(self.root, rel)
+                decision = guard.evaluate_write(self.root, rel, content=content)
                 if not decision.allowed:
                     return {
                         "written": False,
@@ -509,9 +586,14 @@ class DigooMCPServer:
             if not isinstance(targs, dict):
                 return err(-32602, "Tool arguments must be a JSON object")
             payload, is_error = self._call_tool(tname, targs)
+            rendered = (
+                payload
+                if isinstance(payload, str)
+                else json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+            )
             return ok(
                 {
-                    "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}],
+                    "content": [{"type": "text", "text": rendered}],
                     "isError": is_error,
                 }
             )

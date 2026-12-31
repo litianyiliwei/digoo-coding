@@ -1,6 +1,7 @@
 """One-command environment, project state, IR, plugin parity, and toolchain doctor."""
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -87,10 +88,14 @@ def run_doctor(root: Path, *, home_dir: Path | None = None) -> dict[str, Any]:
             }
         )
 
-    # 6. Installed plugins parity
+    # 6. Installed plugins parity (version + spec_sha256)
     pstatus = status_plugins(home_dir=home_dir)
     installed = {k: v for k, v in pstatus.items() if v.get("installed")}
-    drifted = [k for k, v in installed.items() if v.get("version") != __version__]
+    drifted = [
+        k
+        for k, v in installed.items()
+        if v.get("version") != __version__ or v.get("up_to_date") is False
+    ]
     if not installed:
         checks.append(
             {
@@ -100,11 +105,15 @@ def run_doctor(root: Path, *, home_dir: Path | None = None) -> dict[str, Any]:
             }
         )
     elif drifted:
+        targets_csv = ",".join(drifted)
         checks.append(
             {
                 "id": "plugins",
                 "status": "WARN",
-                "detail": f"Version drift on {', '.join(drifted)} (expected {__version__}); re-run `digoo plugin install --all`.",
+                "detail": (
+                    f"Version/spec drift on {targets_csv} (expected v{__version__}, "
+                    f"spec {spec.raw_sha256[:12]}); re-run `digoo plugin install --targets {targets_csv}`."
+                ),
             }
         )
     else:
@@ -112,9 +121,41 @@ def run_doctor(root: Path, *, home_dir: Path | None = None) -> dict[str, Any]:
             {
                 "id": "plugins",
                 "status": "OK",
-                "detail": f"{len(installed)}/7 agent plugin(s) synced at v{__version__}",
+                "detail": f"{len(installed)}/7 agent plugin(s) synced at v{__version__} (spec {spec.raw_sha256[:12]})",
             }
         )
+
+    # 6b. Detect stale Claude Code marketplace/cache plugin entries shadowing local plugin
+    resolved_home = (home_dir or Path.home()).expanduser().resolve()
+    cc_registry = resolved_home / ".claude" / "plugins" / "installed_plugins.json"
+    if cc_registry.is_file():
+        try:
+            reg_doc = json.loads(cc_registry.read_text(encoding="utf-8"))
+            plugins_map = reg_doc.get("plugins") if isinstance(reg_doc, dict) else None
+            stale_entries: list[str] = []
+            if isinstance(plugins_map, dict):
+                for key, records in plugins_map.items():
+                    if "digoo-workflow" not in str(key).lower():
+                        continue
+                    rec_list = records if isinstance(records, list) else [records]
+                    for rec in rec_list:
+                        if isinstance(rec, dict):
+                            rver = str(rec.get("version") or "").strip()
+                            if rver and rver != __version__:
+                                stale_entries.append(f"{key}@{rver}")
+            if stale_entries:
+                checks.append(
+                    {
+                        "id": "claude-plugin-registry",
+                        "status": "WARN",
+                        "detail": (
+                            f"Claude Code installed_plugins.json pins stale {', '.join(stale_entries)} "
+                            f"(engine is v{__version__}); update or reinstall the Claude Code plugin to avoid skill/route mismatch."
+                        ),
+                    }
+                )
+        except Exception:
+            pass
 
     # 7. External tools snapshot
     tools = {name: bool(shutil.which(name)) for name in ("git", "uv", "node", "npm", "mvn", "go")}

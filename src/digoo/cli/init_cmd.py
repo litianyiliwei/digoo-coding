@@ -18,7 +18,7 @@ Describe your project scope, primary users, and target platforms here during Sta
 
 - Run `digoo next-step` (or MCP `digoo_next_step`) to determine the single safe next stage.
 - Run `digoo context --stage <NN> [--change-id <id>]` to load lean stage contracts and IR slices.
-- Never edit `.digoo/state/**` or `.digoo/events/**` manually.
+- Never edit `.digoo/state/**`, `.digoo/events/**`, or `.digoo/evidence/**` manually.
 """
 
 _AGENTS_ZH = """# AGENTS.md
@@ -33,7 +33,7 @@ _AGENTS_ZH = """# AGENTS.md
 
 - 运行 `digoo next-step`（或 MCP `digoo_next_step`）确定唯一安全阶段。
 - 运行 `digoo context --stage <NN> [--change-id <id>]` 加载极简上下文与 IR 切片。
-- 禁止手动编辑 `.digoo/state/**` 与 `.digoo/events/**`。
+- 禁止手动编辑 `.digoo/state/**`、`.digoo/events/**` 与 `.digoo/evidence/**`。
 """
 
 _GITIGNORE = """.digoo/state/.locks/
@@ -47,6 +47,7 @@ def init_project(
     project_name: str = "PENDING",
     track: str = "full",
     lang: str = "en",
+    approval_policy: str | None = None,
 ) -> dict[str, Any]:
     root = Path(project_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -56,7 +57,9 @@ def init_project(
     if state_store.has_state(root):
         skipped.append(".digoo/state/project.json")
     else:
-        state_store.init_project_state(root, project_name=project_name, track=track)
+        state_store.init_project_state(
+            root, project_name=project_name, track=track, approval_policy=approval_policy
+        )
         created.append(".digoo/state/project.json")
 
     agents_path = root / "AGENTS.md"

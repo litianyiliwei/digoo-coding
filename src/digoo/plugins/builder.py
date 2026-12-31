@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from digoo import DEFAULT_INSTALL_SOURCE, __version__
+from digoo.spec import load_workflow_spec
 
 PLUGIN_NAME = "digoo-workflow"
 MANAGED_FILENAME = ".digoo-managed.json"
@@ -36,9 +37,37 @@ _FOLDER_TARGETS: dict[str, tuple[str, ...]] = {
 
 _DIR_TARGETS: dict[str, tuple[str, bool]] = {
     "qoder": (".qoder", True),
-    "codex": (".codex", False),
+    "codex": (".codex", True),
     "workbuddy": (".workbuddy", True),
     "trae": (".trae", True),
+}
+
+_CLAUDE_SUBAGENTS: dict[str, str] = {
+    "digoo-builder.md": """---
+name: digoo-builder
+description: Focused Digoo v4 Stage 08 builder subagent for vertical journey/operation implementation in a clean context.
+tools: Read, Write, Edit, Bash, Glob, Grep
+---
+
+You are executing Digoo v4 Stage 08 (`08-implementation`).
+1. Run `digoo context --stage 08 --change-id <cid> [--journey-id <JRN-xxx> | --op-id <operationId>]`.
+2. Implement API + UI + positive behavioral test (include `TC-xxx` in the test title) strictly within `slice.owned`/`slice.integration`.
+3. Never edit `.digoo/state/**`, `.digoo/events/**`, `.digoo/evidence/**`, or frozen HARD constraints in `.digoo/ir/governance.json`.
+4. When completing the Change (not a partial slice), run `digoo check stage --step 08-implementation --change-id <cid>`, `digoo workflow prepare-builder-evidence --change-id <cid> --builder <id>`, and `digoo workflow finish-stage --step 08-implementation --change-id <cid> --summary "<summary>" --reviewer-focus "<focus>"`, then stop (never run `approve` or proceed into Stage 09).
+5. Return a concise summary of changed files, gate/test results, any requested `exceptions.json` items, and review packet path.
+""",
+    "digoo-independent-verifier.md": """---
+name: digoo-independent-verifier
+description: Independent read-only Digoo v4 Stage 09 verifier subagent executing in a clean context (reviewer != builder).
+tools: Read, Write, Edit, Bash, Glob, Grep
+---
+
+You are executing Digoo v4 Stage 09 (`09-independent-verify`) in an independent read-only session.
+1. Never edit business source files (enforced by `digoo guard`: only governed Stage 09 evidence under `changes/<cid>/evidence/` may be written).
+2. Run `digoo context --stage 09 --change-id <cid>` and independently verify tests (`digoo check stage --step 09-independent-verify --change-id <cid>`), real-environment config/data (STOP and ask the user if missing; zero stubs/mocks), and prototype fidelity (`visual-check.json` on `has_frontend_ui`).
+3. Use `reviewer_identity` distinct from Stage 08 `builder_identity`, approve/reject pending `changes/<cid>/evidence/exceptions.json` items, run `digoo workflow prepare-verifier-evidence --change-id <cid> --reviewer <id>`, complete `independent-verification.json` & `independent-verification.md`, and close with `digoo workflow finish-stage --step 09-independent-verify --change-id <cid> --summary "<summary>" --reviewer-focus "<focus>"` (never run `approve`).
+4. Return structured verdict, review packet path, findings, and any unresolved blockers requiring user input.
+""",
 }
 
 
@@ -78,6 +107,55 @@ def _mcp_config_payload() -> dict[str, Any]:
     }
 
 
+def _merge_mcp_server_entry(dst_mcp: Path, payload: dict[str, Any]) -> None:
+    """Non-destructively upsert only `mcpServers.digoo` in a shared user-scope `.mcp.json`."""
+    digoo_entry = dict((payload.get("mcpServers") or {}).get("digoo") or {})
+    if dst_mcp.is_file():
+        try:
+            existing = json.loads(dst_mcp.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise ValueError(
+                f"Existing MCP config {dst_mcp} is not valid JSON ({exc}); fix it before installing Digoo MCP."
+            ) from exc
+        if not isinstance(existing, dict):
+            raise ValueError(f"Existing MCP config {dst_mcp} must be a JSON object.")
+        servers = existing.get("mcpServers")
+        if servers is None:
+            servers = {}
+        elif not isinstance(servers, dict):
+            raise ValueError(f"Existing MCP config {dst_mcp} has non-object 'mcpServers'.")
+        merged_servers = dict(servers)
+        merged_servers["digoo"] = digoo_entry
+        merged = dict(existing)
+        merged["mcpServers"] = merged_servers
+        _write_json(dst_mcp, merged)
+    else:
+        _write_json(dst_mcp, {"mcpServers": {"digoo": digoo_entry}})
+
+
+def _remove_mcp_server_entry(dst_mcp: Path) -> None:
+    """Non-destructively remove only `mcpServers.digoo`; delete file only if nothing else remains."""
+    if not dst_mcp.is_file():
+        return
+    try:
+        existing = json.loads(dst_mcp.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(existing, dict):
+        return
+    servers = existing.get("mcpServers")
+    if not isinstance(servers, dict) or "digoo" not in servers:
+        return
+    remaining_servers = {k: v for k, v in servers.items() if k != "digoo"}
+    other_top_keys = {k: v for k, v in existing.items() if k != "mcpServers"}
+    if not remaining_servers and not other_top_keys:
+        dst_mcp.unlink(missing_ok=True)
+        return
+    updated = dict(other_top_keys)
+    updated["mcpServers"] = remaining_servers
+    _write_json(dst_mcp, updated)
+
+
 def build_target(target: str, dest: Path, *, lang: str = "en", include_mcp: bool = True) -> list[str]:
     """Synthesize a thin plugin directory for one target agent on demand."""
     if target not in TARGETS:
@@ -94,6 +172,7 @@ def build_target(target: str, dest: Path, *, lang: str = "en", include_mcp: bool
             shutil.copytree(sdir, dest / "skills" / sdir.name)
 
     rules = _render_rules(lang)
+    spec_sha = load_workflow_spec().raw_sha256
     guard_mode = (
         "native PreToolUse/beforeWrite hook (`hooks/hooks.json`) + MCP `digoo_write_artifact`"
         if target in ("claude-code", "cursor")
@@ -102,6 +181,7 @@ def build_target(target: str, dest: Path, *, lang: str = "en", include_mcp: bool
     readme = (
         f"# Digoo v4 Plugin ({target})\n\n"
         f"- Version: `{__version__}`\n"
+        f"- Spec SHA-256: `{spec_sha[:12]}`\n"
         f'- Install CLI: `uv tool install "{DEFAULT_INSTALL_SOURCE}@v{__version__}"`\n'
         "- MCP Server: `digoo mcp`\n"
         f"- Stage Guard: `digoo guard --adapter {target if target in ('claude-code', 'cursor', 'antigravity') else 'generic'}`\n"
@@ -119,6 +199,7 @@ def build_target(target: str, dest: Path, *, lang: str = "en", include_mcp: bool
                 "name": PLUGIN_NAME,
                 "displayName": "Digoo Workflow v4",
                 "version": __version__,
+                "spec_sha256": spec_sha,
                 "description": "Spec-driven, MCP-native AI R&D workflow governance plugin.",
                 "mcpServers": _mcp_config_payload()["mcpServers"] if include_mcp else {},
             },
@@ -127,7 +208,12 @@ def build_target(target: str, dest: Path, *, lang: str = "en", include_mcp: bool
     elif target == "claude-code":
         _write_json(
             dest / ".claude-plugin" / "plugin.json",
-            {"name": PLUGIN_NAME, "version": __version__, "description": "Digoo v4 workflow governance plugin."},
+            {
+                "name": PLUGIN_NAME,
+                "version": __version__,
+                "spec_sha256": spec_sha,
+                "description": "Digoo v4 workflow governance plugin.",
+            },
         )
         _write_json(
             dest / "hooks" / "hooks.json",
@@ -143,10 +229,18 @@ def build_target(target: str, dest: Path, *, lang: str = "en", include_mcp: bool
             },
         )
         _write_text(dest / "rules" / "workflow-rules.md", rules)
+        for aname, abody in _CLAUDE_SUBAGENTS.items():
+            _write_text(dest / "agents" / aname, abody)
     elif target == "cursor":
         _write_json(
             dest / ".cursor-plugin" / "plugin.json",
-            {"name": PLUGIN_NAME, "version": __version__, "rules": "./rules/", "skills": "./skills/"},
+            {
+                "name": PLUGIN_NAME,
+                "version": __version__,
+                "spec_sha256": spec_sha,
+                "rules": "./rules/",
+                "skills": "./skills/",
+            },
         )
         _write_text(
             dest / "rules" / "digoo-workflow.mdc",
@@ -157,18 +251,31 @@ def build_target(target: str, dest: Path, *, lang: str = "en", include_mcp: bool
             {"beforeWrite": [{"command": "digoo guard --adapter cursor"}]},
         )
     elif target == "qoder":
-        _write_json(dest / ".qoder-plugin" / "plugin.json", {"name": PLUGIN_NAME, "version": __version__})
+        _write_json(
+            dest / ".qoder-plugin" / "plugin.json",
+            {"name": PLUGIN_NAME, "version": __version__, "spec_sha256": spec_sha},
+        )
         _write_text(dest / "rules" / "digoo-workflow.md", rules)
     elif target == "codex":
         _write_json(
             dest / "plugin.json",
-            {"name": PLUGIN_NAME, "version": __version__, "skills": [f"./skills/{n}" for n in skill_names]},
+            {
+                "name": PLUGIN_NAME,
+                "version": __version__,
+                "spec_sha256": spec_sha,
+                "skills": [f"./skills/{n}" for n in skill_names],
+            },
         )
         _write_text(dest / "rules" / "digoo-workflow.md", rules)
     elif target == "workbuddy":
         _write_json(
             dest / ".codebuddy-plugin" / "plugin.json",
-            {"name": PLUGIN_NAME, "version": __version__, "skills": [f"./skills/{n}" for n in skill_names]},
+            {
+                "name": PLUGIN_NAME,
+                "version": __version__,
+                "spec_sha256": spec_sha,
+                "skills": [f"./skills/{n}" for n in skill_names],
+            },
         )
         _write_text(dest / "rules" / "digoo-workflow.md", rules)
     elif target == "trae":
@@ -223,7 +330,10 @@ def install_plugins(
                 if managed_file.is_file():
                     try:
                         old = json.loads(managed_file.read_text(encoding="utf-8"))
-                        _safe_clean_managed(base, list(old.get("paths") or []))
+                        old_paths = [p for p in (old.get("paths") or []) if p != ".mcp.json"]
+                        _safe_clean_managed(base, old_paths)
+                        if old.get("mcp_merged") or ".mcp.json" in (old.get("paths") or []):
+                            _remove_mcp_server_entry(base / ".mcp.json")
                     except Exception:
                         pass
                 managed_paths: list[str] = []
@@ -238,13 +348,19 @@ def install_plugins(
                     dst_r.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(built / "rules" / "digoo-workflow.md", dst_r)
                     managed_paths.append("rules/digoo-workflow.md")
+                mcp_merged = False
+                if include_mcp and (built / ".mcp.json").is_file():
+                    _merge_mcp_server_entry(base / ".mcp.json", _mcp_config_payload())
+                    mcp_merged = True
                 _write_json(
                     managed_file,
                     {
                         "plugin": PLUGIN_NAME,
                         "target": target,
                         "version": __version__,
+                        "spec_sha256": load_workflow_spec().raw_sha256,
                         "lang": lang,
+                        "mcp_merged": mcp_merged,
                         "paths": sorted(managed_paths),
                     },
                 )
@@ -272,7 +388,10 @@ def uninstall_plugins(targets: list[str], *, home_dir: Path | None = None) -> di
                 continue
             try:
                 old = json.loads(managed.read_text(encoding="utf-8"))
-                _safe_clean_managed(base, list(old.get("paths") or []))
+                old_paths = [p for p in (old.get("paths") or []) if p != ".mcp.json"]
+                _safe_clean_managed(base, old_paths)
+                if old.get("mcp_merged") or ".mcp.json" in (old.get("paths") or []):
+                    _remove_mcp_server_entry(base / ".mcp.json")
             except Exception:
                 pass
             managed.unlink(missing_ok=True)
@@ -282,6 +401,9 @@ def uninstall_plugins(targets: list[str], *, home_dir: Path | None = None) -> di
 
 def status_plugins(*, home_dir: Path | None = None) -> dict[str, dict[str, Any]]:
     home = (home_dir or Path.home()).expanduser().resolve()
+    spec = load_workflow_spec()
+    engine_spec_sha = spec.raw_sha256
+    expected_skills = {st.role_skill for st in spec.stages if st.role_skill}
     out: dict[str, dict[str, Any]] = {}
     for target in TARGETS:
         if target in _FOLDER_TARGETS:
@@ -293,8 +415,28 @@ def status_plugins(*, home_dir: Path | None = None) -> dict[str, dict[str, Any]]
             }
             mpath = manifests[target]
             if mpath.is_file():
-                ver = json.loads(mpath.read_text(encoding="utf-8")).get("version", "unknown")
-                out[target] = {"installed": True, "version": ver, "path": str(dest)}
+                doc = json.loads(mpath.read_text(encoding="utf-8"))
+                ver = doc.get("version", "unknown")
+                psha = doc.get("spec_sha256")
+                skills_dir = dest / "skills"
+                present_skills = (
+                    {p.name for p in skills_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file()}
+                    if skills_dir.is_dir()
+                    else set()
+                )
+                missing_skills = sorted(expected_skills - present_skills)
+                up_to_date = (ver == __version__) and (psha == engine_spec_sha) and not missing_skills
+                entry_out: dict[str, Any] = {
+                    "installed": True,
+                    "version": ver,
+                    "spec_sha256": psha,
+                    "engine_spec_sha256": engine_spec_sha,
+                    "up_to_date": up_to_date,
+                    "path": str(dest),
+                }
+                if missing_skills:
+                    entry_out["missing_skills"] = missing_skills
+                out[target] = entry_out
             else:
                 out[target] = {"installed": False, "version": None, "path": str(dest)}
         else:
@@ -303,12 +445,28 @@ def status_plugins(*, home_dir: Path | None = None) -> dict[str, dict[str, Any]]
             managed = base / MANAGED_FILENAME
             if managed.is_file():
                 doc = json.loads(managed.read_text(encoding="utf-8"))
-                out[target] = {
+                ver = doc.get("version", "unknown")
+                psha = doc.get("spec_sha256")
+                skills_dir = base / "skills"
+                present_skills = (
+                    {p.name for p in skills_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file()}
+                    if skills_dir.is_dir()
+                    else set()
+                )
+                missing_skills = sorted(expected_skills - present_skills)
+                up_to_date = (ver == __version__) and (psha == engine_spec_sha) and not missing_skills
+                entry_out = {
                     "installed": True,
-                    "version": doc.get("version", "unknown"),
+                    "version": ver,
+                    "spec_sha256": psha,
+                    "engine_spec_sha256": engine_spec_sha,
+                    "up_to_date": up_to_date,
                     "lang": doc.get("lang", "en"),
                     "path": str(base),
                 }
+                if missing_skills:
+                    entry_out["missing_skills"] = missing_skills
+                out[target] = entry_out
             else:
                 out[target] = {"installed": False, "version": None, "path": str(base)}
     return out

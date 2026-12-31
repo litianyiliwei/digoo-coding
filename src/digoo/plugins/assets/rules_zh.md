@@ -9,7 +9,7 @@
 3. **结构化 IR 真源**：领域需求、路线图、治理约束与 Change 契约一律写入 `.digoo/ir/*.json`，通过 `digoo ir render`（或 `digoo_ir_render`）渲染 Markdown 视图；禁止自写脚本绕过门禁。
 4. **阶段边界与停等审批**：
    - 严禁直接修改 `.digoo/state/**`、`.digoo/events/**`、`.digoo/evidence/**`；优先使用 MCP `digoo_write_artifact`（或遵守 `digoo guard` 钩子）。
-   - 阶段结束统一执行 `digoo workflow finish-stage --step <id> [--change-id <cid>] --summary "<摘要>"`，仅补齐 `## Reviewer Focus` 后**立即结束本轮等待人工审批**；仅在用户明确批准后运行 `digoo workflow approve --step <id> --approver "<user>" --transition`。
+   - 阶段结束统一执行 `digoo workflow finish-stage --step <id> [--change-id <cid>] --summary "<摘要>" --reviewer-focus "<审批重点>"`（严禁手动编辑 `.digoo/evidence/**`），并在聊天正文输出精简审批卡（结论、关键改动、遗留风险、待拍板点及 `approve` 命令）后**立即结束本轮等待人工审批**；仅在用户明确批准后运行 `digoo workflow approve --step <id> --approver "<user>" --transition`。
 5. **真实沟通与防造假红线**：
    - 先检视仓库现成资料、现有代码与测试固件，再就未决需求、技术选型、原型差异、缺失的真实环境配置或脱敏测试数据与用户沟通确认；严禁代答、虚构或私自拍板。
    - 阶段 08/09 严禁以静态门禁、纯函数单测或 stub/mock/fake 顶替 `component`/`e2e` 行为测试与真实环境验证；严禁向证据 JSON 写入明文密钥或敏感生产数据。

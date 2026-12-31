@@ -87,7 +87,7 @@ def git_changed_files(root: Path, *, base_ref: str | None = None) -> list[str] |
     if not (base / ".git").exists():
         return None
     proc = subprocess.run(
-        ["git", "-C", str(base), "status", "--porcelain", "-uall"],
+        ["git", "-C", str(base), "status", "--porcelain", "-z", "-uall"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -97,12 +97,18 @@ def git_changed_files(root: Path, *, base_ref: str | None = None) -> list[str] |
     if proc.returncode != 0:
         return None
     files: set[str] = set()
-    for line in proc.stdout.splitlines():
-        if len(line) < 4:
+    tokens = proc.stdout.split("\0")
+    i = 0
+    while i < len(tokens):
+        rec = tokens[i]
+        i += 1
+        if len(rec) < 4:
             continue
-        entry = line[3:].strip()
-        if " -> " in entry:
-            entry = entry.split(" -> ", 1)[1].strip()
+        status_xy = rec[:2]
+        entry = rec[3:]
+        if ("R" in status_xy or "C" in status_xy) and i < len(tokens):
+            # In `-z` mode, rename/copy emits `XY newpath\0oldpath\0`.
+            i += 1
         if entry:
             files.add(entry.replace("\\", "/"))
 
@@ -235,6 +241,8 @@ def check_change_footprint(
     for item in all_ex:
         if item["kind"] != "footprint_delta" or not item["path"]:
             continue
+        if item["status"] == "REJECTED":
+            continue
         if require_delta_approval and (item["status"] != "APPROVED" or not item["approved_by"]):
             code = "FOOTPRINT_DELTA_UNAPPROVED" if item["source"] == "footprint-delta.json" else "EXCEPTION_UNAPPROVED"
             diags.append(
@@ -242,6 +250,20 @@ def check_change_footprint(
                     code,
                     Severity.ERROR,
                     f"{item['source']} path {item['path']!r} is missing reviewer approval (status={item['status']!r}).",
+                    path=item["rel"],
+                )
+            )
+        elif (
+            not require_delta_approval
+            and item["source"] == "exceptions.json"
+            and item["status"] == "REQUESTED"
+            and not item["reason"]
+        ):
+            diags.append(
+                Diagnostic(
+                    "FOOTPRINT_DELTA_REASON_MISSING",
+                    Severity.INFO,
+                    f"{item['source']} path {item['path']!r} is REQUESTED without a reason; add reason before Stage 09 review.",
                     path=item["rel"],
                 )
             )

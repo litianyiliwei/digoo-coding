@@ -12,6 +12,7 @@ from digoo.domain import ArtifactSpec, GateBinding, GuidanceSpec, InputSpec, Spe
 
 VALID_INPUT_PRIORITIES: frozenset[str] = frozenset({"primary", "view", "on_demand"})
 VALID_SESSION_BOUNDARIES: frozenset[str] = frozenset({"continue", "fresh_recommended", "fresh_required"})
+VALID_APPROVAL_POLICIES: frozenset[str] = frozenset({"standard", "auto-low-risk"})
 
 
 @dataclass(frozen=True)
@@ -283,6 +284,9 @@ def validate_raw_spec(data: dict[str, Any]) -> list[str]:
             if not isinstance(cfg, dict):
                 errors.append(f"track {tid}: must be an object")
                 continue
+            ap = str(cfg.get("approval_policy", "standard"))
+            if ap not in VALID_APPROVAL_POLICIES:
+                errors.append(f"track {tid}: invalid approval_policy {ap!r}")
             for key, expected_scope in (("project_stages", "project"), ("change_stages", "change")):
                 for sid in cfg.get(key) or []:
                     if sid not in seen_ids:
@@ -339,7 +343,6 @@ def load_workflow_spec() -> WorkflowSpec:
                 gate_id=str(g["gate_id"]),
                 when=str(g.get("when", "")),
                 advisory=bool(g.get("advisory", False)),
-                params=dict(g.get("params") or {}),
             )
             for g in (row.get("gates") or [])
         )
@@ -394,6 +397,7 @@ def load_workflow_spec() -> WorkflowSpec:
             max_pages=int(cfg.get("max_pages", 0)),
             max_ui_actions=int(cfg.get("max_ui_actions", 0)),
             max_changed_files=int(cfg.get("max_changed_files", 0)),
+            approval_policy=str(cfg.get("approval_policy", "standard")),
         )
 
     stages_tuple = tuple(stages)

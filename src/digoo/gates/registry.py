@@ -156,3 +156,108 @@ def run_stage_gates(ctx: RunContext, *, dry_run: bool = False, max_workers: int 
                 ordered_results[idx] = fut.result()
 
     return [ordered_results[i] for i in range(len(stage.gates))]
+
+
+def summarize_gate_reports(
+    reports: list[GateReport],
+    *,
+    stage_id: str = "",
+    change_id: str | None = None,
+    track: str = "",
+    dry_run: bool = False,
+    max_info: int = 3,
+    max_priority_fixes: int = 3,
+) -> dict[str, object]:
+    """Build a compact, folded gate summary shared by CLI `check stage`, `finish-stage`, and MCP."""
+    sev_rank = {Severity.ERROR: 0, Severity.WARN: 1, Severity.INFO: 2}
+    failed = [r for r in reports if not r.passed]
+    status = "PLANNED" if dry_run else ("FAIL" if failed else "PASS")
+    checks: list[dict[str, object]] = []
+    total_info_omitted = 0
+    # Per-gate deduplicated error queues for round-robin priority_fixes (so one noisy gate cannot starve others)
+    gate_error_queues: list[list[dict[str, object]]] = []
+
+    for r in reports:
+        ordered = sorted(r.diagnostics, key=lambda d: sev_rank.get(d.severity, 3))
+        non_info = [d for d in ordered if d.severity != Severity.INFO]
+        info_diags = [d for d in ordered if d.severity == Severity.INFO]
+        keep_info = info_diags if len(info_diags) <= max_info else info_diags[: max(0, max_info - 1)]
+        omitted = len(info_diags) - len(keep_info)
+        total_info_omitted += omitted
+
+        entry: dict[str, object] = {
+            "id": r.gate_id,
+            "status": r.status.value,
+            "advisory": r.advisory,
+            "passed": r.passed,
+            "duration_ms": round(r.duration_ms, 1),
+            "summary": r.summary or r.reason or "ok",
+        }
+        if r.status == GateStatus.WARN and not r.advisory:
+            entry["blocking_warn"] = True
+
+        # Deduplicate identical fix_hint strings within the same gate (e.g. repeated 450-char schema templates)
+        seen_hints: set[str] = set()
+        diags_out: list[dict[str, object]] = []
+        for d in non_info + keep_info:
+            dd = d.to_dict()
+            hint = str(dd.get("fix_hint") or "").strip()
+            if hint:
+                if hint in seen_hints:
+                    dd.pop("fix_hint", None)
+                else:
+                    seen_hints.add(hint)
+            diags_out.append(dd)
+        if diags_out:
+            entry["diagnostics"] = diags_out
+        if omitted:
+            entry["info_omitted"] = omitted
+        checks.append(entry)
+
+        if not r.passed:
+            by_code: dict[str, dict[str, object]] = {}
+            for d in non_info:
+                if d.severity != Severity.ERROR:
+                    continue
+                if d.code not in by_code:
+                    by_code[d.code] = {
+                        "gate_id": r.gate_id,
+                        "code": d.code,
+                        "count": 1,
+                        "message": d.message,
+                        "fix_hint": d.fix_hint,
+                    }
+                else:
+                    by_code[d.code]["count"] = int(by_code[d.code]["count"]) + 1  # type: ignore[arg-type]
+            if by_code:
+                gate_error_queues.append(list(by_code.values()))
+
+    priority_fixes: list[dict[str, object]] = []
+    if gate_error_queues and max_priority_fixes > 0:
+        idx_per_gate = [0] * len(gate_error_queues)
+        while len(priority_fixes) < max_priority_fixes:
+            progressed = False
+            for gi, q in enumerate(gate_error_queues):
+                pos = idx_per_gate[gi]
+                if pos < len(q):
+                    priority_fixes.append(q[pos])
+                    idx_per_gate[gi] = pos + 1
+                    progressed = True
+                    if len(priority_fixes) >= max_priority_fixes:
+                        break
+            if not progressed:
+                break
+
+    result: dict[str, object] = {
+        "stage_id": stage_id,
+        "change_id": change_id,
+        "track": track,
+        "status": status,
+        "passed": len(failed) == 0,
+        "checks": checks,
+    }
+    if total_info_omitted:
+        result["info_omitted"] = total_info_omitted
+    if failed and priority_fixes:
+        result["priority_fixes"] = priority_fixes
+    return result

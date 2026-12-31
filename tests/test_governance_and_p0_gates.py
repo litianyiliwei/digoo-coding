@@ -66,7 +66,7 @@ def test_change_ir_shared_contract_external_iface_and_constraint_binding(tmp_pat
     write_json(ir_store.domain_ir_path(tmp_path), sample_domain_ir())
     write_json(ir_store.governance_ir_path(tmp_path), _sample_governance_ir())
 
-    ch = sample_change_ir("order-crud", has_frontend_ui=False)
+    ch = sample_change_ir("order-crud", has_frontend_ui=False, has_api=True)
     ch["do_operations"] = [{"do_id": "DO-999", "create": "Y"}]
     ch["shared_contract_impacts"] = [
         {
@@ -108,6 +108,26 @@ def test_change_ir_shared_contract_external_iface_and_constraint_binding(tmp_pat
     ch["static_waivers"] = [{"rule": "no-any", "path": "src/a.ts", "reason": "legacy lib", "approver": "alice"}]
     ch["constraint_bindings"] = [{"constraint_id": "CON-001", "status": "SATISFIED", "evidence": "Typed OrderResp DTO"}]
     write_json(ir_store.change_ir_path(tmp_path, "order-crud"), ch)
+    write_json(
+        tmp_path / "changes/order-crud/api/openapi.json",
+        {
+            "openapi": "3.0.3",
+            "info": {"title": "Order CRUD", "version": "1.0.0"},
+            "paths": {
+                "/orders": {
+                    "post": {
+                        "operationId": "createOrder",
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}}}}},
+                            }
+                        },
+                    }
+                }
+            },
+        },
+    )
     assert ir_store.validate_change_ir(tmp_path, "order-crud", phase="design", has_frontend_ui=False) == []
 
     ir_store.render_markdown_views(tmp_path, change_id="order-crud")

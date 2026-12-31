@@ -483,16 +483,21 @@ def validate_openapi_contract(path: Path) -> tuple[list[Diagnostic], dict[str, d
     return diags, operations
 
 
-def extract_operation_query_specs(path: Path) -> dict[str, dict[str, dict[str, Any]]]:
+def extract_operation_query_specs(
+    path: Path,
+    *,
+    doc: dict[str, Any] | None = None,
+) -> dict[str, dict[str, dict[str, Any]]]:
     """Extract compact per-operation query parameter specs (type, enum, style, explode, required).
 
     Returns ``{operationId: {param_name: {...}}}`` while skipping pure response envelope keys.
     Pagination/sort keys from ``QUERY_ENVELOPE_PARAMS`` are annotated with ``envelope: True``.
     """
-    try:
-        doc = load_openapi_doc(path)
-    except Exception:
-        return {}
+    if doc is None:
+        try:
+            doc = load_openapi_doc(path)
+        except Exception:
+            return {}
     if str(doc.get("x-api-scope") or "").lower() == "none":
         return {}
     paths_obj = doc.get("paths")
@@ -542,12 +547,17 @@ def extract_operation_query_specs(path: Path) -> dict[str, dict[str, dict[str, A
     return out
 
 
-def extract_all_operation_summaries(path: Path) -> list[dict[str, str]]:
+def extract_all_operation_summaries(
+    path: Path,
+    *,
+    doc: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
     """Return a compact index of all OpenAPI operations (`operation_id`, `method`, `path`, optional `summary`)."""
-    try:
-        doc = load_openapi_doc(path)
-    except Exception:
-        return []
+    if doc is None:
+        try:
+            doc = load_openapi_doc(path)
+        except Exception:
+            return []
     if str(doc.get("x-api-scope") or "").lower() == "none":
         return []
     paths_obj = doc.get("paths")
@@ -572,20 +582,133 @@ def extract_all_operation_summaries(path: Path) -> list[dict[str, str]]:
     return out
 
 
-def slice_openapi_operation(path: Path, op_id: str) -> dict[str, Any] | None:
-    """Extract a compact, self-contained contract slice for one `operationId` (resolving `$ref`)."""
+def _compact_scalar_example(val: Any, limit: int = 60) -> Any | None:
+    if isinstance(val, (bool, int, float)):
+        return val
+    if isinstance(val, str):
+        s = " ".join(val.split())
+        if not s:
+            return None
+        return s[:limit] + ("..." if len(s) > limit else "")
+    return None
+
+
+def _compact_text(val: Any, limit: int) -> str:
+    s = " ".join(str(val or "").split())
+    if not s:
+        return ""
+    return s[:limit] + ("..." if len(s) > limit else "")
+
+
+def _compact_schema_subset(
+    doc: dict[str, Any],
+    schema: Any,
+    *,
+    depth: int = 0,
+    seen_refs: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Return a faithful, compact JSON Schema subset preserving types, required, enums, metadata, and nesting."""
+    if depth > 6 or not isinstance(schema, dict):
+        return {}
+    next_seen = seen_refs
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/"):
+        if ref in seen_refs:
+            return {"$ref_cycle": ref.rsplit("/", 1)[-1]}
+        next_seen = seen_refs | {ref}
+    resolved = _resolve_ref(doc, schema)
+    if not resolved:
+        return {}
+
+    out: dict[str, Any] = {}
+    for key in (
+        "type",
+        "format",
+        "nullable",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "pattern",
+        "readOnly",
+        "writeOnly",
+    ):
+        if key in resolved and resolved[key] is not None:
+            out[key] = resolved[key]
+    title = _compact_text(resolved.get("title"), 60)
+    if title:
+        out["title"] = title
+    desc = _compact_text(resolved.get("description"), 120)
+    if desc:
+        out["description"] = desc
+    ex = _compact_scalar_example(resolved.get("example"))
+    if ex is not None:
+        out["example"] = ex
+    if isinstance(resolved.get("enum"), list) and resolved["enum"]:
+        out["enum"] = list(resolved["enum"])
+    if isinstance(resolved.get("required"), list) and resolved["required"]:
+        out["required"] = [str(r) for r in resolved["required"]]
+    if "additionalProperties" in resolved:
+        ap = resolved["additionalProperties"]
+        if isinstance(ap, bool):
+            out["additionalProperties"] = ap
+        elif isinstance(ap, dict):
+            sub_ap = _compact_schema_subset(doc, ap, depth=depth + 1, seen_refs=next_seen)
+            if sub_ap:
+                out["additionalProperties"] = sub_ap
+    for comb in ("oneOf", "anyOf", "allOf"):
+        raw_list = resolved.get(comb)
+        if isinstance(raw_list, list) and raw_list:
+            compacted = [
+                c
+                for c in (_compact_schema_subset(doc, item, depth=depth + 1, seen_refs=next_seen) for item in raw_list)
+                if c
+            ]
+            if compacted:
+                out[comb] = compacted
+    props = resolved.get("properties")
+    if isinstance(props, dict) and props:
+        out["properties"] = {
+            str(k): _compact_schema_subset(doc, v, depth=depth + 1, seen_refs=next_seen)
+            for k, v in props.items()
+        }
+    items = resolved.get("items")
+    if isinstance(items, dict):
+        sub_items = _compact_schema_subset(doc, items, depth=depth + 1, seen_refs=next_seen)
+        if sub_items:
+            out["items"] = sub_items
+    if "default" in resolved and resolved["default"] is not None:
+        out["default"] = resolved["default"]
+    return out
+
+
+def slice_openapi_operation(
+    path: Path,
+    op_id: str,
+    *,
+    doc: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Extract a faithful, self-contained contract slice for one `operationId` (resolving `$ref`).
+
+    Preserves query/path/header parameter schemas (including descriptions/examples/item constraints),
+    request/response JSON Schema subsets (types, required, nested properties, body enums, items,
+    additionalProperties, descriptions), non-2xx error response schemas, and security requirements.
+    """
     target_id = str(op_id or "").strip()
     if not target_id:
         return None
-    try:
-        doc = load_openapi_doc(path)
-    except Exception:
-        return None
+    if doc is None:
+        try:
+            doc = load_openapi_doc(path)
+        except Exception:
+            return None
     if str(doc.get("x-api-scope") or "").lower() == "none":
         return None
     paths_obj = doc.get("paths")
     if not isinstance(paths_obj, dict):
         return None
+
+    doc_security = doc.get("security") if isinstance(doc.get("security"), list) else None
 
     for url_path, path_item in paths_obj.items():
         if not isinstance(path_item, dict):
@@ -611,8 +734,21 @@ def slice_openapi_operation(path: Path, op_id: str) -> dict[str, Any] | None:
                 ptype = str(pschema.get("type") or "").strip()
                 if ptype:
                     pentry["type"] = ptype
+                if pschema.get("format"):
+                    pentry["format"] = str(pschema["format"])
                 if isinstance(pschema.get("enum"), list) and pschema["enum"]:
                     pentry["enum"] = list(pschema["enum"])
+                if "default" in pschema and pschema["default"] is not None:
+                    pentry["default"] = pschema["default"]
+                pdesc = _compact_text(param.get("description") or pschema.get("description"), 120)
+                if pdesc:
+                    pentry["description"] = pdesc
+                pex = _compact_scalar_example(param.get("example") if "example" in param else pschema.get("example"))
+                if pex is not None:
+                    pentry["example"] = pex
+                for ckey in ("minLength", "maxLength", "minimum", "maximum", "pattern"):
+                    if ckey in pschema and pschema[ckey] is not None:
+                        pentry[ckey] = pschema[ckey]
                 if ptype == "array":
                     items_raw = pschema.get("items")
                     items = _resolve_ref(doc, items_raw) if isinstance(items_raw, dict) else {}
@@ -620,6 +756,13 @@ def slice_openapi_operation(path: Path, op_id: str) -> dict[str, Any] | None:
                         pentry["items_type"] = str(items["type"])
                     if isinstance(items.get("enum"), list) and items["enum"]:
                         pentry["items_enum"] = list(items["enum"])
+                    extra_items = {
+                        k: items[k]
+                        for k in ("format", "minLength", "maxLength", "minimum", "maximum", "pattern")
+                        if k in items and items[k] is not None
+                    }
+                    if extra_items:
+                        pentry["items_constraints"] = extra_items
                     if param.get("style"):
                         pentry["style"] = str(param["style"])
                     if isinstance(param.get("explode"), bool):
@@ -627,25 +770,55 @@ def slice_openapi_operation(path: Path, op_id: str) -> dict[str, Any] | None:
                 params_out.append(pentry)
 
             req_fields: set[str] = set()
+            req_schema_subset: dict[str, Any] = {}
+            req_required: bool | None = None
             req_body = op.get("requestBody")
             if isinstance(req_body, dict):
-                jschema = (((req_body.get("content") or {}).get("application/json") or {}).get("schema"))
+                if isinstance(req_body.get("required"), bool):
+                    req_required = req_body["required"]
+                content = req_body.get("content") or {}
+                jschema = (content.get("application/json") or {}).get("schema")
+                if jschema is None and isinstance(content, dict) and content:
+                    first_media = next(iter(content.values()), None)
+                    if isinstance(first_media, dict):
+                        jschema = first_media.get("schema")
                 if jschema is not None:
                     rf, _ = _extract_leaf_fields(doc, jschema)
                     req_fields.update(f for f in rf if f not in ENVELOPE_FIELDS)
+                    req_schema_subset = _compact_schema_subset(doc, jschema)
 
             resp_fields: set[str] = set()
             resp_codes: list[str] = []
+            resp_2xx_schemas: dict[str, dict[str, Any]] = {}
+            error_responses: dict[str, dict[str, Any]] = {}
             for status_code, resp in (op.get("responses") or {}).items():
-                if not str(status_code).startswith("2") or not isinstance(resp, dict):
+                code_s = str(status_code)
+                if not isinstance(resp, dict):
                     continue
-                resp_codes.append(str(status_code))
-                if str(status_code) == "204":
-                    continue
-                jschema = (((resp.get("content") or {}).get("application/json") or {}).get("schema"))
-                if jschema is not None:
-                    sf, _ = _extract_leaf_fields(doc, jschema)
-                    resp_fields.update(f for f in sf if f not in ENVELOPE_FIELDS)
+                resolved_resp = _resolve_ref(doc, resp) if "$ref" in resp else resp
+                content = resolved_resp.get("content") or {}
+                jschema = (content.get("application/json") or {}).get("schema")
+                if code_s.startswith("2"):
+                    resp_codes.append(code_s)
+                    if code_s == "204":
+                        continue
+                    if jschema is not None:
+                        sf, _ = _extract_leaf_fields(doc, jschema)
+                        resp_fields.update(f for f in sf if f not in ENVELOPE_FIELDS)
+                        compact_s = _compact_schema_subset(doc, jschema)
+                        if compact_s:
+                            resp_2xx_schemas[code_s] = compact_s
+                elif code_s.startswith(("4", "5")) or code_s == "default":
+                    err_entry: dict[str, Any] = {}
+                    desc = str(resolved_resp.get("description") or "").strip()
+                    if desc:
+                        err_entry["description"] = desc[:160]
+                    if jschema is not None:
+                        compact_e = _compact_schema_subset(doc, jschema)
+                        if compact_e:
+                            err_entry["schema"] = compact_e
+                    if err_entry:
+                        error_responses[code_s] = err_entry
 
             sliced: dict[str, Any] = {
                 "operation_id": cur_id,
@@ -654,13 +827,24 @@ def slice_openapi_operation(path: Path, op_id: str) -> dict[str, Any] | None:
             }
             if str(op.get("summary") or "").strip():
                 sliced["summary"] = str(op["summary"]).strip()
+            effective_security = op["security"] if "security" in op else doc_security
+            if isinstance(effective_security, list):
+                sliced["security"] = effective_security
             if params_out:
                 sliced["parameters"] = params_out
+            if req_required is not None:
+                sliced["request_body_required"] = req_required
             if req_fields:
                 sliced["request_body_fields"] = sorted(req_fields)
+            if req_schema_subset:
+                sliced["request_body_schema"] = req_schema_subset
             if resp_codes:
                 sliced["response_2xx_codes"] = sorted(resp_codes)
             if resp_fields:
                 sliced["response_2xx_fields"] = sorted(resp_fields)
+            if resp_2xx_schemas:
+                sliced["response_2xx_schemas"] = resp_2xx_schemas
+            if error_responses:
+                sliced["error_responses"] = error_responses
             return sliced
     return None
