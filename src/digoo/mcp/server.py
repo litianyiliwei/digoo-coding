@@ -47,7 +47,15 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "journey_id": {
                     "type": "string",
-                    "description": "Optional JRN-00N filter to scope pages/actions/prototype slice.",
+                    "description": "Optional JRN-00N filter to scope pages/actions/prototype/API/test-case slice.",
+                },
+                "op_id": {
+                    "type": "string",
+                    "description": "Optional OpenAPI operationId filter for backend/full-stack task slicing.",
+                },
+                "ac_id": {
+                    "type": "string",
+                    "description": "Optional AC-00N filter to slice linked actions, APIs, field mappings, and test cases.",
                 },
             },
             "required": ["stage"],
@@ -129,6 +137,33 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "base_ref": {"type": "string"},
             },
             "required": ["change_id", "builder"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "digoo_prepare_verifier_evidence",
+        "description": "Auto-populate Stage 09 independent-verification.json from the protected independent receipt, live diff_sha256, and Change IR skeletons.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "change_id": {"type": "string"},
+                "reviewer": {"type": "string"},
+                "mode": {"type": "string"},
+                "target": {"type": "string"},
+                "base_ref": {"type": "string"},
+            },
+            "required": ["change_id", "reviewer"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "digoo_ir_scaffold",
+        "description": "Create non-destructive starter IR templates for project baseline Stages 02-04.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "stage": {"type": "string", "enum": ["02", "03", "04", "all"]},
+            },
             "additionalProperties": False,
         },
     },
@@ -235,6 +270,8 @@ class DigooMCPServer:
                     extract_ids=args.get("extract_ids") or None,
                     page_id=args.get("page_id") or None,
                     journey_id=args.get("journey_id") or None,
+                    op_id=args.get("op_id") or None,
+                    ac_id=args.get("ac_id") or None,
                 )
                 return bundle, False
 
@@ -321,6 +358,24 @@ class DigooMCPServer:
                     base_ref=args.get("base_ref") or None,
                 )
                 return doc, False
+
+            if name == "digoo_prepare_verifier_evidence":
+                doc = dag.prepare_verifier_evidence(
+                    self.root,
+                    str(args["change_id"]),
+                    reviewer_identity=str(args["reviewer"]),
+                    mode=str(args.get("mode") or ""),
+                    target=str(args.get("target") or ""),
+                    base_ref=args.get("base_ref") or None,
+                )
+                return doc, False
+
+            if name == "digoo_ir_scaffold":
+                res = ir_store.scaffold_project_artifacts(
+                    self.root,
+                    stage=str(args.get("stage") or "all"),
+                )
+                return res, False
 
             if name == "digoo_ir_validate":
                 diags = []

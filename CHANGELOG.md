@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.10.0 — 2026-12-31
+
+### Changed
+
+- **Context-Focus Slimming & 8 Focused Role Skills (`rules_zh.md`, `rules_en.md`, `skills/`, `workflow.spec.json`, `plugins/builder.py`, `cli/init_cmd.py`, `README.md`)** — Trimmed always-loaded bilingual global rules by ~76% (`rules_zh.md`: 5,752 -> 1,373 chars; `rules_en.md`: 9,657 -> 2,317 chars) to cross-stage invariants only; split monolithic `architect-analyst` (10,482 chars across Stages 02–07) into 4 cohesive stage-aligned skills (`analyst` for 02/05, `architect` for 03/04, `ui-reviewer` for 06, `designer` for 07) for 8 total focused role skills; added `InputSpec.priority` (`primary` | `view` | `on_demand`) and conditional `GuidanceSpec` (`when` / `tracks`) so non-applicable UI/API/track guidance is filtered out of `digoo context`.
+- **Stage 07 `development_mode` Baseline Inheritance (`ir_store.py`, `context.py`, `handoff.py`)** — Allowed Stage 07 `development_mode` to inherit a confirmed Stage 03 baseline (`inherited_from_baseline: true` or matching/upgraded `existing` mode + `summary`) without repeating redundant Q&A, while still enforcing user Q&A on `existing -> greenfield` downgrades and strictly requiring Change-scoped `codebase_understanding` whenever `mode == "existing"`.
+- **Expanded Vue/JSX Interactive Event Recognition (`ast_backend.py`, `wiring.py`)** — Extended `INTERACTIVE_TAG_RE` and `EMPTY_HANDLER_RE` to cover `input`, `blur`, `select`, `clear`, `keydown`, `keyup`, and `update:modelValue` / `update:model-value` handlers.
+
+### Added
+
+- **Full-Stack Context Slicing, OpenAPI Operation Slicer & Complete Text Rendering (`openapi.py`, `context.py`, `ir_store.py`, `cli/main.py`, `mcp/server.py`)** — Added `extract_all_operation_summaries()` and `slice_openapi_operation()` in `openapi.py`; added `--op-id` and `--ac-id` to `digoo context` / MCP `digoo_context` and upgraded `--journey-id` / `--page-id` into self-contained full-stack task packets (`scoped_journey`, `scoped_ui_actions`, `scoped_openapi_operations`, `scoped_field_mappings`, `scoped_acceptance_criteria`, `scoped_test_cases`, `slice`, demoting inlined monolithic inputs); fixed `format_stage_context_text()` to render full `IR_SLICE` items, actual `GOVERNANCE` entries, `INTERACTION_CHECKLIST`, `style`/`explode`, and `external` descriptions; extended `query_ir_by_ids` to index `external_interfaces`, page `controls[]`, `do_operations`, and `shared_contract_impacts`.
+- **Session Boundaries, Upstream Cold-Start Digest, `codebase_understanding` Flow-Through & Stage 08 Journey Progress (`models.py`, `workflow_spec.py`, `dag.py`, `context.py`)** — Added `StageSpec.session_boundary` (`continue` | `fresh_recommended` | `fresh_required`) surfaced in `next-step`, `context`, `approve`, and `transition`; injected compact stage-projected `upstream_digest` (stripping Stage 05/06 historical Q&A noise in Stages 08/09, flowing `codebase_understanding` into Stages 08/09, and tracking Stage 08 `journey_progress` from receipts); added upfront `preflight_checklist[]`, extended `governance.lessons` to Stages 02–09 and `open_questions` to Stage 06, and added advisory >30KB input slicing hints for OpenAPI/IR/design files.
+- **Stage 09 `prepare-verifier-evidence`, MCP `digoo_ir_scaffold` & `PRIORITY_FIXES` Grouping (`dag.py`, `cli/main.py`, `mcp/server.py`)** — Added `digoo workflow prepare-verifier-evidence` and MCP `digoo_prepare_verifier_evidence` (blocking self-review and pre-populating `builder_identity`, live `diff_sha256`, `test_runs`, `tc_results`, `external_interface_checks[]`, and `journey_checks[]` skeletons), exposed `digoo_ir_scaffold` via MCP, and upgraded `digoo check stage` CLI output with severity ordering, `INFO` collapsing, and top-3 `PRIORITY_FIXES`.
+- **Tests** — Added `tests/test_context_focus_optimizations.py` and expanded analyzer tests (`126 passed`, `25` registered gates, `io_closure: OK`).
+
 ## 4.9.0 — 2026-12-30
 
 ### Added

@@ -69,6 +69,7 @@
       "dependencies": [],
       "human_approval_required": true,
       "risk_level": "low",
+      "session_boundary": "continue",
       "inputs": [
         {
           "path": "AGENTS.md",
@@ -111,23 +112,24 @@
       "code": "02",
       "title": "Product requirements & domain IR",
       "scope": "project",
-      "role_skill": "architect-analyst",
+      "role_skill": "analyst",
       "dependencies": ["01-bootstrap"],
       "human_approval_required": true,
       "risk_level": "high",
+      "session_boundary": "continue",
       "inputs": [
         { "path": "AGENTS.md" },
-        { "path": "docs/project/toolchain-report.md" },
+        { "path": "docs/project/toolchain-report.md", "priority": "on_demand" },
         {
           "path": "external:business-materials",
           "source": "external",
-          "description": "Direct user requirements interview, domain documents, legacy system notes, and user-provided reference products"
+          "description": "Existing PRDs/domain docs plus user interview on gaps, scope, flows, DOs, BRs, and acceptance criteria"
         },
         {
           "path": "external:reference-sources",
           "source": "external",
           "required": true,
-          "description": "Competitor/similar-product references verified during discovery (or explicit NOT_APPLICABLE rationale in domain.json)"
+          "description": "Verified competitor/similar-product references (or NOT_APPLICABLE rationale in domain.json)"
         }
       ],
       "artifacts": [
@@ -159,11 +161,10 @@
         { "gate_id": "ir-governance", "when": "has_governance_ir" }
       ],
       "guidance": [
-        "Before asking the user, first check for existing organized requirements or business materials (PRDs, domain docs, meeting notes, legacy docs, or user-provided files) and record reviewed sources in requirements_discovery.existing_materials[].",
-        "Communicate with the user to confirm documented facts and clarify only gaps, ambiguities, conflicts, edge cases, scope/non-goals, roles, core flows, data objects, business rules, target platforms, and acceptance criteria; record Q&A and status='CONFIRMED' in domain.json requirements_discovery.",
-        "Research similar/competitor products (reference URLs/docs, strengths, gaps, takeaways) and record in domain.json competitor_research (status='COMPLETED', or status='NOT_APPLICABLE' with explicit reason when truly no comparable product exists).",
-        "Author flows, data objects (with owner & evolution_policy), business rules, roles, target platforms, and optional glossary/acceptance_policy in .digoo/ir/domain.json.",
-        "Record unresolved discovery questions in .digoo/ir/governance.json (open_questions[]) before proceeding; run `digoo ir render` to sync docs/product/requirements.md."
+        "Inspect existing PRDs/docs first (`requirements_discovery.existing_materials[]`), then clarify only gaps/ambiguities with the user and record real Q&A (`status='CONFIRMED'`).",
+        "Benchmark comparable products in `competitor_research` (`COMPLETED` with verified references/takeaways, or `NOT_APPLICABLE` + `reason`).",
+        "Author roles, flows, data objects (with `owner` and `evolution_policy`), business rules, and `target_platforms` in `.digoo/ir/domain.json`.",
+        "Log unresolved discovery questions in `.digoo/ir/governance.json` and run `digoo ir render` to sync `docs/product/requirements.md`."
       ]
     },
     {
@@ -171,30 +172,31 @@
       "code": "03",
       "title": "Architecture baseline freeze",
       "scope": "project",
-      "role_skill": "architect-analyst",
+      "role_skill": "architect",
       "dependencies": ["02-requirements"],
       "human_approval_required": true,
       "risk_level": "high",
+      "session_boundary": "fresh_recommended",
       "inputs": [
         { "path": "docs/project/toolchain-report.md" },
         { "path": ".digoo/ir/domain.json", "tracks": ["full"] },
-        { "path": "docs/product/requirements.md", "tracks": ["full"] },
+        { "path": "docs/product/requirements.md", "tracks": ["full"], "priority": "view" },
         { "path": ".digoo/ir/governance.json", "required": false, "when": "has_governance_ir", "tracks": ["full"] },
         {
           "path": "external:tech-stack-confirmation",
           "source": "external",
-          "description": "Direct user alignment and confirmation on technology stack choices, constraints, and trade-offs"
+          "description": "User confirmation on undecided technology stack choices, constraints, and trade-offs"
         },
         {
           "path": "external:development-mode-confirmation",
           "source": "external",
-          "description": "User confirmation of greenfield vs existing-codebase development (if existing, inspect and understand existing code before designing)"
+          "description": "User confirmation of greenfield vs existing codebase (inspect existing code first when existing)"
         },
         {
           "path": "external:external-interface-materials",
           "source": "external",
           "required": false,
-          "description": "Existing third-party/external interface docs, OpenAPI/SDK specs, auth/sandbox notes, and user confirmations (or explicit deferral to Stage 07)"
+          "description": "Third-party interface docs, SDK specs, auth/sandbox notes (or DEFERRED_TO_STAGE_07)"
         }
       ],
       "artifacts": [
@@ -238,11 +240,9 @@
         { "gate_id": "ir-governance", "when": "has_governance_ir" }
       ],
       "guidance": [
-        "Explicitly ask the user whether this project is greenfield development (`greenfield`) or built on existing code (`existing`), and record real Q&A in docs/architecture/baseline-manifest.json development_mode (status='CONFIRMED', mode, summary, questions_asked[]). If mode='existing', inspect and understand the existing codebase (architecture, modules, entrypoints, conventions, constraints) BEFORE designing, and record codebase_understanding (status='COMPLETED', reviewed_paths[], summary, optional key_findings[]/constraints[]).",
-        "Before asking the user, first inspect existing repository stack/manifests and docs/project/toolchain-report.md (record in tech_stack_selection.existing_stack[]).",
-        "Communicate with the user to align on undecided technology stack selections, trade-offs, and constraints (language/framework, database/storage, UI library, auth/deployment, testing stack); never choose unconfirmed stacks silently. Record confirmed decisions and Q&A in docs/architecture/baseline-manifest.json tech_stack_selection (status='CONFIRMED').",
-        "Check for existing external/third-party interface docs, SDKs, or specs and confirm with the user in baseline-manifest.json external_interfaces_review (status='CONFIRMED' with materials[] and Q&A, status='NONE' with reason, or status='DEFERRED_TO_STAGE_07' with reason if detailed interface materials will be confirmed in Stage 07).",
-        "Freeze architecture boundaries, stacks, and shared DO/DF ownership (Tolerant Reader vs Fail-Fast) before approving."
+        "Align `development_mode` (`greenfield`|`existing`; inspect codebase first for `codebase_understanding` when `existing`), `tech_stack_selection` (inspect manifests + `toolchain-report.md` into `existing_stack[]` first), and `external_interfaces_review` (`CONFIRMED`|`NONE`|`DEFERRED_TO_STAGE_07`) in one packed conversation.",
+        "Freeze architecture boundaries, stacks, and shared DO/DF ownership (Tolerant Reader vs Fail-Fast) in `architecture.md` and `baseline-manifest.json`.",
+        "Configure stack test/component/e2e/smoke commands in `quality-gates.json` when automated verification applies."
       ]
     },
     {
@@ -250,10 +250,11 @@
       "code": "04",
       "title": "Proposal planning & Change roadmap IR",
       "scope": "project",
-      "role_skill": "architect-analyst",
+      "role_skill": "architect",
       "dependencies": ["03-architecture"],
       "human_approval_required": true,
       "risk_level": "low",
+      "session_boundary": "continue",
       "inputs": [
         { "path": ".digoo/ir/domain.json" },
         { "path": "docs/architecture/baseline-manifest.json" },
@@ -279,8 +280,8 @@
         { "gate_id": "ir-roadmap" }
       ],
       "guidance": [
-        "Prefer cohesive domain milestones (2-5 Changes, AC budget <= 30) with an acyclic dependency graph.",
-        "Run `digoo ir render` to sync docs/product/roadmap.md from .digoo/ir/roadmap.json."
+        "Slice domain goals into cohesive Changes (2-5 per milestone, AC budget <= 30) with an acyclic dependency DAG.",
+        "Run `digoo ir render` to sync `docs/product/roadmap.md` from `.digoo/ir/roadmap.json`."
       ]
     },
     {
@@ -288,25 +289,26 @@
       "code": "05",
       "title": "Change requirements & baseline impact",
       "scope": "change",
-      "role_skill": "architect-analyst",
+      "role_skill": "analyst",
       "dependencies": ["04-roadmap"],
       "human_approval_required": true,
       "risk_level": "high",
+      "session_boundary": "fresh_recommended",
       "inputs": [
         { "path": ".digoo/ir/domain.json", "tracks": ["full"] },
-        { "path": ".digoo/ir/roadmap.json", "tracks": ["full"] },
-        { "path": "docs/architecture/baseline-manifest.json" },
+        { "path": ".digoo/ir/roadmap.json", "tracks": ["full"], "priority": "on_demand" },
+        { "path": "docs/architecture/baseline-manifest.json", "priority": "on_demand" },
         { "path": ".digoo/ir/governance.json", "required": false, "when": "has_governance_ir" },
         {
           "path": "external:user-clarifications",
           "source": "external",
-          "description": "Existing prepared Change requirements/business materials plus direct user clarifications and scope confirmations"
+          "description": "Existing Change PRDs/tickets plus user clarifications on scope, edge cases, ACs, and UI/API surface"
         },
         {
           "path": "external:reference-sources",
           "source": "external",
           "required": false,
-          "description": "Similar-product/competitor references for this Change's feature design (or explicit NOT_APPLICABLE rationale)"
+          "description": "Similar-product references for this feature (or NOT_APPLICABLE rationale)"
         }
       ],
       "artifacts": [
@@ -330,11 +332,9 @@
         { "gate_id": "change-requirements" }
       ],
       "guidance": [
-        "Before asking the user, first check for existing organized Change requirements or business materials (PRDs, tickets, docs, or user-provided files; on `full` track also Stage 02 domain/roadmap IR) and record reviewed sources in requirements_discovery.existing_materials[].",
-        "Communicate with the user to confirm documented facts and clarify only gaps, ambiguities, conflicts, Change scope, user flows, edge cases, non-goals, acceptance criteria, and frontend/API surface; record Q&A and status='CONFIRMED' in requirements_discovery.",
-        "Research similar products' design for this feature (reference URLs/docs, strengths, gaps, takeaways) and record in competitor_research (status='COMPLETED', or status='NOT_APPLICABLE' with explicit reason for internal/technical-only Changes).",
-        "Explicitly declare whether this Change involves frontend page development (`has_frontend_ui: true|false`, `target_platforms`) and backend/API surface (`has_api: true|false`) in .digoo/ir/changes/<change-id>.json.",
-        "Declare acceptance_criteria (within track AC budget), referenced DO/BR IDs, and baseline_impact; never edit frozen project baseline files directly during a Change."
+        "Inspect existing Change docs first (`requirements_discovery.existing_materials[]`), clarify gaps/scope with the user (`status='CONFIRMED'`), and record `competitor_research` (`COMPLETED` or `NOT_APPLICABLE` + `reason`).",
+        "Explicitly declare `has_frontend_ui`, `target_platforms`, and `has_api` in `.digoo/ir/changes/<change-id>.json`.",
+        "Author `acceptance_criteria` within track budget, referenced DO/BR IDs, and `baseline_impact`; never edit frozen baseline files directly."
       ]
     },
     {
@@ -342,21 +342,22 @@
       "code": "06",
       "title": "UI/prototype design & requirements consistency review",
       "scope": "change",
-      "role_skill": "architect-analyst",
+      "role_skill": "ui-reviewer",
       "dependencies": ["05-feature-spec"],
       "conditional": true,
       "human_approval_required": true,
       "risk_level": "high",
+      "session_boundary": "fresh_recommended",
       "inputs": [
         { "path": ".digoo/ir/changes/<change-id>.json" },
-        { "path": "changes/<change-id>/proposal.md" },
-        { "path": ".digoo/ir/domain.json", "tracks": ["full"] },
-        { "path": "docs/product/requirements.md", "required": false, "tracks": ["full"] },
+        { "path": "changes/<change-id>/proposal.md", "priority": "view" },
+        { "path": ".digoo/ir/domain.json", "tracks": ["full"], "priority": "on_demand" },
+        { "path": "docs/product/requirements.md", "required": false, "tracks": ["full"], "priority": "view" },
         {
           "path": "external:prototype-consistency-confirmation",
           "source": "external",
           "when": "has_frontend_ui",
-          "description": "Item-by-item user confirmation and modification decisions for every prototype-vs-requirements discrepancy before closing Stage 06"
+          "description": "Item-by-item user confirmation and modification decisions for every prototype-vs-requirements discrepancy"
         }
       ],
       "artifacts": [
@@ -386,10 +387,18 @@
         { "gate_id": "ui-design-audit", "when": "has_frontend_ui" }
       ],
       "guidance": [
-        "Check whether this Change involves frontend page development (clarified in Stage 05 requirements): if yes, execute Stage 06; otherwise Stage 06 completes/skips directly to Stage 07.",
-        "Explicitly ask the user whether the prototype is user-provided (`user-provided`) or generated (`generated`); if generated, continue asking whether to use an MCP tool (and which MCP server) or HTML generation, then record mode + generator/mcp_server + concrete `reference` (local path, URL, or design frame ID) via `digoo workflow set-design-source`.",
-        "After the prototype is finished, reconcile it thoroughly against Stage 05 Change IR/proposal.md and Stage 02 domain requirements (flows, roles, pages/actions, data fields, business rules, states/edge cases, ACs). If ANY inconsistency exists, confirm EACH discrepancy one by one with the user (never guess, waive, or defer to Stage 07/08), modify the prototype and/or requirements (`UPDATE_PROTOTYPE`, `UPDATE_REQUIREMENTS` + `digoo ir render`, or `UPDATE_BOTH`), and re-verify until completely consistent.",
-        "Record the reconciliation in `.digoo/ir/changes/<change-id>.json` `prototype_consistency_review` (`status='CONSISTENT'`, `checked_against[]`, `summary`, `discrepancies[]` with every item having `id`, `requirement_desc`, `prototype_desc`, `question`, `user_answer`, `resolution`, `modified_artifacts[]`, `status='RESOLVED'`); Stage 06 cannot finish until consistent. For multi-page or large (>500-line) HTML prototypes, prefer splitting into one HTML file per page under `changes/<change-id>/design/prototype/` (with shared `styles.css` and `index.html` as `design_source.reference`, plus per-page `pages[].prototype_ref`)."
+        {
+          "text": "Confirm prototype source (`user-provided`|`generated` -> `mcp`+`mcp_server`|`html` + concrete `reference`) via `digoo workflow set-design-source`; split >500-line/multi-page HTML into `changes/<change-id>/design/prototype/PAGE-00N-*.html`.",
+          "when": "has_frontend_ui"
+        },
+        {
+          "text": "Reconcile finished prototype against Stage 05/02 requirements; confirm EVERY discrepancy one by one with the user, update prototype and/or requirements (`UPDATE_PROTOTYPE`|`UPDATE_REQUIREMENTS`+`digoo ir render`|`UPDATE_BOTH`, never waive/defer), and record `prototype_consistency_review` (`status='CONSISTENT'`, all items `RESOLVED`).",
+          "when": "has_frontend_ui"
+        },
+        {
+          "text": "Complete `changes/<change-id>/design/ui-audit.md` with `PAGE-00N` index and Requirements-UI Consistency Check.",
+          "when": "has_frontend_ui"
+        }
       ]
     },
     {
@@ -397,10 +406,11 @@
       "code": "07",
       "title": "Detailed design, API/UI contracts & implementation slice",
       "scope": "change",
-      "role_skill": "architect-analyst",
+      "role_skill": "designer",
       "dependencies": ["06-ui-review"],
       "human_approval_required": true,
       "risk_level": "high",
+      "session_boundary": "fresh_recommended",
       "inputs": [
         { "path": ".digoo/ir/changes/<change-id>.json" },
         { "path": "AGENTS.md", "tracks": ["micro"] },
@@ -420,13 +430,13 @@
         {
           "path": "external:development-mode-confirmation",
           "source": "external",
-          "description": "User confirmation of greenfield vs existing-codebase development for this Change (if existing, inspect and understand relevant existing code before detailed design)"
+          "description": "Confirm (or inherit from Stage 03 baseline) greenfield vs existing code; inspect relevant existing code before designing"
         },
         {
           "path": "external:external-interface-materials",
           "source": "external",
           "required": false,
-          "description": "External/third-party interface docs, OpenAPI/SDK specs, auth/sandbox notes, and user confirmations for this Change"
+          "description": "External interface docs, SDK specs, auth/sandbox notes, and user confirmations for this Change"
         }
       ],
       "artifacts": [
@@ -470,12 +480,17 @@
         { "gate_id": "slice-overlap", "advisory": true }
       ],
       "guidance": [
-        "Explicitly ask the user whether this Change is greenfield development (`greenfield`) or built on existing code (`existing`), and record real Q&A in .digoo/ir/changes/<change-id>.json development_mode (status='CONFIRMED', mode, summary, questions_asked[]). If mode='existing', inspect and understand the relevant existing code (files, modules, call chains, contracts, conventions, constraints) BEFORE authoring detailed design, and record codebase_understanding (status='COMPLETED', reviewed_paths[], summary, optional key_findings[]/constraints[]).",
-        "If this Change integrates external/third-party interfaces (or Stage 03 set external_interfaces_review.status='DEFERRED_TO_STAGE_07'), first inspect existing interface docs/SDKs/configs and communicate with the user to confirm interface docs, auth/credentials, sandbox availability, rate limits/error codes, and callbacks; record external_interfaces_review (status='CONFIRMED' with materials[] & Q&A, or status='NONE' with reason) plus external_interfaces[] (id, provider, verification_strategy).",
-        "Define field-level OpenAPI 2xx schemas, declare closed-set `enum` values explicitly in OpenAPI (annotate dynamic dictionary/config sources instead of bare guesses), set explicit `style` and `explode` on every query array parameter (e.g. `style: \"form\"`, `explode: true`), and document Fail-Fast HTTP 400 behavior for unknown query keys and invalid enum values on live internal APIs.",
-        "Bind every UI control + page-init lifecycle in IR ui_actions (use operation_sequence[] for single-click multi-API orchestration, plus pre_state/post_state/navigates_to), and declare Implementation Slice (owned/integration paths). Claim every OpenAPI business query param via `pages[].controls[]` (`binds_query_param`/`options_enum`/`dom_marker`/`action_id`, exempt from `max_ui_actions`) or `pages[].non_ui_params[]`, or set `fixed_params` on non-filter summary widgets; never bundle 3+ controls into one coarse action label.",
-        "When has_frontend_ui is true, declare pages[].component_path and user_journeys[] covering positive component/e2e test cases, and never silently split prototype UX into extra clicks (record approved ux_deviations[] instead).",
-        "Enumerate all repo-wide writers/readers for any shared DO/DF touched by this Change."
+        "Record `development_mode` (may inherit confirmed Stage 03 baseline via `inherited_from_baseline: true` unless switching `existing -> greenfield` or on `micro`); when `mode='existing'`, inspect relevant code FIRST and record Change-scoped `codebase_understanding`.",
+        "If `external_interfaces[]` are declared or Stage 03 deferred review, confirm docs/auth/sandbox/callbacks in `external_interfaces_review` (`CONFIRMED` or `NONE` + `reason`).",
+        {
+          "text": "Freeze OpenAPI 2xx schemas, closed-set `enum` values, explicit query array `style`/`explode`, `field_mappings[]`, and Fail-Fast HTTP 400 behavior for unknown query keys/invalid enums.",
+          "when": "has_api"
+        },
+        {
+          "text": "Declare `pages[]` (`component_path`, `prototype_ref`, `controls[]`/`non_ui_params[]`), lifecycle + `operation_sequence[]` `ui_actions[]` (never bundle 3+ controls or silently split prototype UX; record approved `ux_deviations[]`), and `user_journeys[]` bound to positive `component`/`e2e` `test_cases[]`.",
+          "when": "has_frontend_ui"
+        },
+        "Declare `slice.owned`/`slice.integration`, repo-wide `shared_contract_impacts[]`, `constraint_bindings[]`, and AC-covering `test_cases[]`, then run `digoo ir render`."
       ]
     },
     {
@@ -487,9 +502,10 @@
       "dependencies": ["07-detailed-design"],
       "human_approval_required": true,
       "risk_level": "low",
+      "session_boundary": "fresh_recommended",
       "inputs": [
         { "path": ".digoo/ir/changes/<change-id>.json" },
-        { "path": "changes/<change-id>/design.md" },
+        { "path": "changes/<change-id>/design.md", "priority": "view" },
         {
           "path": "changes/<change-id>/api/openapi.json",
           "required": false,
@@ -503,19 +519,22 @@
           "path": "docs/architecture/quality-gates.json",
           "required": false,
           "when": "has_quality_gates",
-          "tracks": ["full", "standard"]
+          "tracks": ["full", "standard"],
+          "priority": "on_demand"
         },
         {
           "path": ".digoo/ir/governance.json",
           "required": false,
           "when": "has_governance_ir",
-          "tracks": ["full", "standard"]
+          "tracks": ["full", "standard"],
+          "priority": "on_demand"
         },
         {
           "path": "changes/<change-id>/design/ui-audit.md",
           "required": false,
           "when": "has_frontend_ui",
-          "tracks": ["full"]
+          "tracks": ["full"],
+          "priority": "view"
         },
         {
           "path": "changes/<change-id>/design/prototype.html",
@@ -565,12 +584,16 @@
         { "gate_id": "slice-overlap", "advisory": true }
       ],
       "guidance": [
-        "Implement vertically one user_journey (JRN-xxx) at a time: API + component + positive component/e2e behavior test -> green -> next JRN.",
-        "Implement strictly within declared Implementation Slice paths (or record justified footprint_delta and static_waiver requests in changes/<change-id>/evidence/exceptions.json for Stage 09 reviewer approval).",
-        "When `has_frontend_ui` is true, treat Stage 06 prototype HTML (`design_source.reference` / per-page `pages[].prototype_ref`) as the authoritative source for layout, CSS, copy, and all states (including non-primary/transient states such as loading/parsing/error); to control context length, run `digoo context --stage 08 --change-id <cid> --page-id <PAGE-00N>` (or `--journey-id <JRN-00N>`) so you read only the compact `controls[]`, `api_query_params`, and current page's sliced HTML rather than loading a monolithic prototype file.",
-        "When `has_api` is true, keep a single source of truth with OpenAPI (prefer generating client requests/types or configuring one shared HTTP `paramsSerializer` aligned with OpenAPI `style`/`explode`), and reject unknown query keys and invalid enum values with HTTP 400 instead of silently ignoring them via manual request parsing.",
-        "Run `digoo check stage --step 08-implementation --change-id <cid>` to produce test-execution-receipt.json, then `digoo workflow prepare-builder-evidence --change-id <cid> --builder <id>` to auto-populate builder-verification.json from the receipt and live diff_sha256 (`finish-stage` reuses a matching PASS receipt unless `--rerun` is passed).",
-        "Never substitute static gates (ui-wiring/backend-wiring) for component/e2e tests; zero fake handlers, zero placeholder response literals, zero raw DB entities in controller contracts."
+        {
+          "text": "Implement vertically one `user_journey` at a time via `digoo context --stage 08 --change-id <cid> --journey-id <JRN-xxx>` (or `--page-id`); follow scoped Stage 06 prototype HTML for DOM/CSS/copy/all states and write real positive `component`/`e2e` tests.",
+          "when": "has_frontend_ui"
+        },
+        {
+          "text": "Scope backend work via `--op-id <operationId>` (or `--ac-id`), keep OpenAPI SSOT (generated client or shared `paramsSerializer`), and fail fast with HTTP 400 on unknown query keys/invalid enums.",
+          "when": "has_api"
+        },
+        "Stay within `slice.owned`/`slice.integration` (record justified `footprint_delta`/`static_waiver` requests in `changes/<change-id>/evidence/exceptions.json` for Stage 09 sign-off); zero fake handlers, placeholder literals, or raw DB entity exposure.",
+        "Run `digoo check stage --step 08-implementation --change-id <cid>`, then `digoo workflow prepare-builder-evidence --change-id <cid> --builder <id>` and `finish-stage` (reuses matching PASS receipt unless `--rerun`)."
       ]
     },
     {
@@ -583,10 +606,11 @@
       "human_approval_required": true,
       "risk_level": "high",
       "independent_session_required": true,
+      "session_boundary": "fresh_required",
       "inputs": [
         { "path": ".digoo/ir/changes/<change-id>.json" },
         { "path": "changes/<change-id>/evidence/builder-verification.json" },
-        { "path": ".digoo/state/receipts/<change-id>/test-execution-receipt.json", "required": false, "when": "has_quality_gates" },
+        { "path": ".digoo/state/receipts/<change-id>/test-execution-receipt.json", "required": false, "when": "has_quality_gates", "priority": "on_demand" },
         {
           "path": "changes/<change-id>/api/openapi.json",
           "required": false,
@@ -601,17 +625,20 @@
           "path": ".digoo/ir/governance.json",
           "required": false,
           "when": "has_governance_ir",
-          "tracks": ["full", "standard"]
+          "tracks": ["full", "standard"],
+          "priority": "on_demand"
         },
         {
           "path": "changes/<change-id>/design.md",
-          "tracks": ["full", "standard"]
+          "tracks": ["full", "standard"],
+          "priority": "view"
         },
         {
           "path": "changes/<change-id>/design/ui-audit.md",
           "required": false,
           "when": "has_frontend_ui",
-          "tracks": ["full"]
+          "tracks": ["full"],
+          "priority": "view"
         },
         {
           "path": "changes/<change-id>/design/prototype.html",
@@ -631,13 +658,13 @@
           "path": "external:real-env-config",
           "source": "external",
           "required": false,
-          "description": "User-provided real-environment configuration when needed (endpoints, sandbox credentials/env var names, test accounts, callbacks; never commit raw secrets into evidence JSON)"
+          "description": "User-provided real-environment config when missing (URLs, sandbox env var names, test accounts, callbacks; never commit raw secrets)"
         },
         {
           "path": "external:real-env-test-data",
           "source": "external",
           "required": false,
-          "description": "User-provided desensitized real-environment test data when existing fixtures/seeds are insufficient (test account refs, sample IDs, upload files, sandbox parameters, isolation/cleanup policy)"
+          "description": "User-provided desensitized test data when fixtures/seeds are insufficient (account refs, IDs, media samples, cleanup rules)"
         }
       ],
       "artifacts": [
@@ -685,13 +712,29 @@
         { "gate_id": "visual-advisory", "when": "has_frontend_ui" }
       ],
       "guidance": [
-        "MUST execute in an independent read-only Reviewer/Verifier session (reviewer identity != builder identity).",
-        "Stage 09 MUST verify against a real environment (NO stub/mock/fake/in-memory verification, NO NOT_APPLICABLE bypass on full/standard): record verification_env ({mode: real|local-live|staging|sandbox|production-canary, used_stubs: false, target: '<real-env-target>', verified_services[]}) and external_interface_checks[] covering every declared external_interfaces[] entry; micro track stays lightweight when verification_env is omitted but still forbids any stub/mock markers.",
-        "If external configuration is required and missing (environment URLs, sandbox/API credentials, env vars, test accounts, certificates, or callbacks), STOP immediately, clearly list the missing items (service, key/env var name, environment, purpose), communicate with the user, and ask the user to provide them; never guess/fabricate config, never fall back to stubs/mocks, and never write raw secrets into evidence JSON (record env var names or redacted references only).",
-        "Check existing fixtures/seed scripts and Stage 07/08 test samples first; if necessary real-environment test data is missing or unusable (test account/role refs, pre-seeded entity IDs, upload/media samples, or sandbox test parameters), STOP and ask the user to provide desensitized test data (plus isolation/cleanup policy for write side effects). Optionally record test_data_status / test_data_sources[] in verification_env; never fake payloads or commit real sensitive data.",
-        "Independently re-run quality-tests (producing independent-test-receipt.json, with smoke_status cross-checked against independent-verification.json when smoke_cmd is configured), verify diff SHA-256, anti-substitution test receipts, shared-contract Tolerant Reader / Fail-Fast boundaries (including OpenAPI query array `style`/`explode` parity, HTTP 400 on unknown query keys and invalid enum values over real HTTP), and UI/backend wiring.",
-        "When `has_frontend_ui` is true, trace every declared user_journey (JRN-xxx) from render guard -> click handler -> API sequence -> navigation timing -> terminal state in `journey_checks[]` citing real component/e2e test files.",
-        "On `full` track with `has_frontend_ui: true`, verify every PAGE-00N (including non-primary/transient/error states present in the prototype) directly against Stage 06 prototype HTML (`design_source.reference`) and record `changes/<change-id>/evidence/visual-check.json` with zero unresolved drift (strict blocking gate). For pages with `pages[].controls[]` or interactive prototype HTML controls, attach `checked_pages[].controls[]` or Playwright `dom_snapshot_path` (+ optional `prototype_dom_snapshot_path`) — prose-only PASS is rejected."
+        "Execute in an independent read-only session (`reviewer_identity != builder_identity`); never edit business source files.",
+        {
+          "text": "Verify against a real environment (NO stubs/mocks/NOT_APPLICABLE): record `verification_env` (`real`|`local-live`|`staging`|`sandbox`|`production-canary`, `used_stubs: false`, concrete `target`, plus `external_interface_checks[]`). STOP and ask the user if external config or desensitized test data is missing (check existing fixtures first; never record raw secrets).",
+          "tracks": ["full", "standard"]
+        },
+        {
+          "text": "No stub/mock/fake verification markers allowed; verify changed code independently and record `test_runs` when code files changed.",
+          "tracks": ["micro"]
+        },
+        {
+          "text": "Verify OpenAPI query array `style`/`explode` parity and HTTP 400 Fail-Fast on unknown query keys/invalid enums over real HTTP.",
+          "when": "has_api"
+        },
+        {
+          "text": "Trace every `user_journey` in `journey_checks[]` citing real `component`/`e2e` test files (never static gates).",
+          "when": "has_frontend_ui"
+        },
+        {
+          "text": "Compare every `PAGE-00N` (incl. non-primary/error states) against Stage 06 prototype HTML (`--page-id`) into `visual-check.json` with `controls[]` or `dom_snapshot_path` (strict blocking gate on `full`; no prose-only PASS).",
+          "when": "has_frontend_ui",
+          "tracks": ["full"]
+        },
+        "Re-run `digoo check stage --step 09-independent-verify --change-id <cid>`, use `digoo workflow prepare-verifier-evidence --change-id <cid> --reviewer <id>` to prefill receipt/diff fields, approve/reject `exceptions.json`, and finish."
       ]
     },
     {
@@ -703,30 +746,30 @@
       "dependencies": ["09-independent-verify"],
       "human_approval_required": true,
       "risk_level": "high",
+      "session_boundary": "fresh_recommended",
       "inputs": [
         { "path": "changes/<change-id>/evidence/independent-verification.json" },
-        { "path": ".digoo/state/receipts/<change-id>/independent-test-receipt.json", "required": false, "when": "has_quality_gates" },
-        { "path": "changes/<change-id>/evidence/independent-verification.md" },
-        { "path": ".digoo/ir/changes/<change-id>.json" },
+        { "path": ".digoo/state/receipts/<change-id>/independent-test-receipt.json", "required": false, "when": "has_quality_gates", "priority": "on_demand" },
+        { "path": "changes/<change-id>/evidence/independent-verification.md", "priority": "view" },
+        { "path": ".digoo/ir/changes/<change-id>.json", "priority": "on_demand" },
         {
           "path": "changes/<change-id>/design/ui-audit.md",
           "required": false,
           "when": "has_frontend_ui",
-          "tracks": ["full"]
+          "tracks": ["full"],
+          "priority": "view"
         },
         {
           "path": "changes/<change-id>/evidence/visual-check.json",
           "required": false,
           "when": "has_frontend_ui"
         },
-        {
-          "path": "changes/<change-id>/evidence/exceptions.json",
-          "required": false
-        },
+        { "path": "changes/<change-id>/evidence/exceptions.json", "required": false, "priority": "on_demand" },
         {
           "path": ".digoo/ir/governance.json",
           "required": false,
-          "when": "has_governance_ir"
+          "when": "has_governance_ir",
+          "priority": "on_demand"
         }
       ],
       "artifacts": [
@@ -742,8 +785,8 @@
         { "gate_id": "acceptance-audit" }
       ],
       "guidance": [
-        "Human owner verifies delivered behavior (including Stage 09 `visual-check.json` results for frontend UI Changes) and signs off in changes/<change-id>/evidence/acceptance.md.",
-        "Write compatible shared-contract extensions back to baseline only after explicit approval."
+        "Present `upstream_digest` (Stage 09 PASS, ACs, journeys, and visual-check results) to the human owner and sign off in `changes/<change-id>/evidence/acceptance.md`.",
+        "When `baseline_impact != NO_IMPACT`, run `digoo workflow amend-baseline --action start|finish` only after explicit approval."
       ]
     }
   ]

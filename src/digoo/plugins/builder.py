@@ -1,7 +1,7 @@
 """On-demand 7-Agent thin plugin generator and user-scope installer.
 
 No 170 duplicated generated files in Git: plugins are synthesized dynamically from
-single-source rules (`{{version}}` injected from VERSION) and 5 thin role skills,
+single-source rules (`{{version}}` injected from VERSION) and 8 focused role skills,
 complete with MCP server config (`digoo mcp`) and live hook adapters (`digoo guard`).
 """
 from __future__ import annotations

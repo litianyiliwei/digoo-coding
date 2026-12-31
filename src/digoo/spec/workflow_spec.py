@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from digoo.domain import ArtifactSpec, GateBinding, InputSpec, SpecError, StageSpec, TrackSpec
+from digoo.domain import ArtifactSpec, GateBinding, GuidanceSpec, InputSpec, SpecError, StageSpec, TrackSpec
+
+VALID_INPUT_PRIORITIES: frozenset[str] = frozenset({"primary", "view", "on_demand"})
+VALID_SESSION_BOUNDARIES: frozenset[str] = frozenset({"continue", "fresh_recommended", "fresh_required"})
 
 
 @dataclass(frozen=True)
@@ -200,11 +203,18 @@ def validate_raw_spec(data: dict[str, Any]) -> list[str]:
         seen_codes.add(code)
         if st.get("scope") not in ("project", "change"):
             errors.append(f"stage {sid}: invalid scope {st.get('scope')!r}")
+        sb = str(st.get("session_boundary", "continue"))
+        if sb not in VALID_SESSION_BOUNDARIES:
+            errors.append(f"stage {sid}: invalid session_boundary {sb!r}")
         for inp in st.get("inputs") or []:
             if not isinstance(inp, dict) or not str(inp.get("path") or "").strip():
                 errors.append(f"stage {sid}: input entry must be an object with non-empty path")
-            elif inp.get("source", "stage") not in ("stage", "init", "external"):
-                errors.append(f"stage {sid}: invalid input source {inp.get('source')!r}")
+            else:
+                if inp.get("source", "stage") not in ("stage", "init", "external"):
+                    errors.append(f"stage {sid}: invalid input source {inp.get('source')!r}")
+                prio = str(inp.get("priority", "primary"))
+                if prio not in VALID_INPUT_PRIORITIES:
+                    errors.append(f"stage {sid}: input {inp.get('path')!r} has invalid priority {prio!r}")
         for art in st.get("artifacts") or []:
             if not isinstance(art, dict) or not str(art.get("path") or "").strip():
                 errors.append(f"stage {sid}: artifact missing typed path")
@@ -251,6 +261,20 @@ def validate_raw_spec(data: dict[str, Any]) -> list[str]:
             w = str(gate.get("when") or "").strip()
             if w and w not in known_conditions:
                 errors.append(f"stage {sid}: gate {gate.get('gate_id')!r} uses unknown condition when={w!r}")
+        for idx, g_item in enumerate(st.get("guidance") or [], start=1):
+            if isinstance(g_item, str):
+                if not g_item.strip():
+                    errors.append(f"stage {sid}: guidance[{idx}] must be non-empty")
+                continue
+            if not isinstance(g_item, dict) or not str(g_item.get("text") or "").strip():
+                errors.append(f"stage {sid}: guidance[{idx}] must be a non-empty string or object with non-empty text")
+                continue
+            w = str(g_item.get("when") or "").strip()
+            if w and w not in known_conditions:
+                errors.append(f"stage {sid}: guidance[{idx}] uses unknown condition when={w!r}")
+            for tid in g_item.get("tracks") or []:
+                if valid_track_ids and str(tid) not in valid_track_ids:
+                    errors.append(f"stage {sid}: guidance[{idx}] references unknown track {tid!r}")
 
     if not isinstance(tracks, dict) or not tracks:
         errors.append("tracks must be a non-empty mapping")
@@ -291,6 +315,7 @@ def load_workflow_spec() -> WorkflowSpec:
                 tracks=tuple(str(t) for t in (i.get("tracks") or ())),
                 alt_paths=tuple(str(p) for p in (i.get("alt_paths") or ())),
                 description=str(i.get("description", "")),
+                priority=str(i.get("priority", "primary")),
             )
             for i in (row.get("inputs") or [])
         )
@@ -318,6 +343,19 @@ def load_workflow_spec() -> WorkflowSpec:
             )
             for g in (row.get("gates") or [])
         )
+        guidance_items_list: list[GuidanceSpec] = []
+        for g_raw in row.get("guidance") or []:
+            if isinstance(g_raw, dict):
+                guidance_items_list.append(
+                    GuidanceSpec(
+                        text=str(g_raw["text"]),
+                        when=str(g_raw.get("when", "")),
+                        tracks=tuple(str(t) for t in (g_raw.get("tracks") or ())),
+                    )
+                )
+            else:
+                guidance_items_list.append(GuidanceSpec(text=str(g_raw)))
+        guidance_items = tuple(guidance_items_list)
         stages.append(
             StageSpec(
                 id=str(row["id"]),
@@ -330,10 +368,17 @@ def load_workflow_spec() -> WorkflowSpec:
                 human_approval_required=bool(row.get("human_approval_required", True)),
                 risk_level=str(row.get("risk_level", "high")),
                 independent_session_required=bool(row.get("independent_session_required", False)),
+                session_boundary=str(
+                    row.get(
+                        "session_boundary",
+                        "fresh_required" if bool(row.get("independent_session_required", False)) else "continue",
+                    )
+                ),
                 inputs=inputs,
                 artifacts=artifacts,
                 gates=gates,
-                guidance=tuple(str(x) for x in (row.get("guidance") or [])),
+                guidance=tuple(g.text for g in guidance_items),
+                guidance_items=guidance_items,
             )
         )
 

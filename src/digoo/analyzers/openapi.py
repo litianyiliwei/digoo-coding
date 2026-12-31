@@ -540,3 +540,127 @@ def extract_operation_query_specs(path: Path) -> dict[str, dict[str, dict[str, A
             if params_map:
                 out[op_id] = params_map
     return out
+
+
+def extract_all_operation_summaries(path: Path) -> list[dict[str, str]]:
+    """Return a compact index of all OpenAPI operations (`operation_id`, `method`, `path`, optional `summary`)."""
+    try:
+        doc = load_openapi_doc(path)
+    except Exception:
+        return []
+    if str(doc.get("x-api-scope") or "").lower() == "none":
+        return []
+    paths_obj = doc.get("paths")
+    if not isinstance(paths_obj, dict):
+        return []
+    out: list[dict[str, str]] = []
+    for url_path, path_item in paths_obj.items():
+        if not isinstance(path_item, dict):
+            continue
+        for method, op in path_item.items():
+            if method.lower() not in HTTP_METHODS or not isinstance(op, dict):
+                continue
+            entry: dict[str, str] = {
+                "operation_id": str(op.get("operationId") or f"{method.upper()} {url_path}"),
+                "method": method.upper(),
+                "path": str(url_path),
+            }
+            summ = str(op.get("summary") or "").strip()
+            if summ:
+                entry["summary"] = summ
+            out.append(entry)
+    return out
+
+
+def slice_openapi_operation(path: Path, op_id: str) -> dict[str, Any] | None:
+    """Extract a compact, self-contained contract slice for one `operationId` (resolving `$ref`)."""
+    target_id = str(op_id or "").strip()
+    if not target_id:
+        return None
+    try:
+        doc = load_openapi_doc(path)
+    except Exception:
+        return None
+    if str(doc.get("x-api-scope") or "").lower() == "none":
+        return None
+    paths_obj = doc.get("paths")
+    if not isinstance(paths_obj, dict):
+        return None
+
+    for url_path, path_item in paths_obj.items():
+        if not isinstance(path_item, dict):
+            continue
+        for method, op in path_item.items():
+            if method.lower() not in HTTP_METHODS or not isinstance(op, dict):
+                continue
+            cur_id = str(op.get("operationId") or f"{method.upper()} {url_path}")
+            if cur_id != target_id:
+                continue
+
+            params_out: list[dict[str, Any]] = []
+            for param in _collect_operation_parameters(doc, path_item, op):
+                pname = str(param.get("name") or "").strip()
+                pin = str(param.get("in") or "").strip().lower()
+                if not pname or not pin:
+                    continue
+                pschema_raw = param.get("schema")
+                pschema = _resolve_ref(doc, pschema_raw) if pschema_raw is not None else {}
+                pentry: dict[str, Any] = {"name": pname, "in": pin}
+                if param.get("required") is True:
+                    pentry["required"] = True
+                ptype = str(pschema.get("type") or "").strip()
+                if ptype:
+                    pentry["type"] = ptype
+                if isinstance(pschema.get("enum"), list) and pschema["enum"]:
+                    pentry["enum"] = list(pschema["enum"])
+                if ptype == "array":
+                    items_raw = pschema.get("items")
+                    items = _resolve_ref(doc, items_raw) if isinstance(items_raw, dict) else {}
+                    if items.get("type"):
+                        pentry["items_type"] = str(items["type"])
+                    if isinstance(items.get("enum"), list) and items["enum"]:
+                        pentry["items_enum"] = list(items["enum"])
+                    if param.get("style"):
+                        pentry["style"] = str(param["style"])
+                    if isinstance(param.get("explode"), bool):
+                        pentry["explode"] = param["explode"]
+                params_out.append(pentry)
+
+            req_fields: set[str] = set()
+            req_body = op.get("requestBody")
+            if isinstance(req_body, dict):
+                jschema = (((req_body.get("content") or {}).get("application/json") or {}).get("schema"))
+                if jschema is not None:
+                    rf, _ = _extract_leaf_fields(doc, jschema)
+                    req_fields.update(f for f in rf if f not in ENVELOPE_FIELDS)
+
+            resp_fields: set[str] = set()
+            resp_codes: list[str] = []
+            for status_code, resp in (op.get("responses") or {}).items():
+                if not str(status_code).startswith("2") or not isinstance(resp, dict):
+                    continue
+                resp_codes.append(str(status_code))
+                if str(status_code) == "204":
+                    continue
+                jschema = (((resp.get("content") or {}).get("application/json") or {}).get("schema"))
+                if jschema is not None:
+                    sf, _ = _extract_leaf_fields(doc, jschema)
+                    resp_fields.update(f for f in sf if f not in ENVELOPE_FIELDS)
+
+            sliced: dict[str, Any] = {
+                "operation_id": cur_id,
+                "method": method.upper(),
+                "path": str(url_path),
+            }
+            if str(op.get("summary") or "").strip():
+                sliced["summary"] = str(op["summary"]).strip()
+            if params_out:
+                sliced["parameters"] = params_out
+            if req_fields:
+                sliced["request_body_fields"] = sorted(req_fields)
+            if resp_codes:
+                sliced["response_2xx_codes"] = sorted(resp_codes)
+            if resp_fields:
+                sliced["response_2xx_fields"] = sorted(resp_fields)
+            return sliced
+    return None

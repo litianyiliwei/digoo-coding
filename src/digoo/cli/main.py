@@ -108,6 +108,8 @@ def _cmd_context(args: argparse.Namespace) -> int:
         extract_ids=extract,
         page_id=args.page_id or None,
         journey_id=args.journey_id or None,
+        op_id=getattr(args, "op_id", "") or None,
+        ac_id=getattr(args, "ac_id", "") or None,
     )
     if args.json:
         _emit(bundle, as_json=True)
@@ -198,6 +200,18 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
             args.change_id,
             builder_identity=args.builder,
             smoke_evidence=smoke_ev,
+            base_ref=args.base_ref or None,
+        )
+        _emit(doc, as_json=True)
+        return 0
+
+    if sub == "prepare-verifier-evidence":
+        doc = dag.prepare_verifier_evidence(
+            root,
+            args.change_id,
+            reviewer_identity=args.reviewer,
+            mode=args.mode,
+            target=args.target,
             base_ref=args.base_ref or None,
         )
         _emit(doc, as_json=True)
@@ -389,14 +403,35 @@ def _cmd_check(args: argparse.Namespace) -> int:
             _emit(payload, as_json=True)
         else:
             print(f"STAGE_CHECK step={stage.id} track={track} status={payload['status']}")
+            sev_rank = {Severity.ERROR: 0, Severity.WARN: 1, Severity.INFO: 2}
+            top_errors: list[tuple[str, str, str]] = []
             for r in reports:
                 detail = r.summary or r.reason or "ok"
                 print(f"  [{r.status.value}] {r.gate_id} ({r.duration_ms:.1f}ms): {detail}")
-                for d in r.diagnostics:
+                ordered = sorted(r.diagnostics, key=lambda d: sev_rank.get(d.severity, 3))
+                info_diags = [d for d in ordered if d.severity == Severity.INFO]
+                non_info = [d for d in ordered if d.severity != Severity.INFO]
+                for d in non_info:
                     loc = f" ({d.path}:{d.line})" if d.path else ""
                     print(f"      - [{d.severity.value.upper()}][{d.code}]{loc} {d.message}")
                     if d.fix_hint:
                         print(f"        HINT: {d.fix_hint}")
+                    if d.severity == Severity.ERROR and len(top_errors) < 3:
+                        top_errors.append((d.code, d.message, d.fix_hint))
+                if len(info_diags) <= 3:
+                    for d in info_diags:
+                        loc = f" ({d.path}:{d.line})" if d.path else ""
+                        print(f"      - [INFO][{d.code}]{loc} {d.message}")
+                else:
+                    for d in info_diags[:2]:
+                        loc = f" ({d.path}:{d.line})" if d.path else ""
+                        print(f"      - [INFO][{d.code}]{loc} {d.message}")
+                    print(f"      - [INFO] ... and {len(info_diags) - 2} more informational notice(s)")
+            if failed and top_errors:
+                print("PRIORITY_FIXES:")
+                for idx, (code, msg, hint) in enumerate(top_errors, start=1):
+                    suffix = f" -> {hint}" if hint else ""
+                    print(f"  {idx}. [{code}] {msg}{suffix}")
         return 1 if failed else 0
 
     return 2
@@ -600,6 +635,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ctx.add_argument("--extract-ids", default="")
     p_ctx.add_argument("--page-id", default="", help="Optional PAGE-00N filter to keep Stage 07-09 context lean")
     p_ctx.add_argument("--journey-id", default="", help="Optional JRN-00N filter to scope pages/actions/prototype slice")
+    p_ctx.add_argument("--op-id", default="", help="Optional OpenAPI operationId filter for backend/full-stack task slicing")
+    p_ctx.add_argument("--ac-id", default="", help="Optional AC-00N filter to slice linked actions, APIs, and test cases")
     p_ctx.add_argument("--root", default=None)
     p_ctx.add_argument("--json", action="store_true")
 
@@ -648,6 +685,16 @@ def build_parser() -> argparse.ArgumentParser:
     w_pbe.add_argument("--builder", required=True, help="Builder identity string")
     w_pbe.add_argument("--smoke-evidence", default="", help="Optional JSON object string for smoke_evidence")
     w_pbe.add_argument("--base-ref", default="")
+
+    w_pve = sp_wf.add_parser(
+        "prepare-verifier-evidence",
+        help="Auto-populate independent-verification.json from independent-test-receipt.json, live diff_sha256, and Change IR skeletons",
+    )
+    w_pve.add_argument("--change-id", required=True)
+    w_pve.add_argument("--reviewer", required=True, help="Independent reviewer identity (must differ from builder)")
+    w_pve.add_argument("--mode", default="", help="Optional verification_env.mode (real|local-live|staging|sandbox|production-canary)")
+    w_pve.add_argument("--target", default="", help="Optional verification_env.target URL/environment")
+    w_pve.add_argument("--base-ref", default="")
 
     w_tx = sp_wf.add_parser("transition", help="Advance a stage previously approved with --no-transition")
     w_tx.add_argument("--step", required=True)

@@ -38,7 +38,7 @@ BACKEND_EXTS = frozenset({".java", ".kt", ".py", ".go", ".ts"})
 SQL_EXTS = frozenset({".sql"})
 
 EMPTY_HANDLER_RE = re.compile(
-    r"""(?:@click|@submit|@change|onClick|onSubmit|onChange)\s*=\s*(?:["']\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*["']|\{\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*\})"""
+    r"""(?:@(?:click|submit|change|input|blur|select|clear|keydown|keyup|update:modelValue|update:model-value)|on(?:Click|Submit|Change|Input|Blur|Select|Clear|KeyDown|KeyUp))\s*=\s*(?:["']\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*["']|\{\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*\})"""
 )
 FAKE_TOAST_RE = re.compile(
     r"""(?:ElMessage(?:\.\w+)?|uni\.showToast|message\.\w+|Toast(?:\.\w+)?|alert)\s*\([^)]*(?:已绑定|待实现|暂未实现|敬请期待|功能开发中|\bTODO\b|\bTBD\b|\bmock\b|\bstub\b)""",
@@ -69,7 +69,7 @@ LOCAL_IMPORT_RE = re.compile(r"""(?:import|from)\s+(?:[^'"]+\s+from\s+)?['"](\.[
 VUE_TEMPLATE_RE = re.compile(r"<template\b[^>]*>([\s\S]*)</template>", re.I)
 VUE_SCRIPT_RE = re.compile(r"<script\b[^>]*>([\s\S]*?)</script>", re.I)
 INTERACTIVE_TAG_RE = re.compile(
-    r"<(?:button|el-button|a|van-button|u-button|n-button|a-button|Button)\b|@(?:click|submit|change)\b|v-on:(?:click|submit|change)\b|on(?:Click|Submit|Change)\s*=",
+    r"<(?:button|el-button|a|van-button|u-button|n-button|a-button|Button)\b|(?:@|v-on:)(?:click|submit|change|input|blur|select|clear|keydown|keyup|update:modelValue|update:model-value)\b|on(?:Click|Submit|Change|Input|Blur|Select|Clear|KeyDown|KeyUp)\s*=",
     re.I,
 )
 VUE_VIF_TAG_RE = re.compile(r"<([a-zA-Z][\w-]*)\b([^>]*\bv-if\s*=\s*([\"'])([^\"']+)\3[^>]*)>")

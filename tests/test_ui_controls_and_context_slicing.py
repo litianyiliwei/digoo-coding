@@ -653,3 +653,112 @@ def test_visual_advisory_blocks_prose_pass_when_prototype_html_has_controls_even
         },
     )
     assert run_single_gate("visual-advisory", ctx09).status == GateStatus.PASS
+
+
+def test_control_exception_fields_validation_render_and_checklist(tmp_path: Path) -> None:
+    cid = "control-exceptions"
+    ch = _setup_filter_page_change(tmp_path, cid)
+
+    # 1. Valid optional exception fields pass validation, render in Exceptions column, and emit compact interaction_checklist
+    ch["pages"][0]["controls"] = [
+        {
+            "id": "FLT-010-type",
+            "region": "filter-bar",
+            "kind": "select",
+            "label": "题型",
+            "binds_query_param": "questionType",
+            "options_enum": ["SINGLE", "MULTI", "FILL"],
+            "action_id": "ACT-002",
+            "dom_marker": 'data-testid="filter-type"',
+            "resets": ["FLT-010-diff"],
+        },
+        {
+            "id": "FLT-010-diff",
+            "region": "filter-bar",
+            "kind": "select",
+            "label": "难度",
+            "binds_query_param": "difficulty",
+            "options_enum": ["EASY", "HARD"],
+            "action_id": "ACT-002",
+            "dom_marker": 'data-testid="filter-diff"',
+            "depends_on": ["FLT-010-type"],
+        },
+        {
+            "id": "FLT-010-kw",
+            "region": "filter-bar",
+            "kind": "input",
+            "label": "关键词",
+            "binds_query_param": "knowledgeId",
+            "action_id": "ACT-002",
+            "trigger": "input",
+            "debounce_ms": 300,
+        },
+        {
+            "id": "FLT-010-plain",
+            "region": "filter-bar",
+            "kind": "select",
+            "label": "普通筛选",
+            "action_id": "ACT-002",
+        },
+    ]
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+
+    diags_ok = ir_store.validate_ui_actions(tmp_path, cid, track="full")
+    assert not [d for d in diags_ok if d.code in ("IR_CONTROL_INVALID", "IR_CONTROL_REF")]
+
+    ir_store.render_markdown_views(tmp_path, change_id=cid, respect_guard=False)
+    design_md = (tmp_path / f"changes/{cid}/design.md").read_text(encoding="utf-8")
+    assert "| Exceptions |" in design_md
+    assert "resets=FLT-010-diff" in design_md
+    assert "depends_on=FLT-010-type" in design_md
+    assert "trigger=input; debounce=300ms" in design_md
+
+    bundle = ctx_engine.build_stage_context(tmp_path, "08", change_id=cid, page_id="PAGE-010")
+    p10 = bundle["pages"][0]
+    checklist = p10.get("interaction_checklist") or []
+    assert [item["id"] for item in checklist] == ["FLT-010-type", "FLT-010-diff", "FLT-010-kw"]
+    assert checklist[0] == {"id": "FLT-010-type", "label": "题型", "resets": ["FLT-010-diff"]}
+    assert checklist[2] == {"id": "FLT-010-kw", "label": "关键词", "trigger": "input", "debounce_ms": 300}
+
+    # 2. When a page has no exception fields, interaction_checklist is omitted entirely
+    ch["pages"][0]["controls"] = [
+        {
+            "id": "FLT-010-plain",
+            "region": "filter-bar",
+            "kind": "select",
+            "label": "普通筛选",
+            "action_id": "ACT-002",
+        }
+    ]
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+    bundle_plain = ctx_engine.build_stage_context(tmp_path, "08", change_id=cid, page_id="PAGE-010")
+    assert "interaction_checklist" not in bundle_plain["pages"][0]
+
+    # 3. Invalid trigger, debounce_ms (negative/bool), self-ref, and unknown same-page control ref fail validation
+    ch["pages"][1]["controls"] = [
+        {"id": "FLT-011-other", "label": "其他页控件", "action_id": "ACT-004"}
+    ]
+    ch["pages"][0]["controls"] = [
+        {
+            "id": "FLT-010-bad1",
+            "label": "坏触发",
+            "trigger": "mouseover",
+            "debounce_ms": -10,
+            "resets": ["FLT-010-bad1", "FLT-011-other"],
+        },
+        {
+            "id": "FLT-010-bad2",
+            "label": "坏防抖",
+            "debounce_ms": True,
+            "depends_on": ["FLT-MISSING"],
+        },
+    ]
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+    diags_bad = ir_store.validate_ui_actions(tmp_path, cid, track="full")
+    msgs = [d.message for d in diags_bad if d.code in ("IR_CONTROL_INVALID", "IR_CONTROL_REF")]
+    assert any("field 'trigger'" in m for m in msgs)
+    assert any("FLT-010-bad1" in m and "debounce_ms" in m for m in msgs)
+    assert any("FLT-010-bad2" in m and "debounce_ms" in m for m in msgs)
+    assert any("cannot reference itself" in m for m in msgs)
+    assert any("FLT-011-other" in m for m in msgs)
+    assert any("FLT-MISSING" in m for m in msgs)

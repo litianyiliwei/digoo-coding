@@ -10,7 +10,7 @@ Digoo v4 is a ground-up, **standalone** zero-dependency Python 3.10+ redesign of
 4. **Pure-Stdlib MCP Server (`digoo mcp`) + Universal Stage Guard** — Exposes typed JSON-RPC 2.0 stdio tools including `digoo_write_artifact` (runs stage-boundary checks before writing a byte), giving every MCP-capable agent identical hard guardrails alongside multi-agent hook adapters (`claude-code`, `cursor`, `antigravity`, `generic`).
 5. **Native Per-Lane Split-State + Append-Only Event Log (Schema 4.0)** — `.digoo/state/project.json`, `.digoo/state/changes/<id>.json`, and `.digoo/events/<scope>.jsonl` with atomic dirty-only writes for conflict-free parallel Changes and `digoo worktree`.
 6. **Adaptive Workflow Tracks & Stage 06 Frontend UI Check** — Choose `full` (10 stages), `standard` (5 change stages), or `micro` (3 change stages) with no UI-mode concept: Stage 05 requirements explicitly declare whether a Change involves frontend page development (`has_frontend_ui: true|false` and `target_platforms`); Stage 06 executes (prototype-source inquiry + UI consistency audit) when frontend pages are involved, and otherwise completes/skips directly to Stage 07.
-7. **On-Demand 7-Agent Thin Plugins (Zero Git Duplication)** — Only 5 cohesive role skills + single-source bilingual rules (`{{version}}` dynamically injected from `VERSION`). Plugins are synthesized on demand by `digoo plugin install --all [--lang en|zh]` with `.mcp.json` and hook configs.
+7. **On-Demand 7-Agent Thin Plugins (Zero Git Duplication)** — 8 focused stage-aligned role skills + lean single-source bilingual rules (`{{version}}` dynamically injected from `VERSION`). Plugins are synthesized on demand by `digoo plugin install --all [--lang en|zh]` with `.mcp.json` and hook configs.
 
 ## Quick Start
 

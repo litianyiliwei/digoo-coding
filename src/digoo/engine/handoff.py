@@ -364,10 +364,11 @@ def _render_development_mode_section(doc: dict[str, Any]) -> list[str]:
         return []
     mode = str(dm.get("mode") or "UNKNOWN").lower()
     qcount = len([q for q in (dm.get("questions_asked") or []) if isinstance(q, dict)])
+    inh_note = ", inherited from Stage 03 baseline" if dm.get("inherited_from_baseline") else ""
     lines = [
         "## Development Mode",
         "",
-        f"- **Mode**: `{mode}` (`{dm.get('status', 'UNKNOWN')}`, {qcount} Q&A recorded) — {dm.get('summary', '-')}",
+        f"- **Mode**: `{mode}` (`{dm.get('status', 'UNKNOWN')}`, {qcount} Q&A recorded{inh_note}) — {dm.get('summary', '-')}",
     ]
     cu = dm.get("codebase_understanding")
     if isinstance(cu, dict):

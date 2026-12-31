@@ -34,7 +34,7 @@ FUNC_HEADER_RE = re.compile(
 JSX_EVENT_RE = re.compile(r"""\b(on[A-Z]\w*)\s*=\s*\{""")
 JSX_COND_RE = re.compile(r"\{\s*([A-Za-z_$][\w$]*(?:\s*(?:\?\.\s*[\w$]+|\.\s*[\w$]+))?)\s*(?:&&|\?)")
 INTERACTIVE_TAG_RE = re.compile(
-    r"<(?:button|el-button|a|van-button|u-button|n-button|a-button|Button)\b|@(?:click|submit|change)\b|v-on:(?:click|submit|change)\b|on(?:Click|Submit|Change)\s*=",
+    r"<(?:button|el-button|a|van-button|u-button|n-button|a-button|Button)\b|(?:@|v-on:)(?:click|submit|change|input|blur|select|clear|keydown|keyup|update:modelValue|update:model-value)\b|on(?:Click|Submit|Change|Input|Blur|Select|Clear|KeyDown|KeyUp)\s*=",
     re.I,
 )
 ASSIGN_RE_TEMPLATE = (

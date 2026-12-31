@@ -354,6 +354,7 @@ def next_step(root: Path) -> dict[str, Any]:
             "next_step": st.id,
             "title": st.title,
             "role_skill": st.role_skill,
+            "session_boundary": st.session_boundary,
             "human_approval_required": st.human_approval_required,
             "risk_level": st.risk_level,
             "baseline_status": str((proj.get("baseline") or {}).get("status") or ""),
@@ -415,6 +416,7 @@ def next_step(root: Path) -> dict[str, Any]:
                         "next_step": st.id,
                         "title": st.title,
                         "role_skill": st.role_skill,
+                        "session_boundary": st.session_boundary,
                         "human_approval_required": st.human_approval_required,
                         "risk_level": st.risk_level,
                         "commands": {
@@ -858,14 +860,18 @@ def approve(
         auto_skipped=auto_skipped,
         transitioned=transition,
     )
-    return {
+    cur_step = lane["current_step"]
+    res_app: dict[str, Any] = {
         "approved_step": stage.id,
         "change_id": cid,
         "approver": approver.strip(),
-        "current_step": lane["current_step"],
+        "current_step": cur_step,
         "auto_skipped": auto_skipped,
         "transitioned": transition,
     }
+    if transition and cur_step in spec.stages_by_id:
+        res_app["next_session_boundary"] = spec.stages_by_id[cur_step].session_boundary
+    return res_app
 
 
 def transition_stage(root: Path, stage_token: str, *, change_id: str | None = None) -> dict[str, Any]:
@@ -926,13 +932,17 @@ def transition_stage(root: Path, stage_token: str, *, change_id: str | None = No
         next_step=lane["current_step"],
         auto_skipped=auto_skipped,
     )
-    return {
+    cur_step = lane["current_step"]
+    res_tx: dict[str, Any] = {
         "transitioned_from": stage.id,
         "change_id": cid,
         "approver": approver,
-        "current_step": lane["current_step"],
+        "current_step": cur_step,
         "auto_skipped": auto_skipped,
     }
+    if cur_step in spec.stages_by_id:
+        res_tx["next_session_boundary"] = spec.stages_by_id[cur_step].session_boundary
+    return res_tx
 
 
 def reopen(root: Path, stage_token: str, *, reason: str, change_id: str | None = None) -> dict[str, Any]:
@@ -1150,6 +1160,192 @@ def prepare_builder_evidence(
         "builder_evidence_prepared",
         change_id=cid,
         builder_identity=builder_identity.strip(),
+        diff_sha256=snap["diff_sha256"],
+        verdict=doc["verdict"],
+    )
+    return doc
+
+
+def prepare_verifier_evidence(
+    root: Path,
+    change_id: str,
+    *,
+    reviewer_identity: str,
+    mode: str = "",
+    target: str = "",
+    base_ref: str | None = None,
+) -> dict[str, Any]:
+    """Auto-populate `changes/<change-id>/evidence/independent-verification.json` from the protected
+    Stage 09 receipt, Stage 08 builder pin, live `diff_sha256`, and Change IR skeletons.
+    """
+    from digoo.analyzers.footprint import compute_diff_snapshot
+    from digoo.gates.verify import derive_tc_results_from_receipt, receipt_path
+
+    rev = str(reviewer_identity or "").strip()
+    if not rev:
+        raise TransitionError("prepare-verifier-evidence requires non-empty --reviewer")
+    cid = paths.validate_change_id(change_id)
+    base = Path(root).resolve()
+
+    bv_path = base / "changes" / cid / "evidence" / "builder-verification.json"
+    bv_doc: dict[str, Any] = {}
+    if bv_path.is_file():
+        try:
+            loaded_bv = json.loads(bv_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_bv, dict):
+                bv_doc = loaded_bv
+        except Exception:
+            bv_doc = {}
+    builder = str(bv_doc.get("builder_identity") or "").strip()
+    if builder and rev.lower() == builder.lower():
+        raise TransitionError(
+            f"reviewer_identity ({rev!r}) must differ from Stage 08 builder_identity ({builder!r})."
+        )
+
+    ev_path = base / "changes" / cid / "evidence" / "independent-verification.json"
+    existing: dict[str, Any] = {}
+    if ev_path.is_file():
+        try:
+            loaded_ev = json.loads(ev_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_ev, dict):
+                existing = loaded_ev
+        except Exception:
+            existing = {}
+
+    snap = compute_diff_snapshot(base, base_ref=base_ref, change_id=cid)
+    rp = receipt_path(base, cid, "09-independent-verify")
+    rec: dict[str, Any] = {}
+    if rp.is_file():
+        try:
+            loaded_rec = json.loads(rp.read_text(encoding="utf-8"))
+            if isinstance(loaded_rec, dict):
+                rec = loaded_rec
+        except Exception:
+            rec = {}
+
+    overall_ok = str(rec.get("overall_status") or "PASS").upper() == "PASS" if rec else True
+    doc: dict[str, Any] = {
+        "verdict": "PASS" if overall_ok else "FAIL",
+        "builder_identity": builder or str(existing.get("builder_identity") or ""),
+        "reviewer_identity": rev,
+        "diff_sha256": snap["diff_sha256"],
+    }
+    if rec:
+        doc["receipt_ref"] = rp.relative_to(base).as_posix()
+        if rec.get("smoke_status"):
+            doc["smoke_status"] = str(rec["smoke_status"]).upper()
+    elif existing.get("smoke_status"):
+        doc["smoke_status"] = str(existing["smoke_status"]).upper()
+
+    # Derive test_runs from protected Stage 09 receipt commands when present
+    if isinstance(existing.get("test_runs"), list) and existing["test_runs"]:
+        doc["test_runs"] = list(existing["test_runs"])
+    elif isinstance(rec.get("commands"), list) and rec["commands"]:
+        doc["test_runs"] = [
+            {
+                "name": f"{c.get('stack_id', 'stack')}:{c.get('layer', 'test')}",
+                "status": str(c.get("status") or "PASS").upper(),
+            }
+            for c in rec["commands"]
+            if isinstance(c, dict)
+        ]
+
+    tc_results = derive_tc_results_from_receipt(
+        base,
+        cid,
+        rec,
+        existing_results=existing.get("tc_results") if isinstance(existing.get("tc_results"), list) else None,
+    )
+    if tc_results:
+        doc["tc_results"] = tc_results
+
+    # Load Change IR for external_interfaces[] and user_journeys[] skeletons
+    ch_doc: dict[str, Any] = {}
+    ir_path = ir_store.change_ir_path(base, cid)
+    if ir_path.is_file():
+        try:
+            loaded_ch = json.loads(ir_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_ch, dict):
+                ch_doc = loaded_ch
+        except Exception:
+            ch_doc = {}
+
+    # Preserve or seed verification_env
+    existing_venv = existing.get("verification_env") if isinstance(existing.get("verification_env"), dict) else {}
+    venv: dict[str, Any] = dict(existing_venv)
+    if mode.strip():
+        venv["mode"] = mode.strip()
+    if target.strip():
+        venv["target"] = target.strip()
+    if venv or mode.strip() or target.strip() or ch_doc.get("external_interfaces"):
+        venv.setdefault("mode", "")
+        venv.setdefault("used_stubs", False)
+        venv.setdefault("target", "")
+        ext_ifaces = [e for e in (ch_doc.get("external_interfaces") or []) if isinstance(e, dict) and e.get("id")]
+        if ext_ifaces:
+            existing_ext = {
+                str(x.get("id") or "").strip(): x
+                for x in (venv.get("external_interface_checks") or [])
+                if isinstance(x, dict) and x.get("id")
+            }
+            merged_ext: list[dict[str, Any]] = []
+            for e in ext_ifaces:
+                eid = str(e["id"]).strip()
+                if eid in existing_ext:
+                    merged_ext.append(existing_ext[eid])
+                else:
+                    merged_ext.append(
+                        {
+                            "id": eid,
+                            "mode": venv.get("mode") or "sandbox",
+                            "target": "",
+                            "used_stubs": False,
+                            "verdict": "",
+                        }
+                    )
+            venv["external_interface_checks"] = merged_ext
+        doc["verification_env"] = venv
+
+    # Preserve or seed journey_checks[] for frontend UI Changes
+    has_ui = ir_store.change_has_frontend_ui(base, cid)
+    jrns = [j for j in (ch_doc.get("user_journeys") or []) if isinstance(j, dict) and j.get("id")]
+    if has_ui and jrns:
+        existing_jc = {
+            str(x.get("journey_id") or "").strip(): x
+            for x in (existing.get("journey_checks") or [])
+            if isinstance(x, dict) and x.get("journey_id")
+        }
+        tc_file_by_id = {
+            str(r.get("tc_id") or "").strip(): str(r.get("test_file") or "").strip()
+            for r in tc_results
+            if isinstance(r, dict) and r.get("tc_id") and r.get("test_file")
+        }
+        merged_jc: list[dict[str, Any]] = []
+        for j in jrns:
+            jid = str(j["id"]).strip()
+            if jid in existing_jc:
+                merged_jc.append(existing_jc[jid])
+            else:
+                v_file = next(
+                    (tc_file_by_id[str(t).strip()] for t in (j.get("verified_by_tc_ids") or []) if str(t).strip() in tc_file_by_id),
+                    "",
+                )
+                merged_jc.append(
+                    {
+                        "journey_id": jid,
+                        "reachability_trace": "",
+                        "verified_by_test_file": v_file,
+                        "verdict": "",
+                    }
+                )
+        doc["journey_checks"] = merged_jc
+
+    state_store.atomic_write_json(ev_path, doc)
+    state_store.append_event(
+        base,
+        "verifier_evidence_prepared",
+        change_id=cid,
+        reviewer_identity=rev,
         diff_sha256=snap["diff_sha256"],
         verdict=doc["verdict"],
     )

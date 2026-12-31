@@ -84,6 +84,16 @@ class InputSpec:
     tracks: tuple[str, ...] = ()
     alt_paths: tuple[str, ...] = ()
     description: str = ""
+    priority: str = "primary"  # "primary" | "view" | "on_demand"
+
+
+@dataclass(frozen=True)
+class GuidanceSpec:
+    """Declarative stage guidance item with optional condition and track scoping."""
+
+    text: str
+    when: str = ""
+    tracks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -126,10 +136,12 @@ class StageSpec:
     human_approval_required: bool = True
     risk_level: str = "high"
     independent_session_required: bool = False
+    session_boundary: str = "continue"  # "continue" | "fresh_recommended" | "fresh_required"
     inputs: tuple[InputSpec, ...] = ()
     artifacts: tuple[ArtifactSpec, ...] = ()
     gates: tuple[GateBinding, ...] = ()
     guidance: tuple[str, ...] = ()
+    guidance_items: tuple[GuidanceSpec, ...] = ()
 
 
 @dataclass(frozen=True)

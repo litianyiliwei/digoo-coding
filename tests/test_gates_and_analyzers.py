@@ -199,3 +199,38 @@ def test_footprint_and_cross_change_slice_overlap(tmp_path: Path) -> None:
     # Overlapping slices across active Changes detected
     overlaps = check_slice_overlap(tmp_path)
     assert len(overlaps) == 1 and overlaps[0].code == "SLICE_OVERLAP"
+
+
+def test_ui_empty_handler_covers_extended_events(tmp_path: Path) -> None:
+    cid = "ext-events"
+    write_json(ir_store.change_ir_path(tmp_path, cid), sample_change_ir(cid))
+    ctx = RunContext(root=tmp_path, change_id=cid)
+
+    # Vue extended events with empty inline handlers are flagged
+    write_text(
+        tmp_path / "web/src/Filter.vue",
+        "<template>\n"
+        '  <input @input="() => {}" @blur="() => {}" @keydown="() => {}" />\n'
+        '  <el-select @update:modelValue="() => {}" @clear="() => {}" />\n'
+        '  <el-select @update:model-value="() => {}" />\n'
+        "</template>\n"
+        "<script setup></script>\n",
+    )
+    vue_empty = [d for d in UIWiringAnalyzer().analyze(ctx) if d.code == "UI_EMPTY_HANDLER"]
+    assert len(vue_empty) == 6
+
+    # JSX extended events: empty is flagged, non-empty is not
+    (tmp_path / "web/src/Filter.vue").unlink()
+    write_text(
+        tmp_path / "web/src/Filter.tsx",
+        "export function Filter() {\n"
+        "  return (\n"
+        "    <div>\n"
+        "      <input onKeyDown={() => {}} onChange={(e) => handleChange(e)} />\n"
+        "      <select onBlur={() => { validate(); }} />\n"
+        "    </div>\n"
+        "  );\n"
+        "}\n",
+    )
+    tsx_empty = [d for d in UIWiringAnalyzer().analyze(ctx) if d.code == "UI_EMPTY_HANDLER"]
+    assert len(tsx_empty) == 1

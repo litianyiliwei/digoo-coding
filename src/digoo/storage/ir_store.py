@@ -39,8 +39,46 @@ EXT_IFACE_REVIEW_STAGE03_STATUSES = frozenset({"CONFIRMED", "NONE", "DEFERRED_TO
 EXT_IFACE_REVIEW_STAGE07_STATUSES = frozenset({"CONFIRMED", "NONE"})
 TEST_LEVELS = frozenset({"unit", "integration", "component", "e2e"})
 TEST_POLARITIES = frozenset({"positive", "negative"})
+CONTROL_TRIGGERS = frozenset(
+    {"click", "change", "input", "submit", "blur", "clear", "select", "keydown", "update:modelValue"}
+)
 INITIAL_STATE_HINTS = frozenset({"initial", "default", "idle", "loading", "init", "empty"})
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|PENDING|REPLACE_WITH_[A-Z0-9_]+)\b")
+
+
+def extract_control_exceptions(ctrl: dict[str, Any]) -> dict[str, Any]:
+    """Return only explicitly declared non-default interaction exception fields on a control."""
+    out: dict[str, Any] = {}
+    trig = ctrl.get("trigger")
+    if isinstance(trig, str) and trig.strip():
+        out["trigger"] = trig.strip()
+    deb = ctrl.get("debounce_ms")
+    if isinstance(deb, int) and not isinstance(deb, bool) and deb >= 0:
+        out["debounce_ms"] = deb
+    for list_key in ("resets", "depends_on"):
+        raw = ctrl.get(list_key)
+        if isinstance(raw, list):
+            items = [str(x).strip() for x in raw if isinstance(x, str) and x.strip()]
+            if items:
+                out[list_key] = items
+    return out
+
+
+def _format_control_exceptions(ctrl: dict[str, Any]) -> str:
+    """Format control exception fields compactly for rendered Markdown tables."""
+    exc = extract_control_exceptions(ctrl)
+    if not exc:
+        return "-"
+    parts: list[str] = []
+    if "trigger" in exc:
+        parts.append(f"trigger={exc['trigger']}")
+    if "debounce_ms" in exc:
+        parts.append(f"debounce={exc['debounce_ms']}ms")
+    if "resets" in exc:
+        parts.append(f"resets={','.join(exc['resets'])}")
+    if "depends_on" in exc:
+        parts.append(f"depends_on={','.join(exc['depends_on'])}")
+    return "; ".join(parts)
 
 
 def action_operations(action: dict[str, Any]) -> list[str]:
@@ -576,12 +614,21 @@ def validate_development_mode(
     *,
     rel: str,
     required: bool = False,
+    baseline_dev_mode: dict[str, Any] | None = None,
 ) -> list[Diagnostic]:
-    """Validate Stage 03 / Stage 07 greenfield vs existing-code confirmation and understanding record."""
+    """Validate Stage 03 / Stage 07 greenfield vs existing-code confirmation and understanding record.
+
+    When `baseline_dev_mode` is a valid Stage 03 `CONFIRMED` record, Stage 07 may inherit
+    `development_mode` (`inherited_from_baseline: true` or matching/existing mode with a non-empty
+    `summary`) without repeating redundant Q&A, EXCEPT downgrading from `existing` to `greenfield`
+    always requires explicit user confirmation. Whenever `mode == 'existing'`, Change-scoped
+    `codebase_understanding` remains strictly required.
+    """
     fix_hint = (
         "Ask the user whether this is greenfield development ('greenfield') or based on existing code ('existing'), "
         "and record development_mode={mode: 'greenfield'|'existing', status: 'CONFIRMED', summary: '...', "
-        "questions_asked: [{question: '...', answer: '...', source: 'user'}]}. "
+        "questions_asked: [{question: '...', answer: '...', source: 'user'}]} "
+        "(Stage 07 may set inherited_from_baseline: true when reusing a confirmed Stage 03 mode). "
         "When mode='existing', first inspect and understand the existing code and include "
         "codebase_understanding={status: 'COMPLETED', reviewed_paths: [...], summary: '...', "
         "key_findings: [...], constraints: [...]}."
@@ -640,7 +687,8 @@ def validate_development_mode(
             )
         )
 
-    if not str(dev_mode.get("summary") or "").strip():
+    has_summary = bool(str(dev_mode.get("summary") or "").strip())
+    if not has_summary:
         diags.append(
             Diagnostic(
                 "DEV_MODE_SUMMARY_MISSING",
@@ -651,17 +699,34 @@ def validate_development_mode(
             )
         )
 
+    # Determine whether Stage 07 may inherit confirmed Stage 03 baseline development_mode without redundant Q&A
+    b_mode = ""
+    b_confirmed = False
+    if isinstance(baseline_dev_mode, dict):
+        b_mode = str(baseline_dev_mode.get("mode") or "").strip().lower()
+        b_status = str(baseline_dev_mode.get("status") or "").strip().upper()
+        b_confirmed = b_mode in DEVELOPMENT_MODES and b_status in DISCOVERY_STATUSES
+    downgrading_to_greenfield = b_confirmed and b_mode == "existing" and mode == "greenfield"
+    can_inherit_without_qa = (
+        b_confirmed
+        and has_summary
+        and mode in DEVELOPMENT_MODES
+        and not downgrading_to_greenfield
+        and (bool(dev_mode.get("inherited_from_baseline")) or mode == b_mode or mode == "existing")
+    )
+
     questions = dev_mode.get("questions_asked")
     if not isinstance(questions, list) or not questions:
-        diags.append(
-            Diagnostic(
-                "DEV_MODE_QUESTIONS_EMPTY",
-                Severity.ERROR,
-                "development_mode.questions_asked must record at least one question and user answer confirming greenfield vs existing code.",
-                path=rel,
-                fix_hint=fix_hint,
+        if not can_inherit_without_qa:
+            diags.append(
+                Diagnostic(
+                    "DEV_MODE_QUESTIONS_EMPTY",
+                    Severity.ERROR,
+                    "development_mode.questions_asked must record at least one question and user answer confirming greenfield vs existing code.",
+                    path=rel,
+                    fix_hint=fix_hint,
+                )
             )
-        )
     else:
         for idx, q in enumerate(questions, start=1):
             if (
@@ -2083,6 +2148,8 @@ def validate_ui_actions(root: Path, change_id: str, *, track: str | None = None)
         raw_controls = p.get("controls")
         if not isinstance(raw_controls, list):
             continue
+        page_control_ids: set[str] = set()
+        page_valid_controls: list[tuple[str, dict[str, Any]]] = []
         for idx, ctrl in enumerate(raw_controls, start=1):
             if not isinstance(ctrl, dict):
                 diags.append(
@@ -2116,6 +2183,8 @@ def validate_ui_actions(root: Path, change_id: str, *, track: str | None = None)
                     )
                 )
             seen_control_ids.add(ctrl_id)
+            page_control_ids.add(ctrl_id)
+            page_valid_controls.append((ctrl_id, ctrl))
             for str_key in ("region", "kind", "binds_query_param", "dom_marker", "prototype_ref", "action_id"):
                 if str_key in ctrl and ctrl[str_key] is not None:
                     val = ctrl[str_key]
@@ -2128,6 +2197,29 @@ def validate_ui_actions(root: Path, change_id: str, *, track: str | None = None)
                                 path=rel,
                             )
                         )
+            if "trigger" in ctrl and ctrl["trigger"] is not None:
+                trig = ctrl["trigger"]
+                if not isinstance(trig, str) or trig.strip() not in CONTROL_TRIGGERS:
+                    allowed = ", ".join(sorted(CONTROL_TRIGGERS))
+                    diags.append(
+                        Diagnostic(
+                            "IR_CONTROL_INVALID",
+                            Severity.ERROR,
+                            f"page {pid} control {ctrl_id!r} field 'trigger' must be one of: {allowed}.",
+                            path=rel,
+                        )
+                    )
+            if "debounce_ms" in ctrl and ctrl["debounce_ms"] is not None:
+                deb = ctrl["debounce_ms"]
+                if not isinstance(deb, int) or isinstance(deb, bool) or deb < 0:
+                    diags.append(
+                        Diagnostic(
+                            "IR_CONTROL_INVALID",
+                            Severity.ERROR,
+                            f"page {pid} control {ctrl_id!r} field 'debounce_ms' must be a non-negative integer.",
+                            path=rel,
+                        )
+                    )
             if "options_enum" in ctrl and ctrl["options_enum"] is not None:
                 enums = ctrl["options_enum"]
                 if not isinstance(enums, list) or not enums or not all(
@@ -2154,6 +2246,41 @@ def validate_ui_actions(root: Path, change_id: str, *, track: str | None = None)
                     )
                 else:
                     actions_with_controls.add(act_ref)
+        for ctrl_id, ctrl in page_valid_controls:
+            for list_key in ("resets", "depends_on"):
+                if list_key not in ctrl or ctrl[list_key] is None:
+                    continue
+                raw_refs = ctrl[list_key]
+                if not isinstance(raw_refs, list) or not all(isinstance(x, str) and x.strip() for x in raw_refs):
+                    diags.append(
+                        Diagnostic(
+                            "IR_CONTROL_INVALID",
+                            Severity.ERROR,
+                            f"page {pid} control {ctrl_id!r} field '{list_key}' must be a list of non-empty control id strings.",
+                            path=rel,
+                        )
+                    )
+                    continue
+                for ref_id_raw in raw_refs:
+                    ref_id = ref_id_raw.strip()
+                    if ref_id == ctrl_id:
+                        diags.append(
+                            Diagnostic(
+                                "IR_CONTROL_REF",
+                                Severity.ERROR,
+                                f"page {pid} control {ctrl_id!r} field '{list_key}' cannot reference itself.",
+                                path=rel,
+                            )
+                        )
+                    elif ref_id not in page_control_ids:
+                        diags.append(
+                            Diagnostic(
+                                "IR_CONTROL_REF",
+                                Severity.ERROR,
+                                f"page {pid} control {ctrl_id!r} field '{list_key}' references unknown same-page control id {ref_id!r}.",
+                                path=rel,
+                            )
+                        )
 
     # Reject (full) / warn (standard|micro) on coarse multi-control actions that bundle 3+ items without pages[].controls[]
     coarse_sev = Severity.ERROR if eff_track == "full" else Severity.WARN
@@ -2573,9 +2700,14 @@ def validate_change_ir(
             doc.get("competitor_research"), rel=rel, required=req_discovery_required
         )
     )
+    baseline_for_dm = load_baseline_manifest(root) if phase == "design" else None
+    b_dm_raw = (baseline_for_dm or {}).get("development_mode") if isinstance(baseline_for_dm, dict) else None
     diags.extend(
         validate_development_mode(
-            doc.get("development_mode"), rel=rel, required=(phase == "design")
+            doc.get("development_mode"),
+            rel=rel,
+            required=(phase == "design"),
+            baseline_dev_mode=b_dm_raw if isinstance(b_dm_raw, dict) else None,
         )
     )
 
@@ -3083,10 +3215,40 @@ def query_ir_by_ids(root: Path, ids: list[str], *, change_id: str | None = None)
     if change_id and change_ir_path(root, change_id).is_file():
         ch = _load_json_dict(change_ir_path(root, change_id))
         src = f"{IR_CHANGES_DIR_REL}/{change_id}.json"
-        for bucket in ("acceptance_criteria", "pages", "ui_actions", "user_journeys", "ux_deviations", "test_cases"):
+        for bucket in (
+            "acceptance_criteria",
+            "pages",
+            "ui_actions",
+            "user_journeys",
+            "ux_deviations",
+            "test_cases",
+            "external_interfaces",
+        ):
             for item in ch.get(bucket) or []:
                 if isinstance(item, dict) and item.get("id"):
                     index[str(item["id"])] = {"source": src, "kind": bucket, "item": item}
+        for page in ch.get("pages") or []:
+            if not isinstance(page, dict):
+                continue
+            pid = str(page.get("id") or "").strip()
+            for ctrl in page.get("controls") or []:
+                if isinstance(ctrl, dict) and ctrl.get("id"):
+                    ctrl_item = dict(ctrl)
+                    if pid:
+                        ctrl_item.setdefault("page_id", pid)
+                    index[str(ctrl["id"])] = {"source": src, "kind": "controls", "item": ctrl_item}
+        for op in ch.get("do_operations") or []:
+            if isinstance(op, dict) and op.get("do_id"):
+                dkey = str(op["do_id"]).strip()
+                index[f"DO-OP:{dkey}"] = {"source": src, "kind": "do_operations", "item": op}
+                if dkey in index:
+                    index[dkey] = dict(index[dkey])
+                    index[dkey]["do_operation"] = op
+        for sci in ch.get("shared_contract_impacts") or []:
+            if isinstance(sci, dict) and sci.get("target"):
+                tkey = str(sci["target"]).strip()
+                if tkey not in index:
+                    index[tkey] = {"source": src, "kind": "shared_contract_impacts", "item": sci}
         pcr = ch.get("prototype_consistency_review")
         if isinstance(pcr, dict):
             for item in pcr.get("discrepancies") or []:
@@ -3357,11 +3519,12 @@ def render_markdown_views(root: Path, *, change_id: str | None = None, respect_g
         ]
         if isinstance(ch.get("development_mode"), dict):
             dm = ch["development_mode"]
+            inh_tag = ", inherited from Stage 03 baseline" if dm.get("inherited_from_baseline") else ""
             des_lines.extend([
                 "",
                 "## Development Mode",
                 "",
-                f"- **Mode**: `{str(dm.get('mode') or '').lower() or '-'}` (`{dm.get('status', 'UNKNOWN')}`)",
+                f"- **Mode**: `{str(dm.get('mode') or '').lower() or '-'}` (`{dm.get('status', 'UNKNOWN')}`{inh_tag})",
             ])
             if dm.get("summary"):
                 des_lines.append(f"- **Summary**: {dm['summary']}")
@@ -3452,19 +3615,20 @@ def render_markdown_views(root: Path, *, change_id: str | None = None, respect_g
                     if not isinstance(ctrl, dict):
                         continue
                     enums = ", ".join(str(x) for x in (ctrl.get("options_enum") or [])) or "-"
+                    exc_str = _format_control_exceptions(ctrl)
                     control_rows.append(
                         f"| `{ctrl.get('id', '')}` | `{pid}` | `{ctrl.get('region') or '-'}` | "
                         f"`{ctrl.get('kind') or '-'}` | {ctrl.get('label') or '-'} | "
                         f"`{ctrl.get('binds_query_param') or '-'}` | {enums} | "
-                        f"`{ctrl.get('action_id') or '-'}` | `{ctrl.get('dom_marker') or '-'}` |"
+                        f"`{ctrl.get('action_id') or '-'}` | `{ctrl.get('dom_marker') or '-'}` | {exc_str} |"
                     )
             if control_rows:
                 des_lines.extend([
                     "",
                     "### Page Controls Inventory",
                     "",
-                    "| ID | Page | Region | Kind | Label | Query Param | Enum Options | Action | DOM Marker |",
-                    "|---|---|---|---|---|---|---|---|---|",
+                    "| ID | Page | Region | Kind | Label | Query Param | Enum Options | Action | DOM Marker | Exceptions |",
+                    "|---|---|---|---|---|---|---|---|---|---|",
                     *control_rows,
                 ])
         des_lines.extend([

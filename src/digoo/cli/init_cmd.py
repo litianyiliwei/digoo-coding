@@ -8,7 +8,7 @@ from digoo.storage import state_store
 
 _AGENTS_EN = """# AGENTS.md
 
-> Project-owned conventions. Workflow rules, 5 role skills, MCP tools (`digoo mcp`), and stage-boundary guards (`digoo guard`) are provided by `digoo-workflow-v4`.
+> Project-owned conventions. Workflow rules, 8 focused role skills, MCP tools (`digoo mcp`), and stage-boundary guards (`digoo guard`) are provided by `digoo-workflow-v4`.
 
 ## Project Goal
 
@@ -23,7 +23,7 @@ Describe your project scope, primary users, and target platforms here during Sta
 
 _AGENTS_ZH = """# AGENTS.md
 
-> 本文件归属业务项目自身。工作流规则、5 个角色 Skill、MCP 工具（`digoo mcp`）与阶段写守卫（`digoo guard`）由 `digoo-workflow-v4` 提供。
+> 本文件归属业务项目自身。工作流规则、8 个聚焦角色 Skill、MCP 工具（`digoo mcp`）与阶段写守卫（`digoo guard`）由 `digoo-workflow-v4` 提供。
 
 ## 项目目标
 
