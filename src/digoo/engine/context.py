@@ -274,6 +274,56 @@ def _project_openapi_op_for_text(op: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _extract_domain_flows_index(base: Path) -> list[dict[str, str]]:
+    """Return compact `[{id, name}]` index of Stage 02 domain flows for guiding context (best-effort)."""
+    dom = _load_json_safe(ir_store.domain_ir_path(base))
+    if not dom:
+        return []
+    out: list[dict[str, str]] = []
+    for fl in dom.get("flows") or []:
+        if not isinstance(fl, dict) or not str(fl.get("id") or "").strip():
+            continue
+        item: dict[str, str] = {"id": str(fl["id"]).strip()}
+        name = str(fl.get("name") or fl.get("title") or "").strip()
+        if name:
+            item["name"] = name
+        out.append(item)
+    return out
+
+
+def _extract_domain_flow(base: Path, flow_ref: str) -> dict[str, Any] | None:
+    """Return a compact Stage 02 `FLOW-xxx` summary matching `flow_ref` as guiding context."""
+    target = str(flow_ref or "").strip()
+    if not target:
+        return None
+    dom = _load_json_safe(ir_store.domain_ir_path(base))
+    if not dom:
+        return None
+    matched = next(
+        (fl for fl in (dom.get("flows") or []) if isinstance(fl, dict) and str(fl.get("id") or "").strip() == target),
+        None,
+    )
+    if matched is None:
+        return None
+    flow_out: dict[str, Any] = {"id": target}
+    name = str(matched.get("name") or matched.get("title") or "").strip()
+    if name:
+        flow_out["name"] = name
+    nodes_out: list[dict[str, Any]] = []
+    for node in matched.get("nodes") or []:
+        if not isinstance(node, dict) or not str(node.get("id") or "").strip():
+            continue
+        n_item: dict[str, Any] = {"id": str(node["id"]).strip()}
+        for k in ("role", "action", "next"):
+            val = node.get(k)
+            if val not in (None, "", []):
+                n_item[k] = val
+        nodes_out.append(n_item)
+    if nodes_out:
+        flow_out["nodes"] = nodes_out
+    return flow_out
+
+
 def _build_upstream_digest(
     base: Path,
     stage_code: str,
@@ -290,7 +340,7 @@ def _build_upstream_digest(
     if stage_code == "03":
         dom = _load_json_safe(ir_store.domain_ir_path(base))
         if dom:
-            digest["domain"] = {
+            dom_digest: dict[str, Any] = {
                 "project_name": dom.get("project_name", ""),
                 "target_platforms": dom.get("target_platforms") or [],
                 "roles": len(dom.get("roles") or []),
@@ -298,6 +348,10 @@ def _build_upstream_digest(
                 "data_objects": [str(d.get("id")) for d in (dom.get("data_objects") or []) if isinstance(d, dict) and d.get("id")],
                 "business_rules": len(dom.get("business_rules") or []),
             }
+            flow_idx = _extract_domain_flows_index(base)
+            if flow_idx:
+                dom_digest["domain_flows"] = flow_idx
+            digest["domain"] = dom_digest
         return digest
 
     if stage_code == "04":
@@ -398,6 +452,9 @@ def _build_upstream_digest(
                 if str(bext.get("reason") or "").strip():
                     bext_entry["reason"] = str(bext["reason"]).strip()
                 digest["baseline_external_review"] = bext_entry
+        flow_idx = _extract_domain_flows_index(base)
+        if flow_idx:
+            digest["domain_flows"] = flow_idx
         return digest
 
     if stage_code == "08" and change_id and cidoc:
@@ -494,9 +551,17 @@ def _build_upstream_digest(
             digest["external_interfaces"] = ext_ifaces
         if ext_mats:
             digest["external_materials"] = ext_mats
-        jrns = [str(j["id"]) for j in (cidoc.get("user_journeys") or []) if isinstance(j, dict) and j.get("id")]
+        jrn_objs = [j for j in (cidoc.get("user_journeys") or []) if isinstance(j, dict) and j.get("id")]
+        jrns = [str(j["id"]) for j in jrn_objs]
         if jrns:
             digest["user_journeys"] = jrns
+        jrn_flows = {
+            str(j["id"]): str(j["flow_ref"]).strip()
+            for j in jrn_objs
+            if str(j.get("flow_ref") or "").strip()
+        }
+        if jrn_flows:
+            digest["user_journey_flows"] = jrn_flows
         if oa_path is not None:
             op_index = extract_all_operation_summaries(oa_path, doc=oa_doc)
             if op_index:
@@ -925,6 +990,11 @@ def build_stage_context(
         if any_scope_requested:
             if scoped_journey_doc is not None:
                 bundle["scoped_journey"] = scoped_journey_doc
+                j_flow_ref = str(scoped_journey_doc.get("flow_ref") or "").strip()
+                if j_flow_ref:
+                    scoped_flow = _extract_domain_flow(base, j_flow_ref)
+                    if scoped_flow is not None:
+                        bundle["scoped_domain_flow"] = scoped_flow
             if cidoc.get("slice"):
                 bundle["slice"] = cidoc["slice"]
                 if isinstance(bundle.get("upstream_digest"), dict):
@@ -1879,6 +1949,24 @@ def format_stage_context_text(bundle: dict[str, Any]) -> str:
 
     if bundle.get("scoped_journey"):
         lines.append(f"SCOPED_JOURNEY: {json.dumps(bundle['scoped_journey'], ensure_ascii=False)}")
+    if bundle.get("scoped_domain_flow"):
+        sdf = bundle["scoped_domain_flow"]
+        head = f"{sdf.get('id', '')} ({sdf['name']})" if sdf.get("name") else str(sdf.get("id") or "")
+        node_parts: list[str] = []
+        for nd in sdf.get("nodes") or []:
+            if not isinstance(nd, dict):
+                continue
+            role_part = f"[{nd['role']}]" if nd.get("role") else ""
+            act_part = f": {nd['action']}" if nd.get("action") else ""
+            nxt = nd.get("next")
+            if isinstance(nxt, list):
+                nxt_s = ",".join(str(x) for x in nxt if x)
+            else:
+                nxt_s = str(nxt or "").strip()
+            nxt_part = f" -> {nxt_s}" if nxt_s else ""
+            node_parts.append(f"{nd.get('id', '')}{role_part}{act_part}{nxt_part}")
+        nodes_str = " | ".join(node_parts)
+        lines.append(f"SCOPED_DOMAIN_FLOW (guide): {head}" + (f" — {nodes_str}" if nodes_str else ""))
     if bundle.get("scoped_ui_actions"):
         lines.append("SCOPED_UI_ACTIONS:")
         for a in bundle["scoped_ui_actions"]:

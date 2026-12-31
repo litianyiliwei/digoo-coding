@@ -7,7 +7,7 @@ description: Implement a Change vertically by user journey or API operation stri
 
 1. Run `digoo context --stage 08 --change-id <cid>` for the overview (`upstream_digest`: `slice`, `codebase_understanding`, `journey_progress`, OpenAPI operation index).
 2. **Stay focused with scoped task packets**:
-   - For each frontend journey/page, run `digoo context --stage 08 --change-id <cid> --journey-id <JRN-xxx>` (or `--page-id <PAGE-00N>`) to load the self-contained slice (`scoped_journey`, `pages[].controls[]`, `interaction_checklist`, `api_query_params`, `scoped_ui_actions`, `scoped_openapi_operations`, `scoped_field_mappings`, `scoped_test_cases`, and single-page `prototype_ref`).
+   - For each frontend journey/page, run `digoo context --stage 08 --change-id <cid> --journey-id <JRN-xxx>` (or `--page-id <PAGE-00N>`) to load the self-contained slice (`scoped_journey`, optional guiding `scoped_domain_flow`, `pages[].controls[]`, `interaction_checklist`, `api_query_params`, `scoped_ui_actions`, `scoped_openapi_operations`, `scoped_field_mappings`, `scoped_test_cases`, and single-page `prototype_ref`).
    - For backend/API work, run `digoo context --stage 08 --change-id <cid> --op-id <operationId>` (or `--ac-id <AC-xxx>`) instead of ingesting the entire `openapi.json` and Change IR.
 3. **Develop vertically one unit at a time**:
    - Implement API + component + real positive `component`/`e2e` (or integration) behavior test → green → next `JRN`/operation. Never dump all pages first and defer tests. Include each `TC-xxx` ID directly in the matching test title (or `describe` label) so protected receipt matching succeeds on the first run.

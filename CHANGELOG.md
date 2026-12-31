@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.12.0 — 2026-12-31
+
+### Added
+
+- **Guiding Business-Flow Context Propagation (`context.py`, `workflow.spec.json`, `skills/`)** — Propagated Stage 02 `.digoo/ir/domain.json` `flows[]` as non-blocking guiding context across downstream stages with zero new hard gates or warnings: surfaced compact `domain_flows` (`[{id, name}]`) in Stage 03 and Stage 07 `upstream_digest`, attached `scoped_domain_flow` (nodes, roles, `next` transitions) in `--journey-id` task packets (and `SCOPED_DOMAIN_FLOW (guide): ...` in text output) whenever a journey specifies `flow_ref`, and exposed optional `upstream_digest.user_journey_flows` in Stage 09 overview for soft walkthrough verification.
+- **Guiding Conventions Across Spec & Role Skills (`workflow.spec.json`, `architect`/`designer`/`builder`/`independent-verifier` `SKILL.md`)** — Documented keeping business flows canonical in Stage 02 `domain.json` (Stage 03 references `FLOW-xxx`), optionally linking `user_journeys[].flow_ref` in Stage 07, using `scoped_domain_flow` in Stage 08, and performing a non-blocking guiding walkthrough in Stage 09 `journey_checks[]` noting any deviation for human review.
+- **Tests** — Added `test_domain_flows_propagate_as_guiding_context_without_hard_constraint` in `tests/test_context_focus_optimizations.py` covering Stage 03/07 `domain_flows`, Stage 08/09 `scoped_domain_flow` & `user_journey_flows`, and zero-warning/zero-error omission of `flow_ref` (`165 passed`, `25` registered gates, `io_closure: OK`).
+
 ## 4.11.1 — 2026-12-31
 
 ### Fixed

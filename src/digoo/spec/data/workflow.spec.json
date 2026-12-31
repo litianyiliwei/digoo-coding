@@ -245,7 +245,7 @@
       ],
       "guidance": [
         "Align `development_mode` (`greenfield`|`existing`; inspect codebase first for `codebase_understanding` when `existing`), `tech_stack_selection` (inspect manifests + `toolchain-report.md` into `existing_stack[]` first), and `external_interfaces_review` (`CONFIRMED`|`NONE`|`DEFERRED_TO_STAGE_07`) in one packed conversation.",
-        "Freeze architecture boundaries, stacks, shared DO/DF ownership (Tolerant Reader vs Fail-Fast), and optional structured `cross_cutting[]` conventions (`id`, `kind`, `policy`, `applies_to`, `enforcement`, `anchor`) in `architecture.md` and `baseline-manifest.json`.",
+        "Freeze architecture boundaries, stacks, shared DO/DF ownership (Tolerant Reader vs Fail-Fast), and optional structured `cross_cutting[]` conventions (`id`, `kind`, `policy`, `applies_to`, `enforcement`, `anchor`) in `architecture.md` and `baseline-manifest.json`; keep business flows canonical in Stage 02 `domain.json` (`flows[]`) and reference `FLOW-xxx` instead of duplicating them in prose.",
         "Configure stack test/component/e2e/smoke commands in `quality-gates.json` when automated verification applies."
       ]
     },
@@ -492,7 +492,7 @@
           "when": "has_api"
         },
         {
-          "text": "Declare `pages[]` (`component_path`, `prototype_ref`, `controls[]`/`non_ui_params[]`), lifecycle + `operation_sequence[]` `ui_actions[]` (never bundle 3+ controls or silently split prototype UX; record approved `ux_deviations[]`), and `user_journeys[]` bound to positive `component`/`e2e` `test_cases[]`.",
+          "text": "Declare `pages[]` (`component_path`, `prototype_ref`, `controls[]`/`non_ui_params[]`), lifecycle + `operation_sequence[]` `ui_actions[]` (never bundle 3+ controls or silently split prototype UX; record approved `ux_deviations[]`), and `user_journeys[]` (optionally linking `flow_ref` to a Stage 02 `FLOW-xxx` as guiding context) bound to positive `component`/`e2e` `test_cases[]`.",
           "when": "has_frontend_ui"
         },
         "Declare `slice.owned`/`slice.integration`, repo-wide `shared_contract_impacts[]`, scope-matched `constraint_bindings[]`, anchor applicable `cross_cutting[]` conventions into contracts, and AC-covering `test_cases[]`, then run `digoo ir render`."
@@ -731,7 +731,7 @@
           "when": "has_api"
         },
         {
-          "text": "Trace every `user_journey` in `journey_checks[]` citing real `component`/`e2e` test files (never static gates).",
+          "text": "Trace every `user_journey` in `journey_checks[]` citing real `component`/`e2e` test files (never static gates); when a journey links `flow_ref`, softly cross-check its `scoped_domain_flow` nodes, roles, and `next` order and note any deviation for human review (non-blocking).",
           "when": "has_frontend_ui"
         },
         {

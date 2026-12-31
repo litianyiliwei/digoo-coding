@@ -506,3 +506,71 @@ def test_prepare_verifier_evidence_mcp_scaffold_and_priority_fixes(tmp_path: Pat
     assert rc_fail == 1
     out = capsys.readouterr().out
     assert "PRIORITY_FIXES:" in out
+
+
+def test_domain_flows_propagate_as_guiding_context_without_hard_constraint(tmp_path: Path) -> None:
+    cid = "flow-guide"
+    init_project(tmp_path, project_name="FlowGuide", track="full")
+    state_store.create_change_state(tmp_path, cid, track="full")
+
+    dom = sample_domain_ir()
+    dom["flows"][0]["nodes"] = [
+        {"id": "NODE-001", "role": "ROLE-001", "action": "Create order", "next": ["NODE-002"]},
+        {"id": "NODE-002", "role": "ROLE-001", "action": "Confirm payment"},
+    ]
+    write_json(ir_store.domain_ir_path(tmp_path), dom)
+
+    ch = sample_change_ir(cid, has_frontend_ui=True, has_api=True)
+    ch["user_journeys"] = [
+        {
+            "id": "JRN-001",
+            "title": "Submit order flow",
+            "entry_page": "PAGE-001",
+            "flow_ref": "FLOW-001",
+            "steps": [{"page_id": "PAGE-001", "trigger_action_id": "ACT-001", "expected_api_calls": ["createOrder"]}],
+            "expected_terminal_state": "Order confirmed",
+            "ac_ids": ["AC-001"],
+            "verified_by_tc_ids": ["TC-001"],
+        }
+    ]
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+
+    # Stage 03 and 07 expose compact domain_flows index in upstream_digest as guiding context
+    b03 = ctx_engine.build_stage_context(tmp_path, "03")
+    assert b03["upstream_digest"]["domain"]["flows"] == 1
+    assert b03["upstream_digest"]["domain"]["domain_flows"] == [{"id": "FLOW-001", "name": "Order Checkout"}]
+
+    b07 = ctx_engine.build_stage_context(tmp_path, "07", change_id=cid)
+    assert b07["upstream_digest"]["domain_flows"] == [{"id": "FLOW-001", "name": "Order Checkout"}]
+    assert any("optional" in g.lower() and "flow_ref" in g for g in b07["guidance"])
+
+    # Stage 08 --journey-id attaches scoped_domain_flow when flow_ref matches
+    b08_linked = ctx_engine.build_stage_context(tmp_path, "08", change_id=cid, journey_id="JRN-001")
+    assert b08_linked["scoped_domain_flow"]["id"] == "FLOW-001"
+    assert len(b08_linked["scoped_domain_flow"]["nodes"]) == 2
+    txt_linked = ctx_engine.format_stage_context_text(b08_linked)
+    assert "SCOPED_DOMAIN_FLOW (guide): FLOW-001 (Order Checkout)" in txt_linked
+    assert "NODE-001[ROLE-001]: Create order -> NODE-002" in txt_linked
+
+    # Stage 09 overview shows optional user_journey_flows mapping; --journey-id attaches scoped_domain_flow
+    b09_linked = ctx_engine.build_stage_context(tmp_path, "09", change_id=cid)
+    assert b09_linked["upstream_digest"]["user_journeys"] == ["JRN-001"]
+    assert b09_linked["upstream_digest"]["user_journey_flows"] == {"JRN-001": "FLOW-001"}
+    assert any("scoped_domain_flow" in g for g in b09_linked["guidance"])
+    b09_scoped = ctx_engine.build_stage_context(tmp_path, "09", change_id=cid, journey_id="JRN-001")
+    assert b09_scoped["scoped_domain_flow"]["id"] == "FLOW-001"
+    assert "SCOPED_DOMAIN_FLOW (guide): FLOW-001 (Order Checkout)" in ctx_engine.format_stage_context_text(b09_scoped)
+
+    # Omitting flow_ref stays valid with zero warnings or errors (guiding convention, not hard constraint)
+    ch["user_journeys"][0].pop("flow_ref")
+    write_json(ir_store.change_ir_path(tmp_path, cid), ch)
+    b08_unlinked = ctx_engine.build_stage_context(tmp_path, "08", change_id=cid, journey_id="JRN-001")
+    assert "scoped_domain_flow" not in b08_unlinked
+    assert not b08_unlinked.get("context_warnings")
+    txt_unlinked = ctx_engine.format_stage_context_text(b08_unlinked)
+    assert "SCOPED_DOMAIN_FLOW" not in txt_unlinked
+
+    b09_unlinked = ctx_engine.build_stage_context(tmp_path, "09", change_id=cid)
+    assert b09_unlinked["upstream_digest"]["user_journeys"] == ["JRN-001"]
+    assert "user_journey_flows" not in b09_unlinked["upstream_digest"]
+    assert not b09_unlinked.get("context_warnings")
