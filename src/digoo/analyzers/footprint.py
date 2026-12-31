@@ -13,6 +13,15 @@ from digoo.domain import Diagnostic, Severity
 from digoo.storage import exceptions_store, ir_store, state_store
 
 GOVERNED_PREFIXES = (".digoo/", "changes/", "docs/")
+AGENT_META_DIRS = (".claude", ".cursor", ".qoder", ".codex", ".workbuddy", ".trae", ".gemini")
+AGENT_META_PREFIXES = tuple(f"{d}/" for d in AGENT_META_DIRS)
+GOVERNED_META_FILES = frozenset({"AGENTS.md", ".gitignore"})
+
+
+def is_non_code_meta_path(rel: str) -> bool:
+    """Return True for governed workflow artifacts, root meta files, and agent workspace dirs."""
+    norm = rel.replace("\\", "/")
+    return norm.startswith(GOVERNED_PREFIXES) or norm.startswith(AGENT_META_PREFIXES) or norm in GOVERNED_META_FILES
 
 
 def _matches_any(rel: str, patterns: list[str]) -> bool:
@@ -142,7 +151,7 @@ def _non_git_source_files(root: Path) -> list[str]:
         if any(part in NON_GIT_SKIP_DIRS for part in rel_parts):
             continue
         rel = p.relative_to(root).as_posix()
-        if rel in ("AGENTS.md", ".gitignore"):
+        if is_non_code_meta_path(rel):
             continue
         out.append(rel)
     return sorted(out)
@@ -179,7 +188,7 @@ def compute_diff_snapshot(
     code_files = [
         rel
         for rel in sorted(set(files))
-        if not rel.startswith(GOVERNED_PREFIXES) and rel not in ("AGENTS.md", ".gitignore")
+        if not is_non_code_meta_path(rel)
     ]
     h = hashlib.sha256()
     for rel in code_files:
@@ -282,7 +291,7 @@ def check_change_footprint(
 
     code_files: list[str] = []
     for rel in files:
-        if rel.startswith(GOVERNED_PREFIXES) or rel in ("AGENTS.md", ".gitignore"):
+        if is_non_code_meta_path(rel):
             continue
         code_files.append(rel)
         if not _matches_any(rel, allowed):

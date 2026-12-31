@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from digoo.analyzers.footprint import is_non_code_meta_path
 from digoo.domain import GuardDecision, ProjectRootError
 from digoo.spec import WorkflowSpec, load_workflow_spec
 from digoo.storage import ir_store, paths, state_store
@@ -19,7 +20,6 @@ PROTECTED_STATE_PREFIXES = (".digoo/state", ".digoo/events", ".digoo/evidence")
 _TEST_FILE_PATH_RE = re.compile(
     r"(?:^|/)(?:__tests__|tests?|e2e|specs?)/|(?:\.(?:spec|test)\.[A-Za-z0-9]+$|_test\.[A-Za-z0-9]+$|Test\.(?:java|kt|py)$|^test_.*\.py$)"
 )
-_GOVERNED_NON_SOURCE_PREFIXES = (".digoo/", "changes/", "docs/")
 WRITE_TOOLS = frozenset(
     {
         "Write",
@@ -324,7 +324,7 @@ def evaluate_write(root: Path, target_path: str | Path, *, content: str | None =
         if str(cdoc.get("status") or "").upper() != "ABANDONED"
     }
     if "09-independent-verify" in active_steps and "08-implementation" not in active_steps:
-        is_governed_meta = rel.startswith(_GOVERNED_NON_SOURCE_PREFIXES) or rel in ("AGENTS.md", ".gitignore")
+        is_governed_meta = is_non_code_meta_path(rel)
         is_test_file = bool(_TEST_FILE_PATH_RE.search(rel))
         if not is_governed_meta and not is_test_file:
             return GuardDecision(

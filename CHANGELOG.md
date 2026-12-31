@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.11.1 — 2026-12-31
+
+### Fixed
+
+- **Exclude Agent Workspace Directories from Footprint, `diff_sha256`, and Stage 09 Read-Only Guard (`footprint.py`, `guard.py`)** — Added `AGENT_META_DIRS` (`.claude`, `.cursor`, `.qoder`, `.codex`, `.workbuddy`, `.trae`, `.gemini`) and shared `is_non_code_meta_path()` so agent-managed logs/notes/config changes under those directories no longer cause false-positive `FOOTPRINT_OUT_OF_SLICE`, `BV_DIFF_HASH_DRIFT`, `VERIFICATION_RECEIPT_DRIFT`, or `stage09-source-readonly` blocks across Git and non-Git fallback modes.
+- **Tests** — Added `test_agent_meta_dirs_excluded_from_footprint_diff_and_stage09_guard` in `tests/test_gates_and_analyzers.py` (`164 passed`, `25` registered gates, `io_closure: OK`).
+
 ## 4.11.0 — 2026-12-31
 
 ### Added

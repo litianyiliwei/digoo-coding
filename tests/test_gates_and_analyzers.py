@@ -201,6 +201,62 @@ def test_footprint_and_cross_change_slice_overlap(tmp_path: Path) -> None:
     assert len(overlaps) == 1 and overlaps[0].code == "SLICE_OVERLAP"
 
 
+def test_agent_meta_dirs_excluded_from_footprint_diff_and_stage09_guard(tmp_path: Path) -> None:
+    from digoo.analyzers.footprint import compute_diff_snapshot
+    from digoo.engine import guard
+
+    init_project(tmp_path, project_name="AgentMetaDemo", track="micro")
+    state_store.create_change_state(tmp_path, "chg-meta", track="micro")
+    ir = sample_change_ir("chg-meta", has_frontend_ui=False)
+    ir["slice"] = {"owned": ["src/orders/**"], "integration": []}
+    write_json(ir_store.change_ir_path(tmp_path, "chg-meta"), ir)
+
+    write_text(tmp_path / "src/orders/a.py", "value = 1\n")
+    write_text(tmp_path / ".workbuddy/logs/run.log", "initial\n")
+    write_text(tmp_path / ".claude/notes/session.md", "initial\n")
+    write_text(tmp_path / ".cursor/rules/local.md", "initial\n")
+
+    # Footprint ignores agent meta directories (does not trigger FOOTPRINT_OUT_OF_SLICE)
+    fp_ok = check_change_footprint(
+        tmp_path,
+        "chg-meta",
+        changed_files=[
+            "src/orders/a.py",
+            ".workbuddy/logs/run.log",
+            ".claude/notes/session.md",
+            ".cursor/rules/local.md",
+        ],
+    )
+    assert fp_ok == []
+
+    # diff_sha256 ignores edits inside agent meta directories (both explicit and non-git fallback)
+    snap_before = compute_diff_snapshot(tmp_path, change_id="chg-meta")
+    assert snap_before["changed_files"] == ["src/orders/a.py"]
+
+    write_text(tmp_path / ".workbuddy/logs/run.log", "updated after stage 08\n")
+    write_text(tmp_path / ".claude/notes/session.md", "updated after stage 08\n")
+    write_text(tmp_path / ".cursor/rules/local.md", "updated after stage 08\n")
+    snap_after = compute_diff_snapshot(tmp_path, change_id="chg-meta")
+    assert snap_after["diff_sha256"] == snap_before["diff_sha256"]
+    assert snap_after["changed_files"] == ["src/orders/a.py"]
+
+    snap_explicit = compute_diff_snapshot(
+        tmp_path,
+        changed_files=["src/orders/a.py", ".workbuddy/logs/run.log", ".claude/notes/session.md"],
+        change_id="chg-meta",
+    )
+    assert snap_explicit["diff_sha256"] == snap_before["diff_sha256"]
+
+    # Stage 09 read-only guard allows agent meta directories while still blocking business source edits
+    cdoc = state_store.load_change_state(tmp_path, "chg-meta")
+    cdoc["lane"]["current_step"] = "09-independent-verify"
+    state_store.save_change_state(tmp_path, "chg-meta", cdoc)
+
+    assert guard.evaluate_write(tmp_path, ".workbuddy/logs/run.log").allowed is True
+    assert guard.evaluate_write(tmp_path, ".claude/notes/session.md").allowed is True
+    assert guard.evaluate_write(tmp_path, "src/orders/a.py").allowed is False
+
+
 def test_ui_empty_handler_covers_extended_events(tmp_path: Path) -> None:
     cid = "ext-events"
     write_json(ir_store.change_ir_path(tmp_path, cid), sample_change_ir(cid))
